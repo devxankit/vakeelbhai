@@ -12,7 +12,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
  * VB_ALLOW_HTTP=true in android/gradle.properties; switch that off for the Play Store.
  */
 const DEV_API_URL = 'http://192.168.1.9:5055';
-const PROD_API_URL = 'https://api.vakeelbhai.com'; // TODO: the real domain once the server is deployed
+const PROD_API_URL = 'https://vakeelbhai.com'; // the API is served under /api on the main domain
 
 /** true: a release build talks to a development server (testing on phones). false for the Play Store. */
 const RELEASE_USES_DEV_SERVER = true;

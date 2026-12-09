@@ -74,15 +74,20 @@ const schema = z
     ADMIN_MAX_FAILED_LOGINS: z.coerce.number().int().positive().default(5),
     ADMIN_LOCK_MINUTES: z.coerce.number().int().positive().default(15),
     COOKIE_SECURE: bool,
+    /**
+     * TEMPORARY, pre-launch only: lets a production server keep the console SMS provider (OTPs in the
+     * server log) and the sandbox e-Challan until the real providers are connected. Remove before launch.
+     */
+    ALLOW_DEV_PROVIDERS: bool,
   })
   .superRefine((e, ctx) => {
-    if (e.NODE_ENV === 'production' && e.SMS_PROVIDER === 'console') {
+    if (e.NODE_ENV === 'production' && e.SMS_PROVIDER === 'console' && !e.ALLOW_DEV_PROVIDERS) {
       ctx.addIssue({ code: 'custom', path: ['SMS_PROVIDER'], message: 'The console SMS provider prints OTPs to the log and is not allowed in production' })
     }
     if (e.NODE_ENV === 'production' && e.PAYMENT_PROVIDER === 'sandbox') {
       ctx.addIssue({ code: 'custom', path: ['PAYMENT_PROVIDER'], message: 'The sandbox payment provider is for development only' })
     }
-    if (e.NODE_ENV === 'production' && e.CHALLAN_PROVIDER === 'sandbox') {
+    if (e.NODE_ENV === 'production' && e.CHALLAN_PROVIDER === 'sandbox' && !e.ALLOW_DEV_PROVIDERS) {
       ctx.addIssue({ code: 'custom', path: ['CHALLAN_PROVIDER'], message: 'The sandbox e-Challan provider returns sample data and is for development only' })
     }
     if (e.PAYMENT_PROVIDER === 'razorpay' && (!e.RAZORPAY_KEY_ID || !e.RAZORPAY_KEY_SECRET || !e.RAZORPAY_WEBHOOK_SECRET)) {

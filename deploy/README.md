@@ -1,127 +1,103 @@
 # Deploying Vakeel Bhai
 
-One Ubuntu server runs everything:
+One Ubuntu 24.04 VPS (200.97.182.103, which also has CloudPanel installed; this site is managed by hand,
+not through CloudPanel) runs the website and the API. The database is MongoDB Atlas.
 
 | Part | How |
 |---|---|
-| Website, client and advocate portals, `/admin` | Static files built by Vite, served by nginx |
-| API (`/api`) and live updates (`/socket.io`) | Node 22 under pm2 on `127.0.0.1:5000`, proxied by nginx |
-| Database | MongoDB 8 as a **single-node replica set** (the money code needs transactions), or MongoDB Atlas |
-| HTTPS | Let's Encrypt (certbot) |
-| Mobile app | Talks to `https://api.<domain>` (`mobile-app/src/api/config.ts`, `PROD_API_URL`) |
+| Website, client and advocate portals, `/admin` | Static files built by Vite, served by nginx from `/var/www/vakeelbhai/frontend/dist` |
+| API (`/api`) and live updates (`/socket.io`) | Node 22 under pm2 (user `deploy`) on `127.0.0.1:5000`, proxied by nginx on the same domain |
+| Mobile app | `https://vakeelbhai.com` (`mobile-app/src/api/config.ts`, `PROD_API_URL`; the app adds `/api`) |
+| Database | MongoDB Atlas (a replica set, as the money code needs transactions) |
+| HTTPS | Let's Encrypt via certbot (`--nginx`, auto-renew timer) |
+| Uploaded files | `/var/www/vakeelbhai-uploads` (outside the code, owner `deploy`, mode 700), encrypted with `FILES_ENC_KEY` |
 
-Replace `vakeelbhai.com` everywhere below with the real domain. DNS first: `A` records for `vakeelbhai.com`, `www` and `api` pointing at the server.
+DNS: `A @ → 200.97.182.103` and `A www → 200.97.182.103`. There is no `api.` subdomain.
 
-## 1. Server (once)
-
-Ubuntu 24.04, 2 vCPU / 4 GB RAM is enough at launch.
-
-```bash
-# as root
-adduser --disabled-password vb && usermod -aG sudo vb
-apt update && apt -y upgrade
-apt -y install nginx git curl ufw certbot python3-certbot-nginx
-ufw allow OpenSSH && ufw allow 'Nginx Full' && ufw --force enable
-
-# Node 22 + pm2
-curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-apt -y install nodejs
-npm i -g pm2
-pm2 startup systemd -u vb --hp /home/vb      # run the command it prints
-
-mkdir -p /srv/vakeelbhai /var/log/vakeelbhai /var/backups/vakeelbhai /var/www/certbot
-chown -R vb:vb /srv/vakeelbhai /var/log/vakeelbhai /var/backups/vakeelbhai
-```
-
-### MongoDB (on the server)
-
-Install MongoDB 8 Community from mongodb.org's apt repository (`mongodb-org`, which also gives `mongodump` for backups). Then turn it into a one-node replica set, listening only on localhost:
-
-```yaml
-# /etc/mongod.conf (the parts to change)
-net:
-  bindIp: 127.0.0.1
-  port: 27017
-replication:
-  replSetName: rs0
-security:
-  authorization: enabled
-```
+## Day-to-day: update the live site
 
 ```bash
-systemctl enable --now mongod
-mongosh --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
-# create the app user (choose a long password)
-mongosh admin --eval 'db.createUser({user:"vbadmin",pwd:"<ADMIN-PASSWORD>",roles:["root"]})'
-mongosh -u vbadmin -p --authenticationDatabase admin --eval 'db.getSiblingDB("vakeelbhai").createUser({user:"vb",pwd:"<APP-PASSWORD>",roles:[{role:"readWrite",db:"vakeelbhai"}]})'
+ssh deploy@200.97.182.103
+bash /var/www/vakeelbhai/deploy/deploy.sh
 ```
 
-> With authorization on, a replica set also needs a keyfile (`security.keyFile`); follow MongoDB's "Deploy a self-managed replica set with keyfile authentication" guide. **MongoDB Atlas** (M10 or above, Mumbai region) avoids all of this: use its connection string instead.
+Works as root too (it re-runs itself as `deploy`). It fetches GitHub `main`, lists the incoming commits,
+**scans them for hidden code** (see the top of `deploy.sh`; GitHub main once carried malware), asks
+you to type `yes`, then installs, builds the website, reloads the API and waits for `/api/health`.
+Run the backend tests (`cd backend && npm test`) before pushing.
 
-## 2. Code and configuration (once)
+Logs: `pm2 logs vakeelbhai-api` (also `/var/log/vakeelbhai/`). Status: `pm2 status`.
+
+## Production settings that differ from a local `.env`
+
+| Variable | Server value | Why |
+|---|---|---|
+| `NODE_ENV` | `production` | secure cookies, production checks |
+| `PORT` | `5000` | nginx upstream |
+| `TRUST_PROXY` | `1` | real client IPs behind nginx (rate limits) |
+| `CORS_ORIGINS` | `https://vakeelbhai.com,https://www.vakeelbhai.com` | required in production |
+| `UPLOAD_DIR` | `/var/www/vakeelbhai-uploads` | outside the code folder |
+| `PAYMENT_PROVIDER` | `razorpay` (test keys) | sandbox is refused in production |
+| `RAZORPAY_WEBHOOK_SECRET` | generated on the server | paste the same value into the Razorpay webhook |
+| `ALLOW_DEV_PROVIDERS` | `true` **(temporary)** | keeps `SMS_PROVIDER=console` (OTPs in the pm2 log) and `CHALLAN_PROVIDER=sandbox` until the real providers are connected. Remove before launch |
+
+`MONGODB_URI`, `JWT_ACCESS_SECRET`, `OTP_SECRET` and `FILES_ENC_KEY` are the same as in the local
+`.env`. **Keep `FILES_ENC_KEY` in a password manager**: without it the advocate documents can never
+be read again, and it must never change on a live server.
+
+## Before real users
+
+1. **SMS:** connect the SMS provider, set `SMS_PROVIDER`, remove `ALLOW_DEV_PROVIDERS`.
+2. **e-Challan:** connect the real provider, or set `CHALLAN_PROVIDER=disabled`.
+3. **Razorpay:** switch to live keys after a test-mode run (one payment, one failed payment, one refund).
+   Webhook: `https://vakeelbhai.com/api/payments/webhook/razorpay`, events `payment.captured`,
+   `order.paid`, `payment.failed`.
+4. **Test data:** the Atlas DB still has the test users, orders and admin.
+5. **Mobile app:** `RELEASE_USES_DEV_SERVER = false` in `mobile-app/src/api/config.ts` and
+   `VB_ALLOW_HTTP=false` in `mobile-app/android/gradle.properties`, then build the signed AAB.
+
+After editing `backend/.env`: `pm2 reload /var/www/vakeelbhai/deploy/ecosystem.config.cjs --update-env`.
+
+## Setting up a server from scratch
+
+As root on Ubuntu 24.04:
 
 ```bash
-sudo -iu vb
-git clone <repo-url> /srv/vakeelbhai
-cd /srv/vakeelbhai/backend && cp .env.example .env && chmod 600 .env
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+timedatectl set-timezone Asia/Kolkata
+apt-get update && apt-get install -y curl git ca-certificates gnupg ufw fail2ban nginx certbot python3-certbot-nginx
+curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y nodejs && npm i -g pm2
+useradd -m -s /bin/bash -G sudo deploy && passwd deploy            # + ~deploy/.ssh/authorized_keys
+ufw allow OpenSSH && ufw allow 80/tcp && ufw allow 443/tcp && ufw --force enable
+systemctl enable --now fail2ban
+mkdir -p /var/www/vakeelbhai /var/www/vakeelbhai-uploads /var/log/vakeelbhai
+chown deploy:deploy /var/www/vakeelbhai /var/www/vakeelbhai-uploads /var/log/vakeelbhai && chmod 700 /var/www/vakeelbhai-uploads
+env PATH=$PATH:/usr/bin pm2 startup systemd -u deploy --hp /home/deploy
 ```
 
-Fill `backend/.env`. The API refuses to start in production with unsafe values (console SMS, sandbox payments or e-Challan, empty CORS).
-
-| Variable | Production value |
-|---|---|
-| `NODE_ENV` | `production` |
-| `PORT` | `5000` |
-| `TRUST_PROXY` | `1` (behind nginx, for real client IPs in rate limits) |
-| `MONGODB_URI` | `mongodb://vb:<APP-PASSWORD>@127.0.0.1:27017/vakeelbhai?replicaSet=rs0&authSource=vakeelbhai` (or the Atlas string) |
-| `CORS_ORIGINS` | `https://vakeelbhai.com,https://www.vakeelbhai.com` |
-| `JWT_ACCESS_SECRET`, `OTP_SECRET` | two different long random strings: `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"` |
-| `FILES_ENC_KEY` | `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`. **Store a copy in a password manager now.** Without it the advocate documents can never be read again |
-| `UPLOAD_DIR` | `/srv/vakeelbhai-uploads` (outside the code folder; `mkdir` it, owner `vb`, mode 700) |
-| `PAYMENT_PROVIDER` | `razorpay` with `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` (live keys only after a test-mode run) |
-| `SMS_PROVIDER` | the SMS provider once connected (`disabled` until then: nobody can log in) |
-| `CHALLAN_PROVIDER` | `disabled` until the client's e-Challan provider is connected |
-| `OTP_TEST_NUMBERS` | only the store-review account, if Google asks for one |
-
-Then:
+As `deploy`:
 
 ```bash
-cd /srv/vakeelbhai/backend && npm ci --omit=dev
-npm run seed:categories
-npm run admin:create -- --email owner@company.com --name "Owner Name"   # asks for the password (10+ characters)
+git clone https://github.com/devxankit/vakeelbhai.git /var/www/vakeelbhai
+# upload backend/.env (chmod 600) with the values above, then:
+cd /var/www/vakeelbhai/backend && npm ci --omit=dev
 cd ../frontend && npm ci && npm run build
 cd .. && pm2 start deploy/ecosystem.config.cjs && pm2 save
 curl -s http://127.0.0.1:5000/api/health      # {"status":"ok","db":"up"}
 ```
 
-`frontend/.env` for the build (optional): `VITE_PLAY_STORE_URL=<Play Store link>` once the app is live. Leave `VITE_API_URL` empty: the website calls `/api` on its own domain.
-
-## 3. nginx and HTTPS (once)
+nginx and HTTPS (as root, after the DNS records point at the server):
 
 ```bash
-sudo cp /srv/vakeelbhai/deploy/nginx.conf /etc/nginx/sites-available/vakeelbhai
-sudo sed -i 's/vakeelbhai\.com/<your-domain>/g' /etc/nginx/sites-available/vakeelbhai
-sudo ln -s /etc/nginx/sites-available/vakeelbhai /etc/nginx/sites-enabled/ && sudo rm -f /etc/nginx/sites-enabled/default
-sudo certbot --nginx -d <your-domain> -d www.<your-domain> -d api.<your-domain>
-sudo nginx -t && sudo systemctl reload nginx
+cp /var/www/vakeelbhai/deploy/nginx.conf /etc/nginx/sites-available/vakeelbhai.com
+ln -sf /etc/nginx/sites-available/vakeelbhai.com /etc/nginx/sites-enabled/
+nginx -t && systemctl reload nginx
+certbot --nginx -d vakeelbhai.com -d www.vakeelbhai.com -m <email> --agree-tos --redirect -n
+systemctl list-timers | grep certbot     # auto-renew
 ```
 
-Check: `https://<your-domain>` (website), `https://<your-domain>/admin`, `https://api.<your-domain>/api/health`.
+## Backups
 
-## 4. After the server is up
-
-1. **Razorpay webhook:** `https://api.<your-domain>/api/payments/webhook/razorpay`, events `payment.captured`, `order.paid`, `payment.failed`. Then one test-mode payment, one failed payment and one refund (backend/README.md).
-2. **Admin settings:** GSTIN and invoice details, commission and GST, auto-confirm days, e-Challan charge, WhatsApp number, referral reward, membership plan prices, content (FAQs, terms, privacy, refund).
-3. **Mobile app:** set `PROD_API_URL` to `https://api.<your-domain>` and `RELEASE_USES_DEV_SERVER = false` in `mobile-app/src/api/config.ts`, `VB_ALLOW_HTTP=false` in `mobile-app/android/gradle.properties`, then build the signed AAB for the Play Store.
-4. **Backups:** `crontab -e` as `vb`, add `30 2 * * * bash /srv/vakeelbhai/deploy/backup.sh >> /var/log/vakeelbhai/backup.log 2>&1`, and copy `/var/backups/vakeelbhai` off the server (another provider or region). Test a restore once: `mongorestore --gzip --archive=<file> --uri=<test db>`.
-5. **Logs:** `pm2 logs vakeelbhai-api`; rotate with `pm2 install pm2-logrotate`.
-
-## Updating
-
-```bash
-sudo -iu vb && cd /srv/vakeelbhai && bash deploy/deploy.sh
-```
-
-It pulls the branch (fast-forward only), installs, builds the website, reloads the API and waits for a healthy `/api/health`. Run the backend tests (`cd backend && npm test`) before you push. If the health check fails, the script prints the commit to go back to.
-
-Database changes are additive so far (new fields have defaults), so no migration step is needed. Indexes are created by the API at start.
+Atlas takes the database backups (check the plan's backup settings). `deploy/backup.sh` can also
+dump the DB and archive the uploads nightly (needs `mongodb-database-tools`); copy the archives off
+the server.
