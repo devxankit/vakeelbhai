@@ -382,7 +382,7 @@ export function Help({ navigation }: P) {
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <Headset size={22} color={colors.gold} />
             <T w="bold" size={16} color={colors.white}>
-              Talk to the Vakeel Bhai team
+              Talk to the Vakeelbhai team
             </T>
           </View>
           <T size={13} color={colors.onInkSoft} lh={19}>
@@ -688,10 +688,10 @@ export function Settings({ navigation }: P) {
           </View>
         </Card>
         <Card style={{ padding: 0 }}>
-          <ListRow icon={Trash2} title="Delete my account" sub="Erases your profile from Vakeel Bhai" danger onPress={remove} />
+          <ListRow icon={Trash2} title="Delete my account" sub="Erases your profile from Vakeelbhai" danger onPress={remove} />
         </Card>
         <T size={12} color={colors.faint} center raw>
-          {'Vakeel Bhai 1.0.0 · ' + (user?.role ?? '')}
+          {'Vakeelbhai 1.0.0 · ' + (user?.role ?? '')}
         </T>
       </Body>
     </View>

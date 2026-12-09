@@ -143,7 +143,7 @@ export function Language({ navigation, route }: P) {
 
 const SLIDES = [
   { art: ['other', 'criminal', 'civil'], title: 'Legal help from a verified advocate', body: 'Tell us your problem. Our team assigns an advocate from your district whose Bar Council documents we have checked.' },
-  { art: ['consumer', 'notary'], title: 'Pay safely, only when the work is done', body: 'Agree on the fee in a private chat. Your payment is held by Vakeel Bhai and released only after you confirm.' },
+  { art: ['consumer', 'notary'], title: 'Pay safely, only when the work is done', body: 'Agree on the fee in a private chat. Your payment is held by Vakeelbhai and released only after you confirm.' },
   { art: ['challan', 'accident'], title: 'e-Challan and GST filing too', body: 'Check and pay traffic challans, and let our team file your GST returns, all in one app.' },
 ];
 
@@ -247,7 +247,7 @@ export function RoleSelect({ navigation }: P) {
           Who are you?
         </T>
         <T size={14} color={colors.onInkMuted} style={{ marginTop: 6 }}>
-          Choose how you want to use Vakeel Bhai
+          Choose how you want to use Vakeelbhai
         </T>
       </InkHeader>
       <Body gap={14} style={{ paddingTop: 24, paddingHorizontal: 20 }}>

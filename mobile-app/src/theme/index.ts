@@ -1,5 +1,5 @@
 /**
- * Vakeel Bhai design tokens, copied from the approved design canvas (v0.1, 18 Nov 2026).
+ * Vakeelbhai design tokens, copied from the approved design canvas (v0.1, 18 Nov 2026).
  * Black is the premium layer (splash, headers, membership card, wallet card),
  * gold means "act" (always with black text on it), working screens are white.
  * Green = verified / paid, red = rejected / disputed. Nothing decorative.

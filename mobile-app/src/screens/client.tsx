@@ -441,7 +441,7 @@ export function Explore({ navigation }: P) {
   const cardW = (width - 28 - 10) / 2;
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <AppBar title="Explore advocates" sub="Verified by the Vakeel Bhai team" />
+      <AppBar title="Explore advocates" sub="Verified by the Vakeelbhai team" />
       <View style={{ backgroundColor: colors.white, paddingHorizontal: 14, paddingBottom: 10, gap: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}>
         <View style={{ height: 42, borderRadius: 12, backgroundColor: colors.surface2, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 }}>
           <Search size={17} color={colors.muted} />
@@ -1072,7 +1072,7 @@ export function Checkout({ navigation, route }: P) {
           <Divider />
           <BillRow label="To pay" value={inr(b.total)} strong />
         </Card>
-        <Note icon={ShieldCheck}>Vakeel Bhai holds this payment. It goes to your advocate only after you confirm the work is done.</Note>
+        <Note icon={ShieldCheck}>Vakeelbhai holds this payment. It goes to your advocate only after you confirm the work is done.</Note>
       </Body>
       <BottomBar row>
         <View>
@@ -1227,7 +1227,7 @@ export function AdvocateProfile({ navigation, route }: P) {
             {a.court ? <BillRow label="Court" value={a.court} raw /> : null}
             {a.district ? <BillRow label="District" value={a.district} raw /> : null}
           </Card>
-          <Note icon={ShieldCheck}>Bar Council documents checked by the Vakeel Bhai team. Phone numbers are never shared. Talk in the private chat.</Note>
+          <Note icon={ShieldCheck}>Bar Council documents checked by the Vakeelbhai team. Phone numbers are never shared. Talk in the private chat.</Note>
         </Body>
       )}
     </View>
@@ -1256,7 +1256,7 @@ export function Offers({ navigation }: P) {
           refreshing={list.loading}
           onRefresh={list.reload}
           contentContainerStyle={{ padding: 14, gap: 12 }}
-          ListEmptyComponent={<EmptyState icon={Tag} title="No offers right now" sub="New offers appear here when Vakeel Bhai runs them." />}
+          ListEmptyComponent={<EmptyState icon={Tag} title="No offers right now" sub="New offers appear here when Vakeelbhai runs them." />}
           ListFooterComponent={
             <T size={12} color={colors.muted} center style={{ marginTop: 4 }}>
               Discounts apply to the advocate's fee. GST is calculated after the discount.
@@ -1348,7 +1348,7 @@ export function Refer({ navigation }: P) {
               </T>
             </View>
           </View>
-          <Button title="Share my code" icon={Share2} onPress={() => Share.share({ message: tr('Get legal help from verified advocates on Vakeel Bhai. Use my code {code} when you sign up.', { code: d.code }) }).catch(() => {})} />
+          <Button title="Share my code" icon={Share2} onPress={() => Share.share({ message: tr('Get legal help from verified advocates on Vakeelbhai. Use my code {code} when you sign up.', { code: d.code }) }).catch(() => {})} />
           {!d.enabled ? <Note tone="orange">Refer and earn is paused right now. Your code still works; rewards are paid while it is on.</Note> : null}
           {d.canApplyCode ? (
             <Card style={{ gap: 10 }}>
@@ -1483,7 +1483,7 @@ export function ClientProfile({ navigation }: P) {
         <Card style={{ padding: 0 }}>
           <ListRow icon={Globe} title="Language" sub={LANGS.find(l => l.code === prefs.lang)?.native} onPress={() => navigation.navigate('Language', { change: true })} />
           <Divider />
-          <ListRow icon={CircleHelp} title="Help desk" sub="Talk to the Vakeel Bhai team" onPress={() => navigation.navigate('Help')} />
+          <ListRow icon={CircleHelp} title="Help desk" sub="Talk to the Vakeelbhai team" onPress={() => navigation.navigate('Help')} />
           <Divider />
           <ListRow icon={SettingsIcon} title="Settings" onPress={() => navigation.navigate('Settings')} />
           <Divider />
@@ -1500,7 +1500,7 @@ export function ClientProfile({ navigation }: P) {
           />
         </Card>
         <T size={12} color={colors.faint} center raw>
-          Vakeel Bhai 1.0.0
+          Vakeelbhai 1.0.0
         </T>
       </Body>
     </View>

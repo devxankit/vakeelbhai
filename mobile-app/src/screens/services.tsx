@@ -185,7 +185,7 @@ export function Challan({ navigation }: P) {
         <Body>
           {!cfg?.lookup ? <Note tone="orange">e-Challan lookup is not connected yet. It starts once the e-Challan provider is set up.</Note> : null}
           <T size={13.5} color={colors.text2} lh={20} raw>
-            {tr('Add your vehicle to see its traffic challans. You pay Vakeel Bhai and we pay the department for you within {h} hours.', { h: hours })}
+            {tr('Add your vehicle to see its traffic challans. You pay Vakeelbhai and we pay the department for you within {h} hours.', { h: hours })}
           </T>
           <AddVehicle
             onAdded={x => {
@@ -277,7 +277,7 @@ export function Challan({ navigation }: P) {
                     {c.state === 'processing' ? (
                       <Pill label="Paid · we are paying the department" tone="orange" dot={false} />
                     ) : c.state === 'paid' ? (
-                      <Pill label="Paid via Vakeel Bhai" tone="green" dot={false} />
+                      <Pill label="Paid via Vakeelbhai" tone="green" dot={false} />
                     ) : c.court ? (
                       <Pill label="Sent to court" tone="red" dot={false} />
                     ) : null}
@@ -325,7 +325,7 @@ export function Challan({ navigation }: P) {
           {chosen.length ? (
             <View style={{ gap: 4 }}>
               <BillRow label={tr('Challans') + ' (' + chosen.length + ')'} value={inr(sum)} raw />
-              <BillRow label="Vakeel Bhai charge" value={cfg?.fee == null ? '—' : inr(charge)} />
+              <BillRow label="Vakeelbhai charge" value={cfg?.fee == null ? '—' : inr(charge)} />
               <BillRow label={tr('GST on charge') + ' (' + r2(gstRate * 100) + '%)'} value={cfg?.fee == null ? '—' : inr(gst)} raw />
             </View>
           ) : null}
@@ -344,7 +344,7 @@ export function Challan({ navigation }: P) {
             <Note tone="orange">e-Challan payments open soon.</Note>
           ) : (
             <Note tone="gold" icon={Clock}>
-              {tr('You pay Vakeel Bhai now. We pay your challan to the traffic department within {h} hours and send you the receipt.', { h: hours })}
+              {tr('You pay Vakeelbhai now. We pay your challan to the traffic department within {h} hours and send you the receipt.', { h: hours })}
             </Note>
           )}
         </BottomBar>
@@ -416,7 +416,7 @@ export function ChallanReceipt({ navigation, route }: P) {
             </View>
           ))}
           <Divider />
-          <BillRow label="Vakeel Bhai charge" value={inr(o.amounts.fee)} />
+          <BillRow label="Vakeelbhai charge" value={inr(o.amounts.fee)} />
           <BillRow label={tr('GST on charge') + ' (' + o.amounts.gstPercent + '%)'} value={inr(o.amounts.gst)} raw />
           <BillRow label="Total paid" value={inr(o.amounts.total)} strong />
         </Card>

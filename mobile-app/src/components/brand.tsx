@@ -22,7 +22,7 @@ export const IMG = {
 
 /** Script wordmark: white on black headers, ink on white. Source aspect is about 4.84:1. */
 export function Wordmark({ height = 28, dark = true }: { height?: number; dark?: boolean }) {
-  return <Image source={dark ? IMG.wordmarkWhite : IMG.wordmarkInk} style={{ height, width: height * 4.84 }} resizeMode="contain" accessibilityLabel="Vakeel Bhai" />;
+  return <Image source={dark ? IMG.wordmarkWhite : IMG.wordmarkInk} style={{ height, width: height * 4.84 }} resizeMode="contain" accessibilityLabel="Vakeelbhai" />;
 }
 
 export function Emblem({ size = 120, opacity = 1 }: { size?: number; opacity?: number }) {

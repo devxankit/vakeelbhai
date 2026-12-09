@@ -21,13 +21,13 @@ const hi: Table = {
   'Tell us your problem. Our team assigns an advocate from your district whose Bar Council documents we have checked.':
     'अपनी समस्या बताइए। हमारी टीम आपके जिले के ऐसे अधिवक्ता को चुनती है जिनके बार काउंसिल दस्तावेज़ हमने जांचे हैं।',
   'Pay safely, only when the work is done': 'सुरक्षित भुगतान, काम पूरा होने पर ही',
-  'Agree on the fee in a private chat. Your payment is held by Vakeel Bhai and released only after you confirm.':
+  'Agree on the fee in a private chat. Your payment is held by Vakeelbhai and released only after you confirm.':
     'निजी चैट में फीस तय करें। आपका भुगतान वकील भाई के पास रहता है और आपकी पुष्टि के बाद ही जारी होता है।',
   'e-Challan and GST filing too': 'ई-चालान और जीएसटी फाइलिंग भी',
   'Check and pay traffic challans, and let our team file your GST returns, all in one app.':
     'ट्रैफिक चालान देखें और भरें, और जीएसटी रिटर्न हमारी टीम से भरवाएं, सब एक ऐप में।',
   'Who are you?': 'आप कौन हैं?',
-  'Choose how you want to use Vakeel Bhai': 'चुनें कि आप वकील भाई का उपयोग कैसे करेंगे',
+  'Choose how you want to use Vakeelbhai': 'चुनें कि आप वकील भाई का उपयोग कैसे करेंगे',
   'I am a Client': 'मैं क्लाइंट हूँ',
   'I am an Advocate': 'मैं अधिवक्ता हूँ',
   'Get help from a verified advocate, pay e-Challans and file GST': 'सत्यापित अधिवक्ता से मदद लें, ई-चालान भरें और जीएसटी फाइल करें',

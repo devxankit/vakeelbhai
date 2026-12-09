@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiUrl } from './config';
 
 /**
- * Client for the Vakeel Bhai API. The mobile app gets its tokens in the response body
+ * Client for the Vakeelbhai API. The mobile app gets its tokens in the response body
  * (the website uses a cookie instead):
  *   access token  in memory only, about 15 minutes
  *   refresh token kept on the device, rotated on every use (an old one cannot be reused)
@@ -17,7 +17,7 @@ export class ApiError extends Error {
   code: string;
   details?: { path?: string; message: string }[];
   constructor(status: number, body?: any) {
-    super(body?.error?.message || (status ? 'Something went wrong (' + status + ')' : 'Could not reach Vakeel Bhai. Check your internet connection.'));
+    super(body?.error?.message || (status ? 'Something went wrong (' + status + ')' : 'Could not reach Vakeelbhai. Check your internet connection.'));
     this.status = status;
     this.code = body?.error?.code || (status ? 'ERROR' : 'NETWORK');
     this.details = body?.error?.details;

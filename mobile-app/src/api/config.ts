@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 /**
- * Where the app finds the Vakeel Bhai API (backend/).
+ * Where the app finds the Vakeelbhai API (backend/).
  *
  * DEVELOPMENT / TESTING: the API runs on a computer on the same Wi-Fi as the phone. In a
  * testing build the address can be changed inside the app (long-press the logo on the
@@ -15,7 +15,7 @@ const DEV_API_URL = 'http://192.168.1.9:5055';
 const PROD_API_URL = 'https://vakeelbhai.com'; // the API is served under /api on the main domain
 
 /** true: a release build talks to a development server (testing on phones). false for the Play Store. */
-const RELEASE_USES_DEV_SERVER = true;
+const RELEASE_USES_DEV_SERVER = false;
 
 /** The server address can be changed in the app only in testing builds. */
 export const CAN_CHANGE_SERVER = __DEV__ || RELEASE_USES_DEV_SERVER;

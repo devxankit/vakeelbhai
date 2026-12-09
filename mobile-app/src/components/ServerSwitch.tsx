@@ -65,7 +65,7 @@ export default function ServerSwitch({ children }: { children: React.ReactNode }
               Server address (testing)
             </T>
             <T size={13} color={colors.text2} lh={19}>
-              The computer running the Vakeel Bhai API, on the same Wi-Fi. On Windows: ipconfig, IPv4 Address, then the port.
+              The computer running the Vakeelbhai API, on the same Wi-Fi. On Windows: ipconfig, IPv4 Address, then the port.
             </T>
             <TextInput
               value={value}

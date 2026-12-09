@@ -24,7 +24,7 @@ export async function choosePhoto() {
 
 /** WhatsApp support with a prefilled topic. The number is set by the admin (meta.supportWhatsApp). */
 export function openWhatsApp(topic: string, number?: string) {
-  const text = encodeURIComponent('Hi Vakeel Bhai, I need help with: ' + topic);
+  const text = encodeURIComponent('Hi Vakeelbhai, I need help with: ' + topic);
   if (!number) {
     Alert.alert(tr('WhatsApp support'), tr('Our WhatsApp number is not set up yet. Please use the help desk in the app.'));
     return;

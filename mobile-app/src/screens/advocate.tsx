@@ -426,7 +426,7 @@ export function AdvReview({ navigation }: P) {
             );
           })}
         </Card>
-        <Note icon={ShieldCheck}>Only the Vakeel Bhai verification team can see your documents. Aadhaar is never shown to clients.</Note>
+        <Note icon={ShieldCheck}>Only the Vakeelbhai verification team can see your documents. Aadhaar is never shown to clients.</Note>
       </Body>
       <BottomBar>
         <Button title="Submit for verification" disabled={missing.length > 0 || a.missing.length > 0} loading={busy} onPress={submit} />
@@ -1373,7 +1373,7 @@ export function AdvProfile({ navigation }: P) {
         <Card style={{ padding: 0 }}>
           <ListRow icon={Globe} title="Language" sub={LANGS.find(l => l.code === prefs.lang)?.native} onPress={() => navigation.navigate('Language', { change: true })} />
           <Divider />
-          <ListRow icon={CircleHelp} title="Help desk" sub="Talk to the Vakeel Bhai team" onPress={() => navigation.navigate('Help')} />
+          <ListRow icon={CircleHelp} title="Help desk" sub="Talk to the Vakeelbhai team" onPress={() => navigation.navigate('Help')} />
           <Divider />
           <ListRow icon={SettingsIcon} title="Settings" onPress={() => navigation.navigate('Settings')} />
           <Divider />
@@ -1390,7 +1390,7 @@ export function AdvProfile({ navigation }: P) {
           />
         </Card>
         <T size={12} color={colors.faint} center raw>
-          Vakeel Bhai 1.0.0
+          Vakeelbhai 1.0.0
         </T>
       </Body>
     </View>

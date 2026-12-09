@@ -131,8 +131,8 @@ export type DocKey = (typeof DOC_STEPS)[number]['key'];
 
 export const FAQS = [
   { q: 'Will the advocate see my phone number?', a: 'No. You and your advocate talk through private chat in the app. Neither side\'s phone number is shared.' },
-  { q: 'When does the advocate get paid?', a: 'Your payment is held by Vakeel Bhai. It is released after you confirm the work is done, or automatically after 7 days if you don\'t raise a dispute.' },
+  { q: 'When does the advocate get paid?', a: 'Your payment is held by Vakeelbhai. It is released after you confirm the work is done, or automatically after 7 days if you don\'t raise a dispute.' },
   { q: 'How are advocates verified?', a: 'Our team checks each advocate\'s District Bar Association card, State Bar Council certificate, enrolment certificate and Aadhaar before their profile goes live.' },
   { q: 'Can I get a refund?', a: 'If the work is not done, raise a dispute from the request screen before confirming. Our team reviews it and can refund you.' },
-  { q: 'How does the commission work for advocates?', a: 'Vakeel Bhai keeps a commission (20% at launch, set by the admin) plus GST on that commission. The rest goes to your wallet when the client confirms.' },
+  { q: 'How does the commission work for advocates?', a: 'Vakeelbhai keeps a commission (20% at launch, set by the admin) plus GST on that commission. The rest goes to your wallet when the client confirms.' },
 ];
