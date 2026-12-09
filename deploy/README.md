@@ -68,7 +68,7 @@ timedatectl set-timezone Asia/Kolkata
 apt-get update && apt-get install -y curl git ca-certificates gnupg ufw fail2ban nginx certbot python3-certbot-nginx
 curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y nodejs && npm i -g pm2
 useradd -m -s /bin/bash -G sudo deploy && passwd deploy            # + ~deploy/.ssh/authorized_keys
-ufw allow OpenSSH && ufw allow 80/tcp && ufw allow 443/tcp && ufw --force enable
+ufw allow OpenSSH && ufw allow 80/tcp && ufw allow 443/tcp && ufw --force enable   # CloudPanel also opens 8443
 systemctl enable --now fail2ban
 mkdir -p /var/www/vakeelbhai /var/www/vakeelbhai-uploads /var/log/vakeelbhai
 chown deploy:deploy /var/www/vakeelbhai /var/www/vakeelbhai-uploads /var/log/vakeelbhai && chmod 700 /var/www/vakeelbhai-uploads
@@ -90,7 +90,8 @@ nginx and HTTPS (as root, after the DNS records point at the server):
 
 ```bash
 cp /var/www/vakeelbhai/deploy/nginx.conf /etc/nginx/sites-available/vakeelbhai.com
-ln -sf /etc/nginx/sites-available/vakeelbhai.com /etc/nginx/sites-enabled/
+# CloudPanel's nginx loads only sites-enabled/*.conf; leave its default.conf (catch-all) in place
+ln -sf /etc/nginx/sites-available/vakeelbhai.com /etc/nginx/sites-enabled/vakeelbhai.com.conf
 nginx -t && systemctl reload nginx
 certbot --nginx -d vakeelbhai.com -d www.vakeelbhai.com -m <email> --agree-tos --redirect -n
 systemctl list-timers | grep certbot     # auto-renew
