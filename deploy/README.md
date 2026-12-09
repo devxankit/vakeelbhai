@@ -89,13 +89,17 @@ curl -s http://127.0.0.1:5000/api/health      # {"status":"ok","db":"up"}
 nginx and HTTPS (as root, after the DNS records point at the server):
 
 ```bash
+# 1. certificate first (certbot answers the challenge through nginx by itself)
+certbot certonly --nginx -d vakeelbhai.com -d www.vakeelbhai.com -m vakeelbhai633@gmail.com --agree-tos -n
+# 2. the site (already the final HTTPS version; certbot only renews the files it points at)
 cp /var/www/vakeelbhai/deploy/nginx.conf /etc/nginx/sites-available/vakeelbhai.com
 # CloudPanel's nginx loads only sites-enabled/*.conf; leave its default.conf (catch-all) in place
 ln -sf /etc/nginx/sites-available/vakeelbhai.com /etc/nginx/sites-enabled/vakeelbhai.com.conf
 nginx -t && systemctl reload nginx
-certbot --nginx -d vakeelbhai.com -d www.vakeelbhai.com -m <email> --agree-tos --redirect -n
 systemctl list-timers | grep certbot     # auto-renew
 ```
+
+After changing `deploy/nginx.conf`, copy it again the same way (deploy.sh does not touch nginx).
 
 ## Backups
 
