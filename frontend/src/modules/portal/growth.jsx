@@ -63,8 +63,8 @@ export async function openInvoice(paymentId) {
 
 const LINK_TO = { offers: '/app/offers', challan: '/app/challan', categories: '/app/new', gst: '/app/gst' }
 const FIXED = [
-  { id: 'f1', title: 'Talk to a verified advocate today', sub: 'Matched by our team in your district', tag: 'New', img: IMG.bannerGavel, to: '/app/new' },
-  { id: 'f2', title: 'Clear your e-Challans in one go', sub: 'We pay the department for you', tag: 'e-Challan', img: IMG.bannerTraffic, to: '/app/challan' },
+  { id: 'f1', title: 'Talk to a verified advocate today', sub: 'Matched by our team in your district', tag: 'New', art: 'criminal', to: '/app/new' },
+  { id: 'f2', title: 'Clear your e-Challans in one go', sub: 'We pay the department for you', tag: 'e-Challan', art: 'challan', to: '/app/challan' },
 ]
 
 /** Home banners from the admin; the two standard ones until the admin adds any. */
@@ -74,7 +74,7 @@ export function useBanners() {
     publicApi('/banners?audience=client')
       .then((j) => {
         if (!j.data.length) return
-        setList(j.data.map((b) => ({ id: b.id, title: b.title, sub: b.sub, tag: b.tag, img: b.hasImage ? API + '/api/banners/' + b.id + '/image?v=' + b.imageVersion : null, to: b.link.kind === 'category' ? '/app/new?category=' + b.link.value : LINK_TO[b.link.kind] ?? null })))
+        setList(j.data.map((b) => ({ id: b.id, title: b.title, sub: b.sub, tag: b.tag, img: b.hasImage ? API + '/api/banners/' + b.id + '/image?v=' + b.imageVersion : null, art: b.link.kind === 'category' ? b.link.value : b.link.kind === 'challan' ? 'challan' : null, to: b.link.kind === 'category' ? '/app/new?category=' + b.link.value : LINK_TO[b.link.kind] ?? null })))
       })
       .catch(() => {})
   }, [])

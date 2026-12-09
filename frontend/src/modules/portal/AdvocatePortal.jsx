@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useLocation } from 'react-router-dom'
 import { ArrowLeft, Camera, Check, Clock, FileCheck, IdCard, Image as ImageIcon, LogOut, MessageCircle, Pencil, RotateCcw, ShieldCheck, TriangleAlert, XCircle } from 'lucide-react'
-import { Button, Card, Field, Note, PageLoader, Pill, Radio, Select, Timeline, Wordmark, cx, useToast } from '@/components/ui'
+import { Button, Card, CategoryArt, Field, Note, PageLoader, Pill, Radio, Select, Timeline, Wordmark, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import AdvocateArea from './AdvocateArea'
 import { CATEGORIES, DISTRICTS, DOC_STEPS, IMG, STATES } from '@/lib/catalog'
@@ -20,7 +20,6 @@ import { inr } from '@/lib/money'
 
 const TOTAL_STEPS = 8
 const MAX_MB = 5
-const CAT_IMG = Object.fromEntries(CATEGORIES.map((c) => [c.key, c.image]))
 
 export default function AdvocatePortal() {
   const loc = useLocation()
@@ -294,7 +293,7 @@ function PracticeStep({ me, meta, setMe, wa, onBack, onNext }) {
               aria-checked={on}
               onClick={() => setPractice(on ? practice.filter((x) => x !== c.key) : [...practice, c.key])}
               className={cx('flex items-center gap-2.5 p-2 rounded-xl text-left', on ? 'bg-gold-tint border-2 border-ink' : 'bg-white border border-line')}>
-              {CAT_IMG[c.key] ? <img src={CAT_IMG[c.key]} alt="" className="size-10 rounded-[9px] object-cover shrink-0" /> : <span className="size-10 rounded-[9px] bg-surface-2 shrink-0" />}
+              <CategoryArt k={c.key} className="size-10 rounded-[9px]" />
               <span className="flex-1 text-[13px] font-semibold">{c.short}</span>
               {on ? <Check className="size-4" /> : null}
             </button>

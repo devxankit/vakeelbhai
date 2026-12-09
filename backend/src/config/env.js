@@ -66,6 +66,9 @@ const schema = z
 
     /** Requests per IP: auth endpoints per 15 minutes, all API endpoints per minute. */
     RATE_LIMIT_AUTH: z.coerce.number().int().positive().default(30),
+    // Session refresh (every page load on the website, every 15 min in the app). Separate from the OTP
+    // limit: many users can share one IP (mobile carrier NAT, offices), and refresh tokens cannot be guessed.
+    RATE_LIMIT_REFRESH: z.coerce.number().int().positive().default(600),
     RATE_LIMIT_API: z.coerce.number().int().positive().default(300),
 
     ADMIN_MAX_FAILED_LOGINS: z.coerce.number().int().positive().default(5),

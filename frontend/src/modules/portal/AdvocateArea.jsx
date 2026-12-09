@@ -595,7 +595,7 @@ function useAdvWallet() {
   useEffect(() => {
     load()
   }, [load])
-  useLive('user', { 'request:update': load, reconnect: load })
+  useLive('user', { 'request:update': load, notification: (n) => n?.link?.kind === 'wallet' && load(), reconnect: load })
   return { w, error, load }
 }
 
@@ -653,7 +653,7 @@ function WalletPage() {
             <p className="text-[10.5px] font-medium text-[#8A857A]">after commission</p>
           </div>
         </div>
-        <Button onClick={() => nav(dest ? '/advocate/wallet/withdraw' : '/advocate/wallet/bank')}>{dest ? 'Withdraw to ' + dest : 'Add bank to withdraw'}</Button>
+        <Button disabled={!!dest && w.balance <= 0} onClick={() => nav(dest ? '/advocate/wallet/withdraw' : '/advocate/wallet/bank')}>{dest ? 'Withdraw to ' + dest : 'Add bank to withdraw'}</Button>
       </div>
       <div className="flex gap-2">
         {TX_FILTERS.map(([k, l]) => (

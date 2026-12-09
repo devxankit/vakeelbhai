@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowRight, BadgeCheck, Car, Check, ChevronDown, FileText, Lock, MessageCircle, Receipt, Scale, ShieldCheck, Wallet } from 'lucide-react'
-import { Button, Field, Note, cx } from '@/components/ui'
+import { Button, CategoryArt, Field, Note, cx } from '@/components/ui'
 import { CATEGORIES, categoryOf, DISTRICTS, FAQS, IMG, PHOTOS } from '@/lib/catalog'
 import { publicApi } from '@/lib/api'
 import { inr, advocatePayout } from '@/lib/money'
@@ -77,7 +77,7 @@ function ServiceGrid() {
     <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(230px,1fr))]">
       {CATEGORIES.map((c) => (
         <Link key={c.key} to={'/services/' + c.key} className="card p-2.5 pb-4 flex flex-col gap-2 hover:border-line-strong hover:shadow-card transition">
-          <img src={c.image} alt="" className="w-full aspect-[16/10] object-cover rounded-xl" />
+          <CategoryArt k={c.key} pad={0.14} className="w-full aspect-[16/10] rounded-xl" />
           <h3 className="px-2 text-[16px] font-bold">{t(c.name)}</h3>
           <p className="px-2 text-[13.5px] leading-relaxed text-[#5F5B53]">{t(c.covers)}</p>
         </Link>
@@ -257,7 +257,7 @@ export function ServiceDetail() {
               </Link>
             </div>
           </div>
-          <img src={c.image} alt="" className="flex-[0_1_340px] min-w-0 w-full max-w-[340px] aspect-square object-cover rounded-[20px]" />
+          <CategoryArt k={c.key} className="flex-[0_1_340px] min-w-0 w-full max-w-[340px] aspect-square rounded-[20px]" />
         </div>
       </section>
       <section className="wrap py-12 grid gap-6 md:grid-cols-2">

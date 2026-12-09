@@ -62,10 +62,14 @@ function makeSession({ refreshPath, headers = {} }) {
       if (e.status !== 401 || !token) throw e
       try {
         await refresh()
-      } catch {
-        token = null
-        signedOut()
-        throw e
+      } catch (re) {
+        // Only a real "no" from the server ends the session. A network error or a rate limit
+        // (429) keeps the user logged in, like the app does.
+        if (re.status === 401 || re.status === 403) {
+          token = null
+          signedOut()
+        }
+        throw re.status === 401 || re.status === 403 ? e : re
       }
       return raw(path, { ...o, token })
     }

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, Lock, Search, UserCheck } from 'lucide-react'
-import { ADMIN_REQ_STATUS, BillRow, Button, Card, Chip, Drawer, Note, PageLoader, Pill, Table, cx, useToast } from '@/components/ui'
+import { ADMIN_REQ_STATUS, BillRow, Button, Card, CategoryArt, Chip, Drawer, Note, PageLoader, Pill, Table, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { adminApi, adminFileUrl, errText } from '@/lib/api'
 import { useLive } from '@/lib/live'
@@ -134,7 +134,7 @@ export function RequestDetail() {
         <ArrowLeft className="size-4" /> Request queue
       </Link>
       <div className="flex flex-wrap items-center gap-3">
-        <img src={c.image} alt="" className="size-12 rounded-xl object-cover" />
+        <CategoryArt k={c.key} className="size-12 rounded-xl" />
         <div className="flex-1 min-w-0">
           <h1 className="text-[22px] font-bold">
             {r.id} · {c.name}

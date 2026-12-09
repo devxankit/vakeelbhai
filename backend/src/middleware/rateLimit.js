@@ -17,3 +17,4 @@ const make = (windowMs, limit) =>
 
 export const authLimiter = () => make(15 * 60 * 1000, env.RATE_LIMIT_AUTH)
 export const apiLimiter = () => make(60 * 1000, env.RATE_LIMIT_API)
+export const refreshLimiter = () => make(15 * 60 * 1000, env.RATE_LIMIT_REFRESH)

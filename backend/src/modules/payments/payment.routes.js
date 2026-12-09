@@ -314,6 +314,8 @@ export function adminMoneyRoutes() {
   r.post('/withdrawals/:wd/approve', requireAdmin('super_admin'), validate({ params: wdParam }), async (req, res) => {
     const w = await Withdrawal.findOneAndUpdate({ number: req.valid.params.wd, status: 'requested' }, { $set: { status: 'approved', decidedBy: req.auth.id, decidedAt: new Date() } }, { new: true })
     if (!w) throw conflict('Only requested withdrawals can be approved', 'BAD_STATE')
+    await WalletTransaction.updateOne({ key: 'wd:' + w.number }, { $set: { status: 'Approved · being paid' } })
+    notifyUser(w.user, 'Withdrawal approved', '₹' + toRupees(w.amountPaise).toLocaleString('en-IN') + ' to ' + w.to + ' is approved. It usually reaches your account within 2 working days.', { kind: 'wallet' })
     await audit(req, { action: 'withdrawal.approved', entityType: 'Withdrawal', entityId: w.number, after: { amount: toRupees(w.amountPaise) } })
     ok(res, { id: w.number, status: w.status })
   })

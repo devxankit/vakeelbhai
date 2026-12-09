@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Car, ChevronRight, Compass, FileText, Gift, Headset, House, MessageCircle, Plus, Receipt, ShieldCheck, Star, User, Wallet, X } from 'lucide-react'
-import { Button, Card, Chip, EmptyState, Field, Note, PageLoader, Pill, REQ_STATUS, SectionTitle, Select, Timeline, Toggle, cx, useToast } from '@/components/ui'
+import { Button, Card, CategoryArt, Chip, GlowArt, EmptyState, Field, Note, PageLoader, Pill, REQ_STATUS, SectionTitle, Select, Timeline, Toggle, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { categoryOf, DISPUTE_REASONS, DISTRICTS, IMG, REQ_LANGS, STATES } from '@/lib/catalog'
 import { errText, publicApi, refreshUser, uploadForm, userApi, userFileUrl, userSession } from '@/lib/api'
@@ -217,11 +217,17 @@ function Home({ me, meta }) {
       </div>
       {b ? (
         <button onClick={() => b.to && nav(b.to)} className="relative h-[190px] rounded-2xl overflow-hidden bg-ink text-left">
-          {b.img ? <img src={b.img} alt="" className="absolute right-0 top-0 h-full w-[60%] object-cover" /> : null}
-          <div className="absolute inset-0 bg-gradient-to-r from-ink from-45% via-ink/70 via-60% to-transparent" />
-          <div className="relative p-6 flex flex-col gap-2.5 max-w-[60%]">
+          {b.img ? (
+            <>
+              <img src={b.img} alt="" className="absolute right-0 top-0 h-full w-[60%] object-cover" />
+              <div className="absolute inset-0 bg-gradient-to-r from-ink from-45% via-ink/70 via-60% to-transparent" />
+            </>
+          ) : b.art ? (
+            <GlowArt k={b.art} className="absolute right-[3%] top-1/2 -translate-y-1/2 h-[60%] sm:h-[84%] aspect-square" />
+          ) : null}
+          <div className="relative p-5 sm:p-6 flex flex-col gap-2 sm:gap-2.5 max-w-[62%] sm:max-w-[60%]">
             <span className="self-start rounded-md bg-gold px-2 py-0.5 text-[11px] font-bold text-ink">{b.tag || 'Vakeel Bhai'}</span>
-            <p className="font-serif font-bold text-[24px] leading-tight text-white">{b.title}</p>
+            <p className="font-serif font-bold text-[19px] sm:text-[24px] leading-tight text-white">{b.title}</p>
             <p className="text-[13px] text-on-ink">{b.sub}</p>
           </div>
           <div className="absolute bottom-3 left-6 flex gap-1.5">
@@ -239,14 +245,14 @@ function Home({ me, meta }) {
             const c = catOf(meta, mc.key)
             return (
               <Link key={c.key} to={'/app/new?category=' + c.key} className="flex flex-col gap-1.5 text-center">
-                <img src={c.image} alt="" className="aspect-square w-full rounded-[14px] object-cover" />
+                <CategoryArt k={c.key} className="aspect-square w-full rounded-[14px]" />
                 <span className="text-[12px] font-semibold leading-tight">{c.short}</span>
               </Link>
             )
           })}
           <Link to="/app/challan" className="flex flex-col gap-1.5 text-center">
             <span className="relative">
-              <img src={IMG.catChallan} alt="" className="aspect-square w-full rounded-[14px] object-cover" />
+              <CategoryArt k="challan" className="aspect-square w-full rounded-[14px]" />
               <span className="absolute left-1.5 top-1.5 rounded bg-gold px-1 text-[9.5px] font-bold">Pay</span>
             </span>
             <span className="text-[12px] font-semibold leading-tight">e-Challan</span>
@@ -264,9 +270,8 @@ function Home({ me, meta }) {
       ) : null}
 
       <div className="grid gap-4 md:grid-cols-3">
-        <Link to="/app/challan" className="md:col-span-1 relative h-[130px] rounded-2xl overflow-hidden bg-ink text-white p-5 flex flex-col justify-center gap-1.5">
-          <img src={IMG.bannerTraffic} alt="" className="absolute right-0 top-0 h-full w-[55%] object-cover opacity-70" />
-          <div className="absolute inset-0 bg-gradient-to-r from-ink from-45% to-transparent" />
+        <Link to="/app/challan" className="md:col-span-1 relative h-[130px] rounded-2xl overflow-hidden bg-ink text-white p-5 pr-[118px] flex flex-col justify-center gap-1.5">
+          <GlowArt k="challan" className="absolute right-3 top-1/2 -translate-y-1/2 h-[72%] aspect-square" />
           <span className="relative font-bold text-[16px]">Check and pay e-Challan</span>
           <span className="relative text-[12px] text-on-ink">Add your vehicle. We pay the department for you.</span>
           <span className="relative text-[12px] font-bold text-gold">Pay now ›</span>
@@ -298,7 +303,7 @@ function RequestRow({ r, meta }) {
   return (
     <Link to={'/app/requests/' + r.id} className="card p-4 flex flex-col gap-2.5 hover:border-line-strong">
       <span className="flex items-center gap-3">
-        <img src={c.image} alt="" className="size-[46px] rounded-[10px] object-cover" />
+        <CategoryArt k={c.key} className="size-[46px] rounded-[10px]" />
         <span className="flex-1 min-w-0">
           <span className="block font-bold text-[14.5px]">{c.name}</span>
           <span className="block text-[12px] font-medium text-muted">
@@ -369,7 +374,7 @@ function NewRequest({ me, meta }) {
       <div className="flex flex-col gap-5">
         <PageHead title="Request an advocate" back />
         <div className="flex items-center gap-4 rounded-2xl p-3" style={{ background: c.tone.bg }}>
-          <img src={c.image} alt="" className="size-[52px] rounded-xl object-cover" />
+          <CategoryArt k={c.key} plain pad={0.04} className="size-[52px] rounded-xl" />
           <div className="flex-1">
             <p className="font-bold text-[16px]" style={{ color: c.tone.fg }}>
               {c.name}
@@ -701,7 +706,7 @@ function RequestDetail({ meta }) {
         ) : (
           <Card className="p-8 grid place-items-center text-center">
             <div className="flex flex-col items-center gap-3 max-w-sm">
-              <img src={c.image} alt="" className="size-20 rounded-2xl object-cover" />
+              <CategoryArt k={c.key} className="size-20 rounded-2xl" />
               <p className="font-bold text-[17px]">Chat opens when an advocate accepts</p>
               <p className="text-[13.5px] text-muted">You can talk privately here and share documents. Your phone number is never shared.</p>
             </div>
@@ -963,7 +968,7 @@ function ClientWallet() {
   useEffect(() => {
     load()
   }, [load])
-  useLive('user', { 'request:update': load, reconnect: load })
+  useLive('user', { 'request:update': load, notification: (n) => n?.link?.kind === 'wallet' && load(), reconnect: load })
   if (error) return <LoadFail error={error} onRetry={load} />
   if (!w) return <PageLoader />
   return (

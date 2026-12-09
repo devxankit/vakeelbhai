@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { Check, Loader2, User, X } from 'lucide-react'
-import { IMG, PHOTOS } from '@/lib/catalog'
+import { CAT_ICON, CAT_TINT, IMG, PHOTOS } from '@/lib/catalog'
 
 const cx = (...a) => a.filter(Boolean).join(' ')
 export { cx }
@@ -401,5 +401,32 @@ export function Stat({ label, value, sub, onClick }) {
       <span className="text-[22px] font-extrabold tabular-nums">{value}</span>
       {sub ? <span className="text-[12px] text-muted">{sub}</span> : null}
     </Tag>
+  )
+}
+
+/**
+ * A service's 3D icon on a soft tinted tile (same look as the app's CategoryArt).
+ * Size and corner radius come from className, e.g. "size-12 rounded-xl" or "w-full aspect-square rounded-2xl".
+ * `pad` is the space around the icon as a fraction of the tile.
+ */
+export function CategoryArt({ k, className = '', pad = 0.1, plain = false }) {
+  const key = CAT_ICON[k] ? k : 'other'
+  const [a, b] = CAT_TINT[key]
+  return (
+    <span className={'relative block shrink-0 overflow-hidden ' + className} style={plain ? undefined : { background: `linear-gradient(160deg, ${a}, ${b})` }}>
+      <img src={CAT_ICON[key]} alt="" loading="lazy" decoding="async" className="absolute object-contain" style={{ inset: pad * 100 + '%', width: 100 - pad * 200 + '%', height: 100 - pad * 200 + '%' }} />
+    </span>
+  )
+}
+
+/** A 3D icon on a dark panel: cream spotlight disc with a gold halo (banners), like the app's GlowArt. */
+export function GlowArt({ k, className = '' }) {
+  const key = CAT_ICON[k] ? k : 'other'
+  return (
+    <span className={(/\b(absolute|fixed)\b/.test(className) ? '' : 'relative ') + 'grid place-items-center ' + className}>
+      <span className="absolute aspect-square h-[92%] rounded-full" style={{ background: 'radial-gradient(circle, rgba(221,166,43,0.35) 60%, rgba(221,166,43,0) 72%)', transform: 'scale(1.28)' }} />
+      <span className="absolute aspect-square h-[92%] rounded-full" style={{ background: 'radial-gradient(circle at 50% 42%, #FFFDF7, #F3E6C4 85%)' }} />
+      <img src={CAT_ICON[key]} alt="" loading="lazy" decoding="async" className="relative aspect-square h-[70%] object-contain" />
+    </span>
   )
 }

@@ -13,6 +13,7 @@ import { AdvocateProfile } from '../advocates/advocate.models.js'
 import { Message, ServiceRequest } from '../requests/request.models.js'
 import { notifyChange, notifyMessage } from '../requests/request.service.js'
 import { getWallet, post } from '../wallet/wallet.service.js'
+import { WalletTransaction } from '../wallet/wallet.models.js'
 import { advocatePayout, challanBill, clientBill, membershipTotal, ratesFor } from '../pricing/pricing.js'
 import { toAdmins, toUser } from '../../realtime/io.js'
 import { nextSeq } from '../common/counter.model.js'
@@ -382,6 +383,9 @@ export async function completeRequest(number, { by, rating, review, fromStatuses
       status: 'Credited',
       key: 'req:' + r.number + ':earn',
     })
+    // Only the display status of the hold row changes (amounts stay append-only), so the wallet
+    // does not show "On hold" next to "Credited" for the same case.
+    await WalletTransaction.updateOne({ key: 'pay:' + p.number + ':hold' }, { $set: { status: 'Released · credited' } }, { session })
     if (p.offer?.kind === 'cashback' && p.offer.cashbackPaise > 0) {
       await post(session, { userId: r.client, role: 'client', type: 'cashback', amount: p.offer.cashbackPaise, title: 'Cashback · ' + (p.offer.code || p.offer.title), sub: 'Request ' + r.number, ref: { kind: 'request', id: r.number }, status: 'Credited', key: 'cashback:' + p.number })
       const { OfferRedemption } = await import('../offers/offer.models.js')
@@ -445,6 +449,7 @@ export async function refundPayment(payment, { adminId, reason, requestNumber })
     )
     if (!r) throw conflict('This request cannot be refunded now', 'CANNOT_REFUND')
     await post(session, { userId: r.advocate, role: 'advocate', type: 'hold_release', hold: -p.payout.netPaise, title: 'Case ' + r.number + ' · refunded to client', sub: reason, ref: { kind: 'request', id: r.number }, status: 'Refunded', key: 'pay:' + p.number + ':hold-release' })
+    await WalletTransaction.updateOne({ key: 'pay:' + p.number + ':hold' }, { $set: { status: 'Released · refunded to client' } }, { session })
     const [m] = await Message.create([{ request: r._id, from: 'system', kind: 'text', text: 'Our team reviewed the dispute and refunded ' + inr(p.amounts.totalPaise + p.amounts.walletPaise) + ' to the client.' }], { session })
     after = { r, m }
   })

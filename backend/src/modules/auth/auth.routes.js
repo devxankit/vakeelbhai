@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { validate } from '../../middleware/validate.js'
 import { requireUser } from '../../middleware/auth.js'
-import { authLimiter } from '../../middleware/rateLimit.js'
+import { authLimiter, refreshLimiter } from '../../middleware/rateLimit.js'
 import { env } from '../../config/env.js'
 import { badRequest, forbidden, unauthorized } from '../../utils/errors.js'
 import { ok } from '../../utils/http.js'
@@ -74,7 +74,7 @@ export function authRoutes() {
   })
 
   /** App: { refreshToken } in the body. Website: the cookie, plus X-Requested-With (blocks cross-site forms). */
-  r.post('/refresh', limiter, validate({ body: z.object({ refreshToken: z.string().min(10).max(200).optional() }) }), async (req, res) => {
+  r.post('/refresh', refreshLimiter(), validate({ body: z.object({ refreshToken: z.string().min(10).max(200).optional() }) }), async (req, res) => {
     let token = req.valid.body.refreshToken
     if (!token && isWeb(req)) {
       if (req.get('x-requested-with') !== 'XMLHttpRequest') throw badRequest('Missing X-Requested-With header')

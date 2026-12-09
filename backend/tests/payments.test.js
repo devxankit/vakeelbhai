@@ -170,6 +170,8 @@ describe('completion', () => {
     assert.deepEqual([aw.balance, aw.hold, aw.lifetime, aw.month.earned], [6112, 0, 6112, 6112])
     const earn = aw.tx.find((x) => x.type === 'earn')
     assert.deepEqual(earn.lines.map((l) => l.v), [8000, -1600, -288])
+    // The old hold row no longer says "On hold" next to the credit.
+    assert.equal(aw.tx.find((x) => x.type === 'hold').status, 'Released · credited')
     assert.equal((await t.api().get('/api/client/requests?tab=completed').set(bearer(c.tok))).body.data[0].rating, 5)
     // Twice is not possible.
     await t.api().post('/api/client/requests/' + id + '/confirm').set(bearer(c.tok)).send({ rating: 1 }).expect(409)
@@ -214,6 +216,7 @@ describe('disputes', () => {
     assert.equal(r.paid.refund, 'processed')
     assert.equal((await wallet(c.tok, 'client')).balance, 500)
     assert.deepEqual([(await wallet(a.tok, 'advocate')).hold, (await wallet(a.tok, 'advocate')).balance], [0, 0])
+    assert.equal((await wallet(a.tok, 'advocate')).tx.find((x) => x.type === 'hold').status, 'Released · refunded to client')
     await t.api().post('/api/admin/requests/' + id + '/resolve').set(bearer(admin)).send({ outcome: 'release', note: 'Changed my mind later' }).expect(409)
   })
 
@@ -265,6 +268,10 @@ describe('withdrawals', () => {
 
     const w2 = (await t.api().post('/api/advocate/withdrawals').set(bearer(a.tok)).send({ amount: 6112 }).expect(201)).body.data
     await t.api().post('/api/admin/withdrawals/' + w2.id + '/approve').set(bearer(admin)).expect(200)
+    // Approval shows in the advocate's wallet row and as a notification.
+    assert.equal((await wallet(a.tok, 'advocate')).tx.find((x) => x.type === 'withdraw' && x.title.includes(w2.id)).status, 'Approved · being paid')
+    const notes = (await t.api().get('/api/notifications').set(bearer(a.tok))).body.data
+    assert.ok(notes.some((n) => n.title === 'Withdrawal approved' && n.link?.kind === 'wallet'))
     await t.api().post('/api/admin/withdrawals/' + w2.id + '/paid').set(bearer(admin)).send({ utr: 'UTR628105' }).expect(200)
     const mine = (await t.api().get('/api/advocate/withdrawals').set(bearer(a.tok))).body.data
     assert.deepEqual(mine.map((w) => w.status), ['paid', 'rejected'])
@@ -337,6 +344,10 @@ describe('Razorpay adapter (no network)', () => {
     const sig = crypto.createHmac('sha256', 'secret123').update('order_1|pay_1').digest('hex')
     assert.equal(razorpay.verifySignature({ orderId: 'order_1', paymentId: 'pay_1', signature: sig }), true)
     assert.equal(razorpay.verifySignature({ orderId: 'order_1', paymentId: 'pay_2', signature: sig }), false)
+    // Malformed signatures are a plain "no", not an exception (which would be a 500).
+    assert.equal(razorpay.verifySignature({ orderId: 'order_1', paymentId: 'pay_1', signature: 'zz' + sig.slice(2) }), false)
+    assert.equal(razorpay.verifySignature({ orderId: 'order_1', paymentId: 'pay_1', signature: undefined }), false)
+    assert.equal(razorpay.verifyWebhook('{}', 'not-hex-at-all'.padEnd(64, 'x')), false)
     const body = '{"event":"payment.captured"}'
     assert.equal(razorpay.verifyWebhook(body, crypto.createHmac('sha256', 'whsec').update(body).digest('hex')), true)
     assert.equal(razorpay.verifyWebhook(body + ' ', crypto.createHmac('sha256', 'whsec').update(body).digest('hex')), false)

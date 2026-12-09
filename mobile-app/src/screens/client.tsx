@@ -1385,6 +1385,8 @@ type Tx = { id: string; type: string; title: string; sub: string; amount: number
 export function ClientWallet() {
   useLang();
   const w = useApi<{ balance: number; tx: Tx[] }>('/client/wallet');
+  // Cashback, referral rewards and refunds arrive as a wallet notification.
+  useLive({ notification: n => n?.link?.kind === 'wallet' && w.reload(), reconnect: w.reload });
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Wallet" />

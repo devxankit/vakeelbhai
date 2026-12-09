@@ -1126,7 +1126,8 @@ export function AdvWallet({ navigation }: P) {
   const w = useApi<WalletView>('/advocate/wallet');
   const [f, setF] = useState<'all' | 'earn' | 'hold' | 'withdraw'>('all');
   const [open, setOpen] = useState<string | null>(null);
-  useLive({ 'request:update': w.reload });
+  // Withdrawal paid / returned and admin adjustments arrive as a wallet notification.
+  useLive({ 'request:update': w.reload, notification: n => n?.link?.kind === 'wallet' && w.reload(), reconnect: w.reload });
   const acct = w.data?.account;
   const dest = acct ? acct.upi || '••' + acct.accountLast4 : '';
   return (

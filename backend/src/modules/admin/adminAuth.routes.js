@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { env } from '../../config/env.js'
 import { validate } from '../../middleware/validate.js'
 import { requireAdmin } from '../../middleware/auth.js'
-import { authLimiter } from '../../middleware/rateLimit.js'
+import { authLimiter, refreshLimiter } from '../../middleware/rateLimit.js'
 import { badRequest, forbidden, unauthorized } from '../../utils/errors.js'
 import { ok } from '../../utils/http.js'
 import { createSession, revokeAllFor, revokeSession, rotateSession } from '../auth/tokens.js'
@@ -63,7 +63,7 @@ export function adminAuthRoutes() {
     ok(res, { accessToken: tokens.accessToken, admin: admin.toPublic() })
   })
 
-  r.post('/refresh', limiter, async (req, res) => {
+  r.post('/refresh', refreshLimiter(), async (req, res) => {
     if (req.get('x-requested-with') !== 'XMLHttpRequest') throw badRequest('Missing X-Requested-With header')
     const token = req.cookies?.[COOKIE]
     if (!token) throw unauthorized('Please log in', 'SESSION_ENDED')

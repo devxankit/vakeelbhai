@@ -3,14 +3,15 @@
  * Names, photos (free Pexels stock), amounts and vehicle numbers are invented.
  * The backend phase replaces this with GET /api/meta and the admin settings.
  */
-import catCriminal from '@/assets/images/cat-criminal.jpg'
-import catCivil from '@/assets/images/cat-civil.jpg'
-import catMatrimonial from '@/assets/images/cat-matrimonial.jpg'
-import catAccident from '@/assets/images/cat-accident.jpg'
-import catConsumer from '@/assets/images/cat-consumer.jpg'
-import catNotary from '@/assets/images/cat-notary.jpg'
-import catOther from '@/assets/images/cat-other.jpg'
-import catChallan from '@/assets/images/cat-challan.jpg'
+// Service icons: the client's 3D icon set (assets/service_icons_3d), the same as the app.
+import catCriminal from '@/assets/images/cat3d-criminal.webp'
+import catCivil from '@/assets/images/cat3d-civil.webp'
+import catMatrimonial from '@/assets/images/cat3d-matrimonial.webp'
+import catAccident from '@/assets/images/cat3d-accident.webp'
+import catConsumer from '@/assets/images/cat3d-consumer.webp'
+import catNotary from '@/assets/images/cat3d-notary.webp'
+import catOther from '@/assets/images/cat3d-other.webp'
+import catChallan from '@/assets/images/cat3d-challan.webp'
 import advPriya from '@/assets/images/adv-priya.jpg'
 import advRohan from '@/assets/images/adv-rohan.jpg'
 import advImran from '@/assets/images/adv-imran.jpg'
@@ -26,6 +27,19 @@ import wordmarkInk from '@/assets/images/wordmark-ink.png'
 import heroAdvocate from '@/assets/images/hero-advocate.jpg'
 
 export const IMG = { emblem, wordmarkWhite, wordmarkInk, heroAdvocate, bannerGavel, bannerConsult, bannerTraffic, catChallan, clientAnanya, clientGurpreet, advRohan }
+
+/** 3D icon per service key (incl. 'challan'), and the soft tile tint behind it (as in the app's art.tsx). */
+export const CAT_ICON = { criminal: catCriminal, civil: catCivil, matrimonial: catMatrimonial, accident: catAccident, consumer: catConsumer, notary: catNotary, other: catOther, challan: catChallan }
+export const CAT_TINT = {
+  criminal: ['#FBF3EC', '#F3E4D6'],
+  civil: ['#F1F6FB', '#E1EBF5'],
+  matrimonial: ['#FCF1F2', '#F5DFE2'],
+  accident: ['#EFF5FC', '#DDE9F7'],
+  consumer: ['#FDF6E7', '#F7E8C6'],
+  notary: ['#FBF6EC', '#F1E6CF'],
+  other: ['#FBF6E6', '#F2E6C2'],
+  challan: ['#F2F4F8', '#E2E7F0'],
+}
 
 export const CATEGORIES = [
   { key: 'criminal', name: 'Criminal lawyer', short: 'Criminal', covers: 'Bail, FIR, cheque bounce, police complaints and trials', image: catCriminal, gstOnService: true, demoFee: 8000, demoScope: 'Bail application, one hearing, and advice on the next steps.', tone: { bg: '#F6E8E6', fg: '#8C2F2F' },

@@ -82,8 +82,17 @@ export async function loadTokens() {
 
 type Opts = { method?: string; body?: any; form?: FormData; auth?: boolean };
 
+/**
+ * Without a time limit a server that cannot be reached (wrong address, weak signal) keeps the
+ * call open until Android gives up, about 75 s, and the splash screen waits that long.
+ */
+const TIMEOUT_MS = 15_000;
+const UPLOAD_TIMEOUT_MS = 60_000;
+
 async function raw(path: string, { method = 'GET', body, form, auth = true }: Opts = {}, bearer?: string | null) {
   let res: Response;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), form ? UPLOAD_TIMEOUT_MS : TIMEOUT_MS);
   try {
     res = await fetch(apiUrl() + '/api' + path, {
       method,
@@ -93,9 +102,12 @@ async function raw(path: string, { method = 'GET', body, form, auth = true }: Op
         ...(auth && bearer ? { Authorization: 'Bearer ' + bearer } : {}),
       },
       body: form ?? (body !== undefined ? JSON.stringify(body) : undefined),
+      signal: ctrl.signal,
     });
   } catch {
     throw new ApiError(0);
+  } finally {
+    clearTimeout(timer);
   }
   const json = await res.json().catch(() => null);
   if (!res.ok || !json?.success) throw new ApiError(res.status, json);
