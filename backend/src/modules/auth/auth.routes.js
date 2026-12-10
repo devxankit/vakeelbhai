@@ -97,9 +97,14 @@ export function authRoutes() {
     deliver(req, res, rotated.tokens, { user: user.toPublic() })
   })
 
-  /** Ends this device's session only. */
-  r.post('/logout', requireUser(), async (req, res) => {
+  /** Ends this device's session only (and clears any FCM token passed or tied to this session). */
+  r.post('/logout', requireUser(), validate({ body: z.object({ fcmToken: z.string().trim().max(1024).optional(), platform: z.enum(['web', 'mobile']).optional() }).optional() }), async (req, res) => {
+    const { fcmToken, platform } = req.valid.body ?? {}
     await revokeSession(req.auth.sid, 'logout')
+    if (fcmToken) {
+      const pull = platform ? { [platform === 'mobile' ? 'fcmTokenMobile' : 'fcmTokens']: fcmToken } : { fcmTokens: fcmToken, fcmTokenMobile: fcmToken }
+      await User.updateOne({ _id: req.auth.id }, { $pull: pull })
+    }
     if (isWeb(req)) res.clearCookie(COOKIE, cookieOpts())
     ok(res, { loggedOut: true })
   })
@@ -127,6 +132,8 @@ export function authRoutes() {
     u.status = 'deleted'
     u.name = ''
     u.email = ''
+    u.fcmTokens = []
+    u.fcmTokenMobile = []
     await u.save()
     await revokeAllFor(id, 'account_deleted')
     ok(res, { deleted: true })

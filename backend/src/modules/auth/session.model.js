@@ -19,6 +19,8 @@ const sessionSchema = new mongoose.Schema(
     userAgent: { type: String, maxlength: 300 },
     ip: String,
     lastUsedAt: Date,
+    fcmToken: { type: String, default: null },
+    fcmPlatform: { type: String, enum: ['web', 'mobile', null], default: null },
   },
   { timestamps: true },
 )

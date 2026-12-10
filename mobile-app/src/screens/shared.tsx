@@ -649,9 +649,9 @@ export function Invoices({ navigation }: P) {
 /* ---------- settings ---------- */
 
 export function Settings({ navigation }: P) {
-  const { user, deleteAccount } = useApp();
-  const [push, setPush] = useState(true);
-  const [wa, setWa] = useState(true);
+  const { user, prefs, setPushEnabled, setWaEnabled, deleteAccount } = useApp();
+  const push = prefs.pushEnabled !== false;
+  const wa = prefs.waEnabled !== false;
   const remove = () =>
     Alert.alert(tr('Delete account?'), tr('This erases your name and email and logs you out everywhere. Payment and case records are kept as the law requires. It cannot be undone.'), [
       { text: tr('Cancel'), style: 'cancel' },
@@ -677,14 +677,14 @@ export function Settings({ navigation }: P) {
             <T w="semibold" size={14} style={{ flex: 1 }}>
               Push notifications
             </T>
-            <Toggle value={push} onChange={setPush} label="Push notifications" />
+            <Toggle value={push} onChange={v => { setPushEnabled(v).catch(() => {}); }} label="Push notifications" />
           </View>
           <Divider />
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             <T w="semibold" size={14} style={{ flex: 1 }}>
               Updates on WhatsApp
             </T>
-            <Toggle value={wa} onChange={setWa} label="Updates on WhatsApp" />
+            <Toggle value={wa} onChange={setWaEnabled} label="Updates on WhatsApp" />
           </View>
         </Card>
         <Card style={{ padding: 0 }}>

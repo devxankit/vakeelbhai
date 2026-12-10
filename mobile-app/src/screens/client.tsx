@@ -193,7 +193,7 @@ export function ClientHome({ navigation }: P) {
         image: b.hasImage ? apiUrl() + '/api/banners/' + b.id + '/image?v=' + b.imageVersion : null,
         art: ['other', 'notary'],
         go: () =>
-          b.link.kind === 'offers' ? navigation.navigate('Offers') : b.link.kind === 'challan' ? navigation.navigate('Challan') : b.link.kind === 'gst' ? navigation.navigate('GstFiling') : b.link.kind === 'category' ? navigation.navigate('RequestNew', { category: b.link.value }) : b.link.kind === 'categories' ? navigation.navigate('Categories') : undefined,
+          b.link?.kind === 'offers' ? navigation.navigate('Offers') : b.link?.kind === 'challan' ? navigation.navigate('Challan') : b.link?.kind === 'gst' ? navigation.navigate('GstFiling') : b.link?.kind === 'category' ? navigation.navigate('RequestNew', { category: b.link.value }) : b.link?.kind === 'categories' ? navigation.navigate('Categories') : undefined,
       }))
     : BANNERS.map(b => ({ key: b.key, title: tr(b.title), sub: tr(b.sub), tag: tr(b.tag), image: null, art: b.art, go: () => navigation.navigate(b.go === 'challan' ? 'Challan' : 'Categories') }));
   const count = banners.length;

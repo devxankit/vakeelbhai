@@ -5,7 +5,6 @@ import { Copy, FileText, Gift, MessageCircle, Receipt, Share2, Tag, Upload } fro
 import { BillRow, Button, Card, EmptyState, Field, Note, PageLoader, Pill, Select, Timeline, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { errText, publicApi, uploadForm, userApi, userFileUrl } from '@/lib/api'
-import { IMG } from '@/lib/catalog'
 import { useLive } from '@/lib/live'
 import { useGatewayPay } from '@/lib/pay'
 import { inr } from '@/lib/money'
@@ -74,7 +73,17 @@ export function useBanners() {
     publicApi('/banners?audience=client')
       .then((j) => {
         if (!j.data.length) return
-        setList(j.data.map((b) => ({ id: b.id, title: b.title, sub: b.sub, tag: b.tag, img: b.hasImage ? API + '/api/banners/' + b.id + '/image?v=' + b.imageVersion : null, art: b.link.kind === 'category' ? b.link.value : b.link.kind === 'challan' ? 'challan' : null, to: b.link.kind === 'category' ? '/app/new?category=' + b.link.value : LINK_TO[b.link.kind] ?? null })))
+        setList(
+          j.data.map((b) => ({
+            id: b.id,
+            title: b.title,
+            sub: b.sub,
+            tag: b.tag,
+            img: b.hasImage ? API + '/api/banners/' + b.id + '/image?v=' + b.imageVersion : null,
+            art: b.link?.kind === 'category' ? b.link.value : b.link?.kind === 'challan' ? 'challan' : null,
+            to: b.link?.kind === 'category' ? '/app/new?category=' + b.link.value : LINK_TO[b.link?.kind] ?? null,
+          })),
+        )
       })
       .catch(() => {})
   }, [])

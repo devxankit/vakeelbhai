@@ -16,6 +16,8 @@ const userSchema = new mongoose.Schema(
     email: { type: String, trim: true, lowercase: true, maxlength: 120, default: '' },
     blockedReason: { type: String, maxlength: 300 },
     lastLoginAt: Date,
+    fcmTokens: { type: [String], default: [] },
+    fcmTokenMobile: { type: [String], default: [] },
   },
   { timestamps: true },
 )

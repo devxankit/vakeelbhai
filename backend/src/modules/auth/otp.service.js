@@ -26,7 +26,9 @@ export async function sendOtp(phone, role) {
   }
 
   const testCode = env.otpTestNumbers.get(phone)
-  const code = testCode ?? otpCode()
+  // In development / console-SMS mode (non-test), use fixed 123456; live SMS providers always generate a random OTP.
+  const devCode = !env.isTest && env.SMS_PROVIDER === 'console' ? '123456' : null
+  const code = testCode ?? devCode ?? otpCode()
   doc.codeHash = hashFor(phone, role, code)
   doc.expiresAt = new Date(now + env.OTP_TTL_SECONDS * 1000)
   doc.attempts = 0

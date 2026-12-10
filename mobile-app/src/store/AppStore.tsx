@@ -3,6 +3,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, clearTokens, loadTokens, onSignedOut, refresh, verifyOtp } from '../api/client';
 import { loadApiUrl } from '../api/config';
 import { closeLive, useLive } from '../api/live';
+import { getSavedMobileFcmToken, registerMobileFcmToken, subscribeMobilePush, unregisterMobileFcmToken } from '../services/pushNotificationService';
+import { navigateToNoticeLink } from '../navigation/navRef';
 import { CategoryKey, DocKey } from '../data/catalog';
 import { LangCode, setLang as setI18nLang } from '../i18n';
 
@@ -67,9 +69,9 @@ export type CaseStatus = 'new' | 'accepted' | 'quoted' | 'paid' | 'done' | 'comp
 
 export type Msg = { id: string; from: 'client' | 'advocate' | 'system'; kind: 'text' | 'image' | 'quote'; text: string | null; hasFile: boolean; quote: { fee: number; scope: string; validTill: string } | null; at: string };
 
-type Prefs = { v: 2; lang: LangCode; langChosen: boolean; introSeen: boolean; role: Role | null };
+type Prefs = { v: 2; lang: LangCode; langChosen: boolean; introSeen: boolean; role: Role | null; pushEnabled?: boolean; waEnabled?: boolean };
 const PREFS_KEY = 'vakeelbhai.prefs.v2';
-const initialPrefs: Prefs = { v: 2, lang: 'en', langChosen: false, introSeen: false, role: null };
+const initialPrefs: Prefs = { v: 2, lang: 'en', langChosen: false, introSeen: false, role: null, pushEnabled: true, waEnabled: true };
 
 type Ctx = {
   prefs: Prefs;
@@ -81,6 +83,8 @@ type Ctx = {
   chooseLang: (l: LangCode) => void;
   seeIntro: () => void;
   chooseRole: (r: Role) => void;
+  setPushEnabled: (on: boolean) => Promise<void>;
+  setWaEnabled: (on: boolean) => void;
   /** After the OTP is verified: loads the profile. */
   login: (phone: string, otp: string) => Promise<{ isNew: boolean }>;
   logout: () => Promise<void>;
@@ -176,6 +180,22 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
 
   useLive({ notification: () => setUnread(n => n + 1) }, !!user);
 
+  const userId = user?.id;
+  const userRole = user?.role;
+  const pushEnabled = prefs.pushEnabled !== false;
+  useEffect(() => {
+    if (!userId) return;
+    if (pushEnabled) registerMobileFcmToken().catch(() => {});
+    return subscribeMobilePush({
+      onForegroundMessage: () => {
+        loadUnread();
+      },
+      onNotificationOpen: (data) => {
+        setTimeout(() => navigateToNoticeLink(data, userRole), 250);
+      },
+    });
+  }, [userId, userRole, pushEnabled, loadUnread]);
+
   const value = useMemo<Ctx>(
     () => ({
       prefs,
@@ -190,6 +210,13 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       },
       seeIntro: () => savePrefs(p => ({ ...p, introSeen: true })),
       chooseRole: r => savePrefs(p => ({ ...p, role: r })),
+      setPushEnabled: async on => {
+        savePrefs(p => ({ ...p, pushEnabled: on }));
+        if (!userId) return;
+        if (on) await registerMobileFcmToken().catch(() => {});
+        else await unregisterMobileFcmToken().catch(() => {});
+      },
+      setWaEnabled: on => savePrefs(p => ({ ...p, waEnabled: on })),
       login: async (phone, otp) => {
         const role = prefs.role ?? 'client';
         const d = await verifyOtp(phone, role, otp);
@@ -200,13 +227,16 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         return { isNew: d.isNew };
       },
       logout: async () => {
-        await api('/auth/logout', { method: 'POST' }).catch(() => {});
+        const fcmToken = (await unregisterMobileFcmToken().catch(() => null)) || (await getSavedMobileFcmToken());
+        await api('/auth/logout', { method: 'POST', body: fcmToken ? { fcmToken, platform: 'mobile' } : {} }).catch(() => {});
         await clearTokens();
         signOutLocal();
         savePrefs(p => ({ ...p, role: null }));
       },
       deleteAccount: async () => {
         await api('/auth/account', { method: 'DELETE' });
+        // Backend already clears FCM tokens on deletion; clean up local device state only after success.
+        await unregisterMobileFcmToken().catch(() => {});
         await clearTokens();
         signOutLocal();
         savePrefs(p => ({ ...p, role: null }));
@@ -215,7 +245,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       reloadMeta,
       setUnread,
     }),
-    [prefs, ready, user, me, meta, unread, savePrefs, signOutLocal, reloadMe, reloadMeta, loadUnread],
+    [prefs, ready, user, userId, me, meta, unread, savePrefs, signOutLocal, reloadMe, reloadMeta, loadUnread],
   );
 
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;

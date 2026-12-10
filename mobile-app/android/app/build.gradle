@@ -88,7 +88,7 @@ android {
 
     namespace "com.vakeelbhai.app"
     defaultConfig {
-        applicationId "com.vakeelbhai.app"
+        applicationId "com.vakeelbhai.user"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
@@ -157,4 +157,8 @@ dependencies {
     } else {
         implementation jscFlavor
     }
+}
+
+if (file("google-services.json").exists()) {
+    apply plugin: "com.google.gms.google-services"
 }

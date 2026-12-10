@@ -137,10 +137,10 @@ const ORDER = {
   refunded: { label: 'Refunded', tone: 'red' },
 }
 
-function AddVehicle({ onAdded, onCancel }) {
+function AddVehicle({ onAdded, onCancel, initialPlate = '' }) {
   const toast = useToast()
   const [type, setType] = useState('')
-  const [plate, setPlate] = useState('')
+  const [plate, setPlate] = useState(initialPlate)
   const [busy, setBusy] = useState(false)
   const add = async (e) => {
     e.preventDefault()
@@ -195,11 +195,13 @@ function AddVehicle({ onAdded, onCancel }) {
 
 export function Challan({ meta }) {
   const nav = useNavigate()
+  const [sp, setSp] = useSearchParams()
+  const initialPlate = (sp.get('plate') || '').toUpperCase().slice(0, 15)
   const toast = useToast()
   const { pay, dialog } = useGatewayPay()
   const vehicles = useApi('/client/vehicles')
   const [vid, setVid] = useState(null)
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState(!!initialPlate)
   const [tab, setTab] = useState('pending')
   const list = vehicles.data ?? []
   const v = list.find((x) => x.id === vid) ?? list[0]
@@ -250,13 +252,15 @@ export function Challan({ meta }) {
       {!cfg.lookup ? <Note tone="orange">e-Challan lookup is not connected yet. It starts once the e-Challan provider is set up.</Note> : null}
       {list.length === 0 || adding ? (
         <AddVehicle
+          initialPlate={initialPlate}
           onAdded={(x) => {
             setAdding(false)
+            if (initialPlate) setSp({}, { replace: true })
             vehicles.reload()
             setVid(x.id)
             setTab('pending')
           }}
-          onCancel={list.length ? () => setAdding(false) : null}
+          onCancel={list.length ? () => (setAdding(false), initialPlate && setSp({}, { replace: true })) : null}
         />
       ) : (
         <>

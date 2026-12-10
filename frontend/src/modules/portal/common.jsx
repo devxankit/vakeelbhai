@@ -7,6 +7,7 @@ import { errText, userApi, userSession } from '@/lib/api'
 import { IMG } from '@/lib/catalog'
 import { useLive } from '@/lib/live'
 import { ago, phonePretty } from '@/lib/format'
+import { registerFCMToken, setupForegroundNotificationHandler } from '@/services/pushNotificationService'
 
 /* ---------------- login (mobile OTP only) ---------------- */
 
@@ -45,6 +46,7 @@ export function PortalLogin({ role: initialRole, onDone }) {
     try {
       const j = await userApi('/auth/otp/verify', { method: 'POST', body: { phone, role, otp: c } })
       userSession.set(j.data.accessToken)
+      registerFCMToken({ forceUpdate: true, userId: j.data.user?.id }).catch(() => {})
       onDone?.(role)
     } catch (e) {
       setError(errText(e))
@@ -149,7 +151,7 @@ export function PortalLogin({ role: initialRole, onDone }) {
                     setCode(c)
                     if (c.length === 6) verify(c)
                   }}
-                  hint={import.meta.env.DEV ? 'Development: the code is printed in the API server log' : undefined}
+                  hint={import.meta.env.DEV ? 'Development: OTP is 123456 (also printed in the API server log)' : undefined}
                 />
                 {error ? <Note tone="orange">{error}</Note> : null}
                 <Button size="lg" disabled={code.length !== 6} loading={busy} onClick={() => verify()}>
@@ -184,12 +186,26 @@ function useNotices() {
       .then((j) => (setUnread(j.data.unread), setList((l) => l.map((n) => ({ ...n, read: true })))))
       .catch(() => {})
   }
-  return { list, unread, markRead }
+  return { list, unread, markRead, reload: load }
 }
 
-export function PortalShell({ nav, user, title, onLogout, children, roleLabel }) {
+export function PortalShell({ nav, user, userId, title, onLogout, children, roleLabel }) {
   const [bell, setBell] = useState(false)
-  const { list: notices, unread, markRead } = useNotices()
+  const { list: notices, unread, markRead, reload } = useNotices()
+
+  useEffect(() => {
+    registerFCMToken({ userId }).catch(() => {})
+    let active = true
+    let unsub = () => {}
+    setupForegroundNotificationHandler(() => reload()).then((fn) => {
+      if (active) unsub = fn
+      else fn?.()
+    })
+    return () => {
+      active = false
+      unsub()
+    }
+  }, [userId, reload])
   return (
     <div className="min-h-screen bg-page lg:flex">
       <aside className="hidden lg:flex w-[248px] shrink-0 flex-col bg-ink text-white sticky top-0 h-screen p-4 gap-1">

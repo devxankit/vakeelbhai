@@ -36,7 +36,7 @@ const STATUS = { ...CASE_STATUS, new: { label: 'New request', tone: 'gold' }, de
 const ratesFor = (meta, category) => ({ commission: meta.categories.find((c) => c.key === category)?.commission ?? meta.rates.commission, gst: meta.rates.gst })
 const pct = (f) => Math.round(f * 10000) / 100 + '%'
 
-export default function AdvocateArea({ me, meta, onLogout, onRefresh }) {
+export default function AdvocateArea({ me, meta, onLogout, onDeleteAccount, onRefresh }) {
   const loc = useLocation()
   const title = NAV.find((n) => (n.end ? loc.pathname === n.to : loc.pathname.startsWith(n.to)))?.label ?? 'Advocate'
   const cases = useCases()
@@ -53,7 +53,7 @@ export default function AdvocateArea({ me, meta, onLogout, onRefresh }) {
         <Route path="wallet/withdraw" element={<Withdraw />} />
         <Route path="wallet/bank" element={<Bank me={me} />} />
         <Route path="membership/plans" element={<Plans me={me} meta={meta} renew onBack={() => window.history.back()} onPaid={onRefresh} />} />
-        <Route path="profile" element={<Profile me={me} meta={meta} onLogout={onLogout} />} />
+        <Route path="profile" element={<Profile me={me} meta={meta} onLogout={onLogout} onDeleteAccount={onDeleteAccount} />} />
         <Route path="help" element={<HelpDesk base="/advocate/help" wa={meta.supportWhatsApp} />} />
         <Route path="help/new" element={<NewTicket base="/advocate/help" role="advocate" />} />
         <Route path="help/:id" element={<Ticket base="/advocate/help" />} />
@@ -770,7 +770,7 @@ function Bank({ me }) {
   }, [me.user.name])
   if (cur === undefined) return <PageLoader />
   const bankOk = f.account.length >= 9 && /^[A-Z]{4}0[A-Z0-9]{6}$/.test(f.ifsc)
-  const upiOk = /^[\w.-]+@[\w]+$/.test(f.upi)
+  const upiOk = /^[a-z0-9.\-_]{2,256}@[a-z]{2,64}$/.test(f.upi)
   const save = async () => {
     setBusy(true)
     try {
@@ -791,7 +791,7 @@ function Bank({ me }) {
       <Field label="IFSC" value={f.ifsc} onChange={(e) => setF({ ...f, ifsc: e.target.value.toUpperCase().slice(0, 11) })} placeholder="e.g. HDFC0001234" />
       <p className="text-center text-[13px] font-bold text-muted">or</p>
       <Field label="UPI ID" value={f.upi} onChange={(e) => setF({ ...f, upi: e.target.value.trim().toLowerCase() })} placeholder="name@bank" />
-      <Note icon={ShieldCheck}>The account must be in your name. Our team checks it before the first payout. The account number is stored encrypted.</Note>
+      <Note icon={ShieldCheck}>The account must be in your name. Our team checks it before the first payout. The account number is stored encrypted.{cur?.accountLast4 ? ' Saving without re-entering the account number clears the saved bank account.' : ''}</Note>
       <Button size="lg" loading={busy} disabled={!f.holder.trim() || !(bankOk || upiOk)} onClick={save}>
         Save
       </Button>
@@ -799,8 +799,21 @@ function Bank({ me }) {
   )
 }
 
-function Profile({ me, meta, onLogout }) {
+function Profile({ me, meta, onLogout, onDeleteAccount }) {
   const nav = useNavigate()
+  const toast = useToast()
+  const [showPractice, setShowPractice] = useState(false)
+  const [confirmDel, setConfirmDel] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const removeAccount = async () => {
+    setDeleting(true)
+    try {
+      await onDeleteAccount()
+    } catch (e) {
+      toast(errText(e), 'red')
+      setDeleting(false)
+    }
+  }
   const row = (Icon, title, sub, onClick) => (
     <button onClick={onClick} className="w-full flex items-center gap-3 px-4 py-3.5 border-t border-line-soft first:border-0 text-left hover:bg-page">
       <Icon className="size-5 text-muted" />
@@ -827,21 +840,47 @@ function Profile({ me, meta, onLogout }) {
       </Card>
       <Card className="overflow-hidden">
         {row(IdCard, 'Membership card', me.membership.planName + ' · ' + me.membership.memberId, () => nav('/advocate/membership'))}
-        {row(FileCheck, 'My documents', 'All approved', () => nav('/advocate/profile?docs=1'))}
-        {row(Briefcase, 'Practice details', me.practice.map((k) => catOf(meta, k).short).join(', '), () => nav('/advocate/profile?docs=1'))}
-        {row(MessageCircle, 'Help and support', undefined, () => nav('/help'))}
+        {row(FileCheck, 'My documents', 'All approved', () => document.getElementById('adv-docs')?.scrollIntoView({ behavior: 'smooth' }))}
+        {row(Briefcase, 'Practice details', me.practice.map((k) => catOf(meta, k).short).join(', '), () => setShowPractice((v) => !v))}
+        {row(MessageCircle, 'Help and support', 'Write to the Vakeel Bhai team', () => nav('/advocate/help'))}
       </Card>
+      {showPractice ? (
+        <Card className="p-4 flex flex-col gap-2">
+          <p className="text-[14px] font-bold">Practice details</p>
+          <BillRow label="Practice areas" value={me.practice.map((k) => catOf(meta, k).short).join(', ')} />
+          <BillRow label="Experience" value={me.experienceYears != null ? me.experienceYears + ' years' : '—'} />
+          <BillRow label="Courts" value={me.courts || '—'} />
+          <BillRow label="District" value={me.district || '—'} />
+          <BillRow label="Enrolment no." value={me.enrolmentNumber || '—'} />
+        </Card>
+      ) : null}
       <DocsList me={me} />
-      <Button variant="danger" icon={LogOut} onClick={onLogout}>
-        Log out
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="line" onClick={() => setConfirmDel(true)}>
+          Delete account
+        </Button>
+        <Button variant="danger" icon={LogOut} onClick={onLogout}>
+          Log out
+        </Button>
+      </div>
+      <Modal
+        open={confirmDel}
+        onClose={() => !deleting && setConfirmDel(false)}
+        title="Delete your account?"
+        footer={
+          <Button variant="danger" loading={deleting} onClick={removeAccount}>
+            Delete my account
+          </Button>
+        }>
+        <p className="text-[14px] text-text-2">This erases your name and email and logs you out everywhere. Payment and case records are kept as the law requires. It cannot be undone.</p>
+      </Modal>
     </div>
   )
 }
 
 function DocsList({ me }) {
   return (
-    <Card className="px-4 py-1">
+    <Card id="adv-docs" className="px-4 py-1">
       <p className="py-2.5 text-[14px] font-bold">My documents</p>
       {me.documents.map((d) => (
         <div key={d.key} className="flex items-center gap-3 py-2.5 border-t border-line-soft">

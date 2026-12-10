@@ -4,9 +4,10 @@ import { ArrowLeft, Camera, Check, Clock, FileCheck, IdCard, Image as ImageIcon,
 import { Button, Card, CategoryArt, Field, Note, PageLoader, Pill, Radio, Select, Timeline, Wordmark, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import AdvocateArea from './AdvocateArea'
-import { CATEGORIES, DISTRICTS, DOC_STEPS, IMG, STATES } from '@/lib/catalog'
+import { DISTRICTS, DOC_STEPS, IMG, STATES } from '@/lib/catalog'
 import { errText, publicApi, refreshUser, uploadForm, userApi, userFileUrl, userSession } from '@/lib/api'
 import { closeLive } from '@/lib/live'
+import { getSavedWebFcmToken, registerFCMToken, setupForegroundNotificationHandler, unregisterFCMToken } from '@/services/pushNotificationService'
 import { useGatewayPay } from '@/lib/pay'
 import { dateShort, phonePretty, useTitle } from '@/lib/format'
 import { inr } from '@/lib/money'
@@ -48,11 +49,21 @@ export default function AdvocatePortal() {
   }, [load])
 
   const logout = async () => {
+    const fcmToken = getSavedWebFcmToken()
+    await unregisterFCMToken().catch(() => {})
     try {
-      await userApi('/auth/logout', { method: 'POST' })
+      await userApi('/auth/logout', { method: 'POST', body: fcmToken ? { fcmToken, platform: 'web' } : {} })
     } catch {
       /* already gone */
     }
+    userSession.clear()
+    closeLive('user')
+    setMe(null)
+  }
+
+  const deleteAccount = async () => {
+    await userApi('/auth/account', { method: 'DELETE' })
+    await unregisterFCMToken().catch(() => {})
     userSession.clear()
     closeLive('user')
     setMe(null)
@@ -73,7 +84,7 @@ export default function AdvocatePortal() {
     )
   if (me === undefined || !meta) return <PageLoader />
   // Verified with an active membership: the app's main tabs (AdvTabs).
-  if (me.verification.status === 'approved' && me.membership?.active) return <AdvocateArea me={me} meta={meta} onLogout={logout} onRefresh={load} />
+  if (me.verification.status === 'approved' && me.membership?.active) return <AdvocateArea me={me} meta={meta} onLogout={logout} onDeleteAccount={deleteAccount} onRefresh={load} />
 
   return (
     <Shell me={me} onLogout={logout}>
@@ -85,6 +96,22 @@ export default function AdvocatePortal() {
 /* ---------------- shell ---------------- */
 
 function Shell({ me, onLogout, children }) {
+  const uid = me?.user?.id
+  useEffect(() => {
+    if (!uid) return
+    registerFCMToken({ userId: uid }).catch(() => {})
+    let active = true
+    let unsub = () => {}
+    setupForegroundNotificationHandler().then((fn) => {
+      if (active) unsub = fn
+      else fn?.()
+    })
+    return () => {
+      active = false
+      unsub()
+    }
+  }, [uid])
+
   return (
     <div className="min-h-screen bg-page flex flex-col">
       <header className="bg-ink">

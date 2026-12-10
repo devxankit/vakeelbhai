@@ -88,9 +88,9 @@ function Footer() {
         <div className="flex flex-col gap-3 max-w-xs">
           <Wordmark className="h-8 self-start" />
           <p className="text-[13px] leading-relaxed text-on-ink-muted">{t('Vakeel Bhai connects clients with verified advocates. We are a technology platform, not a law firm.')}</p>
-          <a href="/help" className="inline-flex items-center gap-2 text-[13px] font-semibold text-gold">
-            <MessageCircle className="size-4" /> {t('WhatsApp support')}
-          </a>
+          <Link to="/contact" className="inline-flex items-center gap-2 text-[13px] font-semibold text-gold">
+            <MessageCircle className="size-4" /> {t('Contact support')}
+          </Link>
         </div>
         {cols.map((c) => (
           <div key={c.title} className="flex flex-col gap-2.5">

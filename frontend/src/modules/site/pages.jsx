@@ -299,7 +299,7 @@ export function ChallanPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            nav('/app/challan')
+            nav('/app/challan?plate=' + encodeURIComponent(num.trim().toUpperCase()))
           }}
           className="flex flex-wrap gap-2.5">
           <Field label={t('Vehicle number')} className="flex-[1_1_240px]" value={num} onChange={(e) => setNum(e.target.value.toUpperCase())} placeholder="MP 09 AB 1234" />

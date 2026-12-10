@@ -8,6 +8,15 @@ import { api, ApiError, errText, fileSource } from '../api/client';
 import { inr } from '../utils/money';
 import { tr } from '../i18n';
 
+function loadRazorpay(): { open(opts: any): Promise<any> } | null {
+  try {
+    const mod = require('react-native-razorpay');
+    return mod?.default ?? mod ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /* ---------- loading and errors ---------- */
 
 export function Loading({ label }: { label?: string }) {
@@ -92,6 +101,35 @@ export function usePay() {
         pending.current = { resolve, reject };
         setOpen(co);
       });
+    }
+    if (co.gateway.provider === 'razorpay' && co.gateway.keyId) {
+      const rzp = loadRazorpay();
+      if (rzp?.open) {
+        try {
+          const r = await rzp.open({
+            key: co.gateway.keyId,
+            order_id: co.gateway.orderId,
+            amount: co.gateway.amount,
+            currency: co.gateway.currency,
+            name: 'Vakeel Bhai',
+            description: 'Vakeel Bhai payment',
+            theme: { color: '#0E0E0E' },
+          });
+          return (
+            await api('/payments/' + co.payment.id + '/verify', {
+              method: 'POST',
+              body: { orderId: r.razorpay_order_id, paymentId: r.razorpay_payment_id, signature: r.razorpay_signature },
+            })
+          ).data;
+        } catch (e: any) {
+          await api('/payments/' + co.payment.id + '/cancel', { method: 'POST' }).catch(() => {});
+          const desc = String(e?.description || e?.message || '');
+          if (e?.code === 0 || e?.code === 2 || /cancel/i.test(desc)) {
+            throw Object.assign(new Error('Payment cancelled'), { code: 'CANCELLED' });
+          }
+          throw new ApiError(502, { error: { code: 'PAYMENT_FAILED', message: desc || tr('Payment could not be completed.') } });
+        }
+      }
     }
     await api('/payments/' + co.payment.id + '/cancel', { method: 'POST' }).catch(() => {});
     throw new ApiError(503, { error: { code: 'GATEWAY_NOT_IN_APP', message: tr('Online payment opens here once Razorpay is connected to the app.') } });

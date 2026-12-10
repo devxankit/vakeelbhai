@@ -6,6 +6,7 @@ import { validate } from '../../middleware/validate.js'
 import { ok } from '../../utils/http.js'
 import { logger } from '../../utils/logger.js'
 import { toUser } from '../../realtime/io.js'
+import { sendPushToUser } from '../../providers/push/firebase.js'
 
 /**
  * In-app notifications for clients and advocates (the bell in the app and on the website).
@@ -39,6 +40,7 @@ export async function notifyUser(userId, title, body, link) {
   try {
     const n = await Notification.create({ user: userId, title, body, link })
     toUser(userId, 'notification', view(n))
+    await sendPushToUser(userId, { title, body, link })
   } catch (err) {
     logger.error({ err }, 'Notification failed')
   }

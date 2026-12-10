@@ -14,6 +14,7 @@ import * as X from '../screens/services';
 import * as V from '../screens/advocate';
 import * as S from '../screens/shared';
 import { tr, useLang } from '../i18n';
+import { navigationRef } from './navRef';
 
 const Stack = createNativeStackNavigator();
 const Tabs = createBottomTabNavigator();
@@ -110,7 +111,7 @@ function AdvTabs() {
 
 export default function RootNavigator() {
   return (
-    <NavigationContainer theme={theme}>
+    <NavigationContainer ref={navigationRef} theme={theme}>
       {/* The app draws edge to edge, so Android does not resize for the keyboard: every screen keeps its bottom bar above it. */}
       <Stack.Navigator
         screenLayout={KeyboardLayout}

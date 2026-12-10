@@ -18,6 +18,9 @@ beforeEach(async () => {
 const { Category } = await import('../src/modules/categories/category.model.js')
 const { SOW_CATEGORIES } = await import('../src/modules/categories/sowCategories.js')
 const { Otp } = await import('../src/modules/auth/otp.model.js')
+const { User } = await import('../src/modules/users/user.model.js')
+const { setPushSender } = await import('../src/providers/push/firebase.js')
+const { notifyUser } = await import('../src/modules/notifications/notifications.js')
 const DOCS = ['districtBar', 'stateBar', 'enrolment', 'aadhaarFront', 'aadhaarBack']
 
 async function advocate() {
@@ -83,5 +86,76 @@ describe('Delete my account', () => {
     const res = await t.api().delete('/api/auth/account').set(bearer(c.accessToken)).expect(409)
     assert.equal(res.body.error.code, 'ACTIVE_WORK')
     assert.equal((await t.api().delete('/api/auth/account').set(bearer(a.tok)).expect(409)).body.error.code, 'ACTIVE_WORK')
+  })
+})
+
+describe('FCM push notifications', () => {
+  test('saves, deduplicates, switches ownership, caps at 10, removes, and sends test + notification pushes', async () => {
+    const sent = []
+    setPushSender(async (tokens, payload) => {
+      sent.push({ tokens, payload })
+      return { successCount: tokens.length, failureCount: 0 }
+    })
+    try {
+      const c1 = await loginUser(t, '9876500111', 'client')
+      const c2 = await loginUser(t, '9876500112', 'client')
+
+      // Save web + mobile tokens and verify deduplication & 10-token cap
+      for (let i = 0; i < 12; i++) {
+        await t.api().post('/api/fcm-tokens/save').set(bearer(c1.accessToken)).send({ token: 'web-token-00000-' + i, platform: 'web' }).expect(200)
+      }
+      await t.api().post('/api/fcm-tokens/mobile/save').set(bearer(c1.accessToken)).send({ token: 'mob-token-00000-1' }).expect(200)
+      let u1 = await User.findById(c1.user.id).lean()
+      assert.equal(u1.fcmTokens.length, 10)
+      assert.equal(u1.fcmTokens[0], 'web-token-00000-2')
+      assert.deepEqual(u1.fcmTokenMobile, ['mob-token-00000-1'])
+
+      // Same device token saved by another account detaches from the old account
+      await t.api().post('/api/fcm-tokens/save').set(bearer(c2.accessToken)).send({ token: 'web-token-00000-11', platform: 'web' }).expect(200)
+      u1 = await User.findById(c1.user.id).lean()
+      const u2 = await User.findById(c2.user.id).lean()
+      assert.equal(u1.fcmTokens.includes('web-token-00000-11'), false)
+      assert.deepEqual(u2.fcmTokens, ['web-token-00000-11'])
+
+      // Test push endpoint
+      const testRes = await t.api().post('/api/fcm-tokens/test').set(bearer(c2.accessToken)).expect(200)
+      assert.equal(testRes.body.data.sent, 1)
+      assert.equal(sent[0].payload.title, 'Vakeel Bhai Test Notification')
+      assert.equal(sent[0].payload.data.link, '/app')
+
+      // notifyUser sends both in-app notification and FCM push
+      await notifyUser(c2.user.id, 'Case update', 'Your request has an update', { kind: 'request', id: 'VB-1001' })
+      assert.equal(sent.length, 2)
+      assert.equal(sent[1].payload.title, 'Case update')
+      assert.equal(sent[1].payload.data.link, '/app/requests/VB-1001')
+
+      // Admin broadcast sends push to active users with tokens
+      await t.api().post('/api/admin/notifications/broadcast').set(bearer(admin)).send({ audience: 'clients', title: 'Maintenance notice', body: 'Scheduled update tonight.' }).expect(200)
+      assert.equal(sent.length, 3)
+      assert.equal(sent[2].payload.title, 'Maintenance notice')
+
+      // Remove token on logout
+      await t.api().delete('/api/fcm-tokens/remove').set(bearer(c2.accessToken)).send({ token: 'web-token-00000-11', platform: 'web' }).expect(200)
+      assert.deepEqual((await User.findById(c2.user.id).lean()).fcmTokens, [])
+
+      // Session-linked logout: logging out revokes only that device's FCM token automatically,
+      // and when no active session remains, notifyUser sends no pushes.
+      await t.api().post('/api/fcm-tokens/save').set(bearer(c1.accessToken)).send({ token: 'device-a-token-12345', platform: 'web' }).expect(200)
+      await Otp.deleteMany({}) // skip the 30 s resend cooldown for second device login
+      const c1b = await loginUser(t, '9876500111', 'client')
+      await t.api().post('/api/fcm-tokens/save').set(bearer(c1b.accessToken)).send({ token: 'device-b-token-12345', platform: 'web' }).expect(200)
+      await t.api().post('/api/auth/logout').set(bearer(c1.accessToken)).expect(200)
+      const afterFirstLogout = await User.findById(c1.user.id).lean()
+      assert.equal(afterFirstLogout.fcmTokens.includes('device-a-token-12345'), false)
+      assert.equal(afterFirstLogout.fcmTokens.includes('device-b-token-12345'), true)
+
+      const countBeforeSecondLogout = sent.length
+      await t.api().post('/api/auth/logout').set(bearer(c1b.accessToken)).expect(200)
+      assert.equal((await User.findById(c1.user.id).lean()).fcmTokens.includes('device-b-token-12345'), false)
+      await notifyUser(c1.user.id, 'After logout', 'Should not be pushed', { kind: 'wallet' })
+      assert.equal(sent.length, countBeforeSecondLogout)
+    } finally {
+      setPushSender(null)
+    }
   })
 })
