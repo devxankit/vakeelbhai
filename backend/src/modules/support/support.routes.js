@@ -12,6 +12,7 @@ import { audit } from '../audit/audit.service.js'
 import { nextSeq } from '../common/counter.model.js'
 import { User } from '../users/user.model.js'
 import { notifyUser } from '../notifications/notifications.js'
+import { sendPushToAdmins } from '../../providers/push/firebase.js'
 import { SUPPORT_TOPICS, SupportMessage, SupportTicket, TICKET_STATUS } from './support.models.js'
 
 const iso = (d) => (d ? new Date(d).toISOString() : null)
@@ -27,6 +28,17 @@ function notify(t, m) {
   const payload = { number: t.number, status: t.status, message: m ? messageView(m) : null }
   toUser(t.user, 'support:update', payload)
   toAdmins('support:update', payload)
+}
+
+/** Push to the admin panel when a client or advocate opens a ticket or writes in one. Fire and forget. */
+function pushToSupport(t, text, isNew) {
+  const who = t.role === 'advocate' ? 'Advocate' : 'Client'
+  sendPushToAdmins({
+    title: isNew ? 'New help desk ticket ' + t.number : 'New message on ' + t.number,
+    body: who + ': ' + (isNew ? t.subject + ' · ' : '') + (text ? text.slice(0, 120) : 'sent a photo'),
+    link: '/admin/support/' + t.number,
+    data: { type: 'support_ticket', id: t.number },
+  })
 }
 
 /** Post a message and move the ticket to the right status, in one transaction. */
@@ -69,6 +81,7 @@ export function supportRoutes() {
         return { t: doc, m: first }
       })
       notify(t, m)
+      pushToSupport(t, b.message, true)
       created(res, ticketView(t))
     },
   )
@@ -83,6 +96,7 @@ export function supportRoutes() {
   r.post('/tickets/:number/messages', validate({ params: numberParam, body: z.object({ text }) }), async (req, res) => {
     const out = await addMessage(await own(req), { from: 'user', sender: req.auth.id, kind: 'text', text: req.valid.body.text }, 'user')
     notify(out.t, out.m)
+    pushToSupport(out.t, req.valid.body.text, false)
     created(res, messageView(out.m))
   })
 
@@ -91,6 +105,7 @@ export function supportRoutes() {
     const saved = await savePrivate(req.file.buffer, String(t._id))
     const out = await addMessage(t, { from: 'user', sender: req.auth.id, kind: 'image', file: { ...saved, mime: req.file.mime, uploadedAt: new Date() } }, 'user')
     notify(out.t, out.m)
+    pushToSupport(out.t, null, false)
     created(res, messageView(out.m))
   })
 

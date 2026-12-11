@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { BadgeCheck, BarChart3, Car, Contact, FileText, Headset, Receipt, Tag, Inbox, IndianRupee, Landmark, CreditCard, FolderTree, History, LayoutDashboard, LogOut, Menu, Settings as SettingsIcon, UserCog, Users, X } from 'lucide-react'
-import { Button, Field, Note, PageLoader, Wordmark, cx } from '@/components/ui'
+import { Button, Field, Note, PasswordField, PageLoader, Wordmark, cx } from '@/components/ui'
 import { IMG } from '@/lib/catalog'
 import { useTitle } from '@/lib/format'
 import { adminApi, adminSession, ApiError, refreshAdmin } from '@/lib/api'
+import { registerAdminFCMToken, setupForegroundNotificationHandler, unregisterAdminFCMToken } from '@/services/pushNotificationService'
 import { AdminCtx, useAdmin } from './context'
 import { Account, AuditLogPage, Categories, Dashboard, SettingsPage, Team } from './pages'
 import { AdvocateDetail, Advocates, Clients, Plans } from './people'
@@ -52,7 +53,24 @@ export default function AdminApp() {
       .finally(() => setChecking(false))
   }, [])
 
+  // Push notifications for the team: new advocates to verify, help desk tickets.
+  const adminId = admin?.id
+  useEffect(() => {
+    if (!adminId) return
+    registerAdminFCMToken().catch(() => {})
+    let off = () => {}
+    let gone = false
+    setupForegroundNotificationHandler()
+      .then((fn) => (gone ? fn() : (off = fn)))
+      .catch(() => {})
+    return () => {
+      gone = true
+      off()
+    }
+  }, [adminId])
+
   const logout = useCallback(async () => {
+    await unregisterAdminFCMToken().catch(() => {})
     try {
       await adminApi('/admin/auth/logout', { method: 'POST' })
     } catch {
@@ -144,7 +162,7 @@ function AdminLogin({ onIn }) {
               <p className="text-muted text-[14px] mt-1">Use the email and password your super admin gave you.</p>
             </div>
             <Field label="Email" type="email" autoComplete="username" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} />
-            <Field label="Password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+            <PasswordField label="Password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
             {error ? <Note tone="orange">{error}</Note> : null}
             <Button type="submit" size="lg" loading={busy} disabled={!email || !password}>
               Log in

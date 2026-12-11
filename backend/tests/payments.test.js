@@ -1,4 +1,4 @@
-import { after, before, beforeEach, describe, test } from 'node:test'
+import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import { PNG, bearer, clearDb, createAdmin, loginAdmin, loginUser, startTestServer } from './helpers.js'
@@ -22,6 +22,10 @@ const { WalletTransaction, Wallet } = await import('../src/modules/wallet/wallet
 const { Payment, PayoutAccount } = await import('../src/modules/payments/payment.models.js')
 const { ServiceRequest } = await import('../src/modules/requests/request.models.js')
 const { autoConfirmDue, expireCheckouts } = await import('../src/modules/payments/payment.service.js')
+const { checkMoney } = await import('../src/modules/payments/moneyCheck.js')
+
+// After every money flow below, the books must balance: amounts match the pricing rules, wallets match their ledger.
+afterEach(async () => assert.deepEqual((await checkMoney()).problems, []))
 
 const DOCS = ['districtBar', 'stateBar', 'enrolment', 'aadhaarFront', 'aadhaarBack']
 
@@ -62,6 +66,22 @@ const wallet = async (tok, role) => (await t.api().get('/api/' + role + '/wallet
 const credit = (userId, amount) => t.api().post('/api/admin/wallets/' + userId + '/adjust').set(bearer(admin)).send({ amount, reason: 'Goodwill credit for testing' }).expect(200)
 
 describe('client payment', () => {
+  test('the money check catches a wrong payout and a wallet that does not match its ledger', async () => {
+    const { c, id } = await quoted()
+    await pay(c.tok, id)
+    assert.deepEqual((await checkMoney()).problems, [])
+    const p = await Payment.findOne({ status: 'paid' })
+    await Payment.updateOne({ _id: p._id }, { $inc: { 'payout.netPaise': 100 } })
+    const w = await Wallet.findOne({ role: 'advocate' })
+    await Wallet.updateOne({ _id: w._id }, { $inc: { holdPaise: 500 } })
+    const found = (await checkMoney()).problems.join(' | ')
+    assert.match(found, /advocate net/)
+    assert.match(found, /hold is/)
+    // Put it back, so the check after this test passes.
+    await Payment.updateOne({ _id: p._id }, { $inc: { 'payout.netPaise': -100 } })
+    await Wallet.updateOne({ _id: w._id }, { $inc: { holdPaise: -500 } })
+  })
+
   test('preview: ₹8,000 criminal → GST 18% → ₹9,440; advocate sees payout ₹6,112 after paying', async () => {
     const { c, a, id } = await quoted()
     const p = (await t.api().get('/api/client/requests/' + id + '/checkout').set(bearer(c.tok)).expect(200)).body.data

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowDown, ArrowUp, FolderTree, Pencil, Plus } from 'lucide-react'
-import { Button, Card, Drawer, EmptyState, Field, Modal, Note, PageLoader, Pill, Select, Stat, Table, Toggle, cx, useToast } from '@/components/ui'
+import { Button, Card, Drawer, Dropdown, EmptyState, Field, Modal, Note, PageLoader, PasswordField, Pill, Select, Stat, Table, Toggle, cx, useToast } from '@/components/ui'
 import { adminApi, adminSession, errText } from '@/lib/api'
 import { inr } from '@/lib/money'
 import { ago, dateShort, time } from '@/lib/format'
@@ -530,10 +530,15 @@ export function Team() {
               </p>
               <p className="text-[12px] text-muted">{a.email}</p>
             </div>,
-            <select key="r" disabled={a.id === me.id} value={a.role} onChange={(e) => update(a, { role: e.target.value })} className="h-9 rounded-lg border border-line-strong bg-white px-2 text-[13px] disabled:opacity-60" aria-label={'Role of ' + a.name}>
-              <option value="super_admin">Super admin</option>
-              <option value="staff">Staff</option>
-            </select>,
+            <Dropdown
+              key="r"
+              disabled={a.id === me.id}
+              value={a.role}
+              onChange={(e) => update(a, { role: e.target.value })}
+              options={[{ value: 'super_admin', label: 'Super admin' }, { value: 'staff', label: 'Staff' }]}
+              aria-label={'Role of ' + a.name}
+              className="h-9 w-[140px] rounded-lg border border-line-strong bg-white px-2.5 text-[13px]"
+            />,
             a.status === 'active' ? <Pill tone="green">Active</Pill> : <Pill tone="red">Disabled</Pill>,
             a.lastLoginAt ? ago(new Date(a.lastLoginAt).getTime()) : 'Never',
             <div key="x" className="flex gap-2 justify-end">
@@ -592,7 +597,7 @@ function AddAdmin({ open, onClose, onAdded }) {
       <Field label="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
       <Field label="Email" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
       <Select label="Role" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })} options={[{ value: 'staff', label: 'Staff' }, { value: 'super_admin', label: 'Super admin' }]} />
-      <Field label="Temporary password" type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} hint="At least 10 characters. Ask them to change it after their first login." />
+      <PasswordField label="Temporary password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} hint="At least 10 characters. Ask them to change it after their first login." />
       {error ? <Note tone="orange">{error}</Note> : null}
     </Drawer>
   )
@@ -628,7 +633,7 @@ function ResetPassword({ admin, onClose, onDone }) {
           Set password
         </Button>
       }>
-      <Field label="New password" type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} hint="At least 10 characters. This logs them out everywhere." />
+      <PasswordField label="New password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} hint="At least 10 characters. This logs them out everywhere." />
       {error ? <Note tone="orange">{error}</Note> : null}
     </Modal>
   )
@@ -746,9 +751,9 @@ export function Account() {
       <PageHead title="My account" sub={admin.email + ' · ' + (admin.role === 'super_admin' ? 'Super admin' : 'Staff')} />
       <Section title="Change password" sub="Changing it logs you out on every other device.">
         <form onSubmit={save} className="flex flex-col gap-4">
-          <Field label="Current password" type="password" autoComplete="current-password" value={f.currentPassword} onChange={(e) => setF({ ...f, currentPassword: e.target.value })} />
-          <Field label="New password" type="password" autoComplete="new-password" value={f.newPassword} onChange={(e) => setF({ ...f, newPassword: e.target.value })} hint="At least 10 characters" />
-          <Field label="Type the new password again" type="password" autoComplete="new-password" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} error={mismatch ? 'The passwords do not match' : undefined} />
+          <PasswordField label="Current password" autoComplete="current-password" value={f.currentPassword} onChange={(e) => setF({ ...f, currentPassword: e.target.value })} />
+          <PasswordField label="New password" autoComplete="new-password" value={f.newPassword} onChange={(e) => setF({ ...f, newPassword: e.target.value })} hint="At least 10 characters" />
+          <PasswordField label="Type the new password again" autoComplete="new-password" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} error={mismatch ? 'The passwords do not match' : undefined} />
           {error ? <Note tone="orange">{error}</Note> : null}
           <Button type="submit" loading={busy} disabled={!f.currentPassword || f.newPassword.length < 10 || f.newPassword !== f.confirm}>
             Change password

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Download, ImagePlus, Plus, Send, Trash2 } from 'lucide-react'
-import { BillRow, Button, Card, Chip, Field, Modal, Note, PageLoader, Pill, Select, Table, Toggle, useToast } from '@/components/ui'
+import { BillRow, Button, Card, Chip, Field, Modal, Note, PageLoader, Pill, Select, Table, Toggle, useConfirm, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { adminApi, adminFileUrl, errText, uploadForm } from '@/lib/api'
 import { useLive } from '@/lib/live'
@@ -224,6 +224,7 @@ function BannerForm({ open, initial, onClose, onSaved }) {
 function Banners() {
   const { isSuper } = useAdmin()
   const toast = useToast()
+  const confirm = useConfirm()
   const { data, error, loading, reload } = useAdminData('/admin/banners')
   const [edit, setEdit] = useState(null)
   if (error) return <LoadError error={error} onRetry={reload} />
@@ -238,7 +239,7 @@ function Banners() {
     }
   }
   const remove = async (b) => {
-    if (!window.confirm('Delete the banner "' + b.title + '"?')) return
+    if (!(await confirm({ title: 'Delete this banner?', body: '"' + b.title + '" is removed from the app and the website.', ok: 'Delete', danger: true }))) return
     await adminApi('/admin/banners/' + b.id, { method: 'DELETE' }).then(reload, (e) => toast(errText(e), 'red'))
   }
   return (
@@ -497,6 +498,7 @@ export function Reports() {
 export function ContentPage() {
   const { isSuper } = useAdmin()
   const toast = useToast()
+  const confirm = useConfirm()
   const { data, error, loading, reload } = useAdminData('/admin/content')
   const [tab, setTab] = useState('faqs')
   const [faqs, setFaqs] = useState([])
@@ -536,7 +538,7 @@ export function ContentPage() {
     }
   }
   const send = async () => {
-    if (!window.confirm('Send "' + b.title + '" to all ' + b.audience + '?')) return
+    if (!(await confirm({ title: 'Send this notification?', body: '"' + b.title + '" goes to all ' + b.audience + ' as an in-app and push notification. It cannot be taken back.', ok: 'Send' }))) return
     setBusy(true)
     try {
       const r = await adminApi('/admin/notifications/broadcast', { method: 'POST', body: b })

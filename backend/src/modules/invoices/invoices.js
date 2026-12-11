@@ -16,6 +16,7 @@ import { ServiceRequest } from '../requests/request.models.js'
 import { ChallanOrder, prettyPlate } from '../challans/challan.models.js'
 import { GstFiling } from '../gstfiling/gstfiling.models.js'
 import { Payment } from '../payments/payment.models.js'
+import { Category } from '../categories/category.model.js'
 
 /**
  * GST invoices (SCOPE-OF-WORK 10): a PDF for every paid payment, numbered VB/<FY>/<n> at
@@ -36,11 +37,17 @@ async function invoiceData(p) {
   let subject = ''
   if (p.purpose === 'service') {
     const r = await ServiceRequest.findById(p.request).select('number category').lean()
+    const cat = r?.category ? await Category.findOne({ key: r.category }).select('name gstOnService').lean() : null
     subject = 'Legal service · request ' + (r?.number ?? '')
-    lines.push(['Advocate fee (' + (r?.category ?? 'legal service') + ')', p.amounts.feePaise])
+    lines.push(['Advocate fee (' + (cat?.name ?? r?.category ?? 'legal service') + ')', p.amounts.feePaise])
     if (p.amounts.discountPaise) lines.push(['Offer' + (p.offer?.code ? ' ' + p.offer.code : ''), -p.amounts.discountPaise])
-    lines.push(['Taxable value', p.amounts.basePaise, true])
-    lines.push(['GST ' + gstPct + '%', p.amounts.gstPaise])
+    if (p.amounts.gstPaise || cat?.gstOnService !== false) {
+      lines.push(['Taxable value', p.amounts.basePaise, true])
+      lines.push(['GST ' + gstPct + '%', p.amounts.gstPaise])
+    } else {
+      // Categories without GST on the advocate's fee: no tax line, no "GST 0%".
+      lines.push(['Amount (no GST on this service)', p.amounts.basePaise, true])
+    }
   } else if (p.purpose === 'membership') {
     subject = 'Advocate membership · ' + (p.planName ?? '')
     lines.push([(p.planName ?? 'Membership') + ' plan (' + (p.planMonths ?? '') + ' months)', p.amounts.feePaise])
@@ -112,7 +119,8 @@ export async function invoicePdf(p) {
   doc.text(money(p.amounts.totalPaise + (p.amounts.walletPaise ?? 0)), x0 + 360, y, { width: x1 - x0 - 360, align: 'right' })
   doc.moveDown(2)
   doc.font('r').fontSize(8.5).fillColor('#8A857A')
-  doc.text('Paid online through ' + (p.method || p.provider) + (p.gatewayPaymentId ? ' (ref ' + p.gatewayPaymentId + ')' : '') + ' on ' + day(p.paidAt) + '.', x0)
+  const via = p.method === 'wallet' || (!p.gatewayPaymentId && p.amounts.totalPaise === 0) ? 'Paid from the Vakeel Bhai wallet' : 'Paid online through ' + (p.method || p.provider) + (p.gatewayPaymentId ? ' (ref ' + p.gatewayPaymentId + ')' : '')
+  doc.text(via + ' on ' + day(p.paidAt) + '.', x0)
   if (p.purpose === 'service') doc.text('Vakeel Bhai collects this fee for the advocate and holds it until the client confirms the work.')
   if (p.status === 'refunded') doc.fillColor('#B42318').text('This payment was refunded. A credit note applies.')
   doc.fillColor('#8A857A').text('This is a computer-generated invoice and does not need a signature.')

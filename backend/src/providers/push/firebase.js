@@ -6,6 +6,7 @@ import { env } from '../../config/env.js'
 import { logger } from '../../utils/logger.js'
 import { User } from '../../modules/users/user.model.js'
 import { Session } from '../../modules/auth/session.model.js'
+import { AdminUser } from '../../modules/admin/adminUser.model.js'
 
 const DEAD_TOKEN_CODES = new Set(['messaging/registration-token-not-registered', 'messaging/invalid-registration-token'])
 
@@ -90,6 +91,7 @@ async function pruneDeadTokens(tokens, responses) {
       { $or: [{ fcmTokens: { $in: dead } }, { fcmTokenMobile: { $in: dead } }] },
       { $pull: { fcmTokens: { $in: dead }, fcmTokenMobile: { $in: dead } } },
     ).catch((err) => logger.warn({ err }, 'Failed to prune expired FCM tokens'))
+    await Session.updateMany({ kind: 'admin', fcmToken: { $in: dead } }, { $set: { fcmToken: null, fcmPlatform: null } }).catch((err) => logger.warn({ err }, 'Failed to prune expired admin FCM tokens'))
   }
 }
 
@@ -165,5 +167,27 @@ export async function sendPushToUsers(userIds, { title, body, data = {} }) {
     }
   } catch (err) {
     logger.error({ err }, 'FCM broadcast push failed')
+  }
+}
+
+/**
+ * Send a push notification to every browser where an active admin is signed in to the panel and
+ * allowed notifications. The token belongs to that browser's admin session, so pushes stop when the
+ * session ends (log out, expiry, revoked) even if the admin is still signed in elsewhere.
+ * link is an admin panel path, e.g. /admin/support/HD-1001. Never throws.
+ */
+export async function sendPushToAdmins({ title, body, link = '/admin', data = {} }) {
+  if (!isPushEnabled()) return
+  try {
+    const sessions = await Session.find({ kind: 'admin', revokedAt: null, expiresAt: { $gt: new Date() }, fcmToken: { $type: 'string' } }).select('subject fcmToken').lean()
+    if (!sessions.length) return
+    const active = new Set((await AdminUser.find({ _id: { $in: sessions.map((s) => s.subject) }, status: 'active' }).select('_id').lean()).map((a) => String(a._id)))
+    const tokens = [...new Set(sessions.filter((s) => active.has(String(s.subject))).map((s) => s.fcmToken))]
+    if (!tokens.length) return
+    for (let i = 0; i < tokens.length; i += 500) {
+      await sendPushNotification(tokens.slice(i, i + 500), { title, body, data: { ...data, link } })
+    }
+  } catch (err) {
+    logger.error({ err }, 'FCM push to admins failed')
   }
 }

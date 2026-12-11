@@ -22,6 +22,7 @@ import { ArrowLeft, Check, ChevronDown, ChevronRight, LucideIcon, Search, X } fr
 import T from './T';
 import { colors, font, radius } from '../theme';
 import { tr, useLang } from '../i18n';
+import { PullRefresh } from '../api/refresh';
 
 /* ---------- touch ---------- */
 
@@ -228,15 +229,19 @@ export function Body({
   gap = 12,
   style,
   bg = colors.bg,
+  refresh = true,
 }: {
   children: React.ReactNode;
   padded?: boolean;
   gap?: number;
   style?: StyleProp<ViewStyle>;
   bg?: string;
+  /** Pull down to reload everything on the screen (on by default). */
+  refresh?: boolean;
 }) {
   return (
     <ScrollView
+      refreshControl={refresh ? <PullRefresh /> : undefined}
       style={{ flex: 1, backgroundColor: bg }}
       contentContainerStyle={[{ paddingHorizontal: padded ? 14 : 0, paddingTop: padded ? 12 : 0, gap, paddingBottom: 24 }, style]}
       keyboardShouldPersistTaps="handled">

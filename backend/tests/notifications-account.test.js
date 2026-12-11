@@ -159,3 +159,66 @@ describe('FCM push notifications', () => {
     }
   })
 })
+
+describe('Admin panel push', () => {
+  test('admins get a push for an advocate to verify and for help desk tickets; not after removing the token', async () => {
+    const sent = []
+    setPushSender(async (tokens, payload) => {
+      sent.push({ tokens, payload })
+      return { successCount: tokens.length, failureCount: 0 }
+    })
+    try {
+      await t.api().post('/api/admin/fcm-tokens/save').set(bearer(admin)).send({ token: 'admin-web-token-1' }).expect(200)
+      // A user token cannot be saved on the admin route.
+      const c = await loginUser(t, '9876500120', 'client')
+      await t.api().post('/api/admin/fcm-tokens/save').set(bearer(c.accessToken)).send({ token: 'x-token-000001' }).expect(403)
+
+      // An advocate submits for verification.
+      const s = await loginUser(t, '9876500002', 'advocate')
+      await t.api().patch('/api/advocate/profile').set(bearer(s.accessToken)).send({ name: 'Rohan Malhotra', email: 'r@example.com', address: '1 Court Road', state: 'Madhya Pradesh', district: 'Indore', practice: ['criminal'], experienceYears: 10, courts: 'Indore District Court', enrolmentNumber: 'MP/1287/2014' }).expect(200)
+      await t.api().put('/api/advocate/photo').set(bearer(s.accessToken)).attach('file', PNG, 'p.png').expect(200)
+      for (const k of DOCS) await t.api().put('/api/advocate/documents/' + k).set(bearer(s.accessToken)).attach('file', PNG, 'd.png').expect(200)
+      await t.api().post('/api/advocate/verification/submit').set(bearer(s.accessToken)).expect(200)
+      await settle()
+      const review = sent.find((x) => x.payload.title === 'New advocate to verify')
+      assert.ok(review, 'verification push sent')
+      assert.deepEqual(review.tokens, ['admin-web-token-1'])
+      assert.equal(review.payload.data.link, '/admin/advocates/' + s.user.id)
+
+      // A client opens a ticket and writes again.
+      const tk = (await t.api().post('/api/support/tickets').set(bearer(c.accessToken)).send({ topic: 'payments', subject: 'Refund', message: 'Where is my refund?' }).expect(201)).body.data
+      await t.api().post('/api/support/tickets/' + tk.id + '/messages').set(bearer(c.accessToken)).send({ text: 'Any update?' }).expect(201)
+      await settle()
+      const opened = sent.find((x) => x.payload.title === 'New help desk ticket ' + tk.id)
+      assert.ok(opened, 'new ticket push sent')
+      assert.equal(opened.payload.data.link, '/admin/support/' + tk.id)
+      assert.ok(sent.find((x) => x.payload.title === 'New message on ' + tk.id && x.payload.body.includes('Any update?')))
+
+      // The admin's own reply does not push to admins.
+      const before = sent.filter((x) => x.tokens.includes('admin-web-token-1')).length
+      await t.api().post('/api/admin/support/' + tk.id + '/messages').set(bearer(admin)).send({ text: 'Processing it today.' }).expect(201)
+      // The same browser also used by a client: saving it as a user token keeps the admin push.
+      await t.api().post('/api/fcm-tokens/save').set(bearer(c.accessToken)).send({ token: 'admin-web-token-1', platform: 'web' }).expect(200)
+      await t.api().post('/api/support/tickets/' + tk.id + '/messages').set(bearer(c.accessToken)).send({ text: 'Still there?' }).expect(201)
+      await settle()
+      assert.ok(sent.find((x) => x.payload.title === 'New message on ' + tk.id && x.payload.body.includes('Still there?') && x.tokens.includes('admin-web-token-1')))
+
+      // Removed: no more admin pushes to it.
+      await t.api().delete('/api/admin/fcm-tokens/remove').set(bearer(admin)).send({ token: 'admin-web-token-1' }).expect(200)
+      const afterRemove = sent.filter((x) => x.payload.title.startsWith('New message on')).length
+      await t.api().post('/api/support/tickets/' + tk.id + '/messages').set(bearer(c.accessToken)).send({ text: 'Thanks' }).expect(201)
+      await settle()
+      assert.equal(sent.filter((x) => x.payload.title.startsWith('New message on')).length, afterRemove)
+      assert.ok(before >= 3)
+
+      // Saved again, then the admin logs out: the session ends, so pushes stop too.
+      await t.api().post('/api/admin/fcm-tokens/save').set(bearer(admin)).send({ token: 'admin-web-token-2' }).expect(200)
+      await t.api().post('/api/admin/auth/logout').set(bearer(admin)).expect(200)
+      await t.api().post('/api/support/tickets/' + tk.id + '/messages').set(bearer(c.accessToken)).send({ text: 'Hello?' }).expect(201)
+      await settle()
+      assert.equal(sent.filter((x) => x.tokens.includes('admin-web-token-2')).length, 0)
+    } finally {
+      setPushSender(null)
+    }
+  })
+})

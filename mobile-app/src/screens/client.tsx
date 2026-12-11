@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, FlatList, Image, Linking, ScrollView, Share, TextInput, View, useWindowDimensions } from 'react-native';
+import { FlatList, Image, Linking, Platform, ScrollView, Share, TextInput, View, useWindowDimensions } from 'react-native';
+import { toast, confirm, choose } from '../components/feedback';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Bell,
@@ -27,6 +28,8 @@ import {
   UserRound,
   Wallet as WalletIcon,
   X,
+  Camera,
+  Image as ImageIcon,
 } from 'lucide-react-native';
 import T from '../components/T';
 import { AppBar, BillRow, Body, BottomBar, Button, Card, Chip, Divider, EmptyState, Field, IconBtn, InkHeader, ListRow, Note, Pill, SectionHeader, Select, Tap, Timeline, Toggle, useBarStyle } from '../components/ui';
@@ -37,19 +40,49 @@ import { colors, categoryTone } from '../theme';
 import { BANNERS, CATEGORIES, categoryOf, CategoryKey, DISTRICTS, STATES } from '../data/catalog';
 import { ReqStatus, useApp, useClientMe } from '../store/AppStore';
 import { api, apiUrl, errText, photoForm } from '../api/client';
+import ReactNativeBlobUtil from 'react-native-blob-util';
 
-/** Open a payment's GST invoice PDF in the phone's browser (a link valid for 10 minutes). */
+/**
+ * Download a payment's GST invoice PDF into the phone's Downloads, with Android's own
+ * "Download complete" notification, then open it in the phone's PDF viewer. Uses a signed link
+ * valid for 10 minutes. iOS: opens the PDF (Safari shows it with a share/save button).
+ */
 export async function openInvoice(paymentId: string) {
   try {
     const j = await api('/payments/' + paymentId + '/invoice-link');
-    await Linking.openURL(apiUrl() + j.data.path);
+    const url = apiUrl() + j.data.path;
+    if (Platform.OS !== 'android') {
+      await Linking.openURL(url);
+      return;
+    }
+    const name = 'Vakeel-Bhai-' + String(j.data.invoiceNo).replace(/[^A-Za-z0-9-]+/g, '-') + '.pdf';
+    toast.info(tr('Downloading invoice'), name);
+    const res = await ReactNativeBlobUtil.config({
+      addAndroidDownloads: {
+        useDownloadManager: true,
+        notification: true,
+        title: name,
+        description: tr('GST invoice'),
+        mime: 'application/pdf',
+        mediaScannable: true,
+        storeInDownloads: true,
+        path: ReactNativeBlobUtil.fs.dirs.LegacyDownloadDir + '/' + name,
+      },
+    }).fetch('GET', url);
+    const status = res.info()?.status;
+    if (status && status >= 400) throw new Error(tr('The invoice could not be downloaded. Try again.'));
+    toast.success(tr('Invoice downloaded'), tr('Saved in Downloads') + ' · ' + name);
+    // Open it straight away; if no PDF app is installed, it stays in Downloads.
+    const saved = res.path();
+    if (saved) ReactNativeBlobUtil.android.actionViewIntent(saved, 'application/pdf').catch(() => {});
   } catch (e) {
-    Alert.alert(tr('Invoice'), errText(e));
+    toast.error(tr('Invoice not downloaded'), errText(e));
   }
 }
 
 type HomeBanner = { key: string; title: string; sub: string; tag: string; image: string | null; art: string[]; go: () => void };
 import { useApi } from '../api/hooks';
+import { PullRefresh } from '../api/refresh';
 import { useLive } from '../api/live';
 import { inr } from '../utils/money';
 import { ago, dateShort, phonePretty } from '../utils/format';
@@ -126,14 +159,14 @@ export function ClientSetup({ navigation, route }: P) {
         try {
           await api('/client/referral/apply', { method: 'POST', body: { code: ref.trim().toUpperCase() } });
         } catch (e) {
-          Alert.alert(tr('Referral code not applied'), errText(e));
+          toast.error(tr('Referral code not applied'), errText(e));
         }
       }
       await reloadMe();
       if (editing) navigation.goBack();
       else resetTo(navigation, { name: 'ClientTabs' });
     } catch (e) {
-      Alert.alert(tr('Could not save'), errText(e));
+      toast.error(tr('Could not save'), errText(e));
       setBusy(false);
     }
   };
@@ -268,7 +301,7 @@ export function ClientHome({ navigation }: P) {
         </Tap>
       </View>
 
-      <ScrollView contentContainerStyle={{ paddingTop: 12, paddingBottom: 20, gap: 16 }} showsVerticalScrollIndicator={false}>
+      <ScrollView refreshControl={<PullRefresh />} contentContainerStyle={{ paddingTop: 12, paddingBottom: 20, gap: 16 }} showsVerticalScrollIndicator={false}>
         <View style={{ gap: 8 }}>
           <ScrollView
             ref={scroller}
@@ -546,11 +579,11 @@ export function RequestNew({ navigation, route }: P) {
   const ok = issue.trim().length >= 15;
 
   const addDoc = () =>
-    Alert.alert(tr('Add a document'), tr('Photograph a paper or pick an image'), [
-      { text: tr('Camera'), onPress: async () => { const u = await takePhoto(); if (u) setDocs(d => [...d, u]); } },
-      { text: tr('Gallery'), onPress: async () => { const u = await choosePhoto(); if (u) setDocs(d => [...d, u]); } },
-      { text: tr('Cancel'), style: 'cancel' },
-    ]);
+    choose({ title: tr('Add a document'), body: tr('Photograph a paper or pick an image'), options: [{ key: 'camera', label: tr('Camera'), icon: Camera }, { key: 'gallery', label: tr('Gallery'), icon: ImageIcon }] }).then(async pick => {
+      if (!pick) return;
+      const u = pick === 'camera' ? await takePhoto() : await choosePhoto();
+      if (u) setDocs(d => [...d, u]);
+    });
 
   const submit = async () => {
     setBusy(tr('Sending your request…'));
@@ -559,7 +592,7 @@ export function RequestNew({ navigation, route }: P) {
       id = (await api('/client/requests', { method: 'POST', body: { category: cat, issue: issue.trim(), district, language: lang } })).data.id;
     } catch (e) {
       setBusy('');
-      Alert.alert(tr('Could not send the request'), errText(e));
+      toast.error(tr('Could not send the request'), errText(e));
       return;
     }
     let failed = 0;
@@ -572,7 +605,7 @@ export function RequestNew({ navigation, route }: P) {
       }
     }
     setBusy('');
-    if (failed) Alert.alert(tr('Request sent'), tr('{n} document(s) could not be uploaded. You can share them in the chat later.', { n: failed }));
+    if (failed) toast.info(tr('Request sent'), tr('{n} document(s) could not be uploaded. You can share them in the chat later.', { n: failed }));
     navigation.replace('RequestSubmitted', { id });
   };
 
@@ -989,7 +1022,7 @@ export function Checkout({ navigation, route }: P) {
       navigation.replace('PaymentDone', { id: r.id, total: paid?.total != null ? paid.total + (paid.wallet ?? 0) : b.total });
     } catch (e: any) {
       setPaying(false);
-      if (e?.code !== 'CANCELLED') Alert.alert(tr('Payment not completed'), errText(e));
+      if (e?.code !== 'CANCELLED') toast.error(tr('Payment not completed'), errText(e));
       bill.reload();
     }
   };
@@ -1130,7 +1163,7 @@ export function Confirm({ navigation, route }: P) {
       navigation.goBack();
     } catch (e) {
       setBusy(false);
-      Alert.alert(tr('Could not confirm'), errText(e));
+      toast.error(tr('Could not confirm'), errText(e));
     }
   };
   return (
@@ -1175,7 +1208,7 @@ export function Dispute({ navigation, route }: P) {
       navigation.goBack();
     } catch (e) {
       setBusy(false);
-      Alert.alert(tr('Could not raise the dispute'), errText(e));
+      toast.error(tr('Could not raise the dispute'), errText(e));
     }
   };
   return (
@@ -1316,10 +1349,10 @@ export function Refer({ navigation }: P) {
     setBusy(true);
     try {
       await api('/client/referral/apply', { method: 'POST', body: { code: code.trim().toUpperCase() } });
-      Alert.alert(tr('Code applied'), tr('Your friend earns a reward when your first paid service is done.'));
+      toast.success(tr('Code applied'), tr('Your friend earns a reward when your first paid service is done.'));
       r.reload();
     } catch (e) {
-      Alert.alert(tr('Could not apply'), errText(e));
+      toast.error(tr('Could not apply'), errText(e));
     } finally {
       setBusy(false);
     }
@@ -1492,10 +1525,11 @@ export function ClientProfile({ navigation }: P) {
             title="Log out"
             danger
             onPress={() =>
-              Alert.alert(tr('Log out?'), tr('You can log in again with your mobile number.'), [
-                { text: tr('Cancel'), style: 'cancel' },
-                { text: tr('Log out'), style: 'destructive', onPress: async () => { await logout(); resetTo(navigation, { name: 'Role' }); } },
-              ])
+              confirm({ title: tr('Log out?'), body: tr('You can log in again with your mobile number.'), ok: tr('Log out'), destructive: true }).then(async yes => {
+                if (!yes) return;
+                await logout();
+                resetTo(navigation, { name: 'Role' });
+              })
             }
           />
         </Card>

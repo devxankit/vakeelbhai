@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Image, ScrollView, View } from 'react-native';
+import { Image, ScrollView, View } from 'react-native';
+import { toast, confirm } from '../components/feedback';
 import {
   ArrowLeft,
   ArrowDownLeft,
@@ -25,6 +26,7 @@ import {
   ShieldCheck,
   TriangleAlert,
   User,
+  X,
 } from 'lucide-react-native';
 import T from '../components/T';
 import { AppBar, BillRow, Body, BottomBar, Button, Card, Chip, Select, Divider, EmptyState, Field, IconBtn, InkHeader, ListRow, Note, Pill, Radio, SectionHeader, Tap, Timeline, useBarStyle } from '../components/ui';
@@ -138,7 +140,7 @@ export function AdvDetails({ navigation }: P) {
       await reloadMe();
     } catch (e) {
       setPhoto(null);
-      Alert.alert(tr('Photo not saved'), errText(e));
+      toast.error(tr('Photo not saved'), errText(e));
     }
   };
 
@@ -150,7 +152,7 @@ export function AdvDetails({ navigation }: P) {
       if (me && !me.practice.length) navigation.navigate('AdvPractice');
       else goNext(navigation, me);
     } catch (e) {
-      Alert.alert(tr('Could not save'), errText(e));
+      toast.error(tr('Could not save'), errText(e));
     } finally {
       setBusy(false);
     }
@@ -226,7 +228,7 @@ export function AdvPractice({ navigation }: P) {
       await api('/advocate/profile', { method: 'PATCH', body: { practice, experienceYears: Number(years), courts: courts.trim(), enrolmentNumber: enrol.trim() } });
       goNext(navigation, (await reloadMe()) as AdvocateMe | null);
     } catch (e) {
-      Alert.alert(tr('Could not save'), errText(e));
+      toast.error(tr('Could not save'), errText(e));
     } finally {
       setBusy(false);
     }
@@ -295,7 +297,7 @@ export function AdvDoc({ navigation, route }: P) {
       else if (i < DOC_STEPS.length - 1) navigation.push('AdvDoc', { i: i + 1 });
       else navigation.navigate('AdvReview');
     } catch (e) {
-      Alert.alert(tr('Document not saved'), errText(e));
+      toast.error(tr('Document not saved'), errText(e));
     } finally {
       setBusy(false);
     }
@@ -307,7 +309,16 @@ export function AdvDoc({ navigation, route }: P) {
       <Body>
         <View style={{ height: 280, borderRadius: 16, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
           {uri ? (
-            <Image source={{ uri }} style={{ width: '100%', height: '100%' }} resizeMode="contain" />
+            <>
+              <Image source={{ uri }} style={{ width: '100%', height: '100%' }} resizeMode="contain" />
+              <Tap
+                onPress={() => setUri(null)}
+                accessibilityLabel={tr('Remove this photo')}
+                hitSlop={8}
+                style={{ position: 'absolute', top: 10, right: 10, width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.65)', alignItems: 'center', justifyContent: 'center' }}>
+                <X size={19} color={colors.white} />
+              </Tap>
+            </>
           ) : has ? (
             <SecureImage path={docPath(d.key)} version={server?.version} fallback="image" resizeMode="contain" style={{ width: '100%', height: '100%' }} />
           ) : (
@@ -351,7 +362,13 @@ export function AdvDoc({ navigation, route }: P) {
         {has ? (
           <>
             <Button title={retake ? 'Send this photo' : i < DOC_STEPS.length - 1 ? 'Use this photo' : 'Review and submit'} loading={busy} onPress={next} />
-            <Button title="Retake" variant="line" icon={RotateCcw} onPress={async () => { const u = await takePhoto(); if (u) setUri(u); }} />
+            {/* Change the photo: camera or gallery. Locked once the team is verifying. */}
+            {uri || a?.verification.status === 'draft' ? (
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <Button title="Retake" variant="line" icon={RotateCcw} style={{ flex: 1 }} onPress={async () => { const u = await takePhoto(); if (u) setUri(u); }} />
+                <Button title="Gallery" variant="line" icon={ImageIcon} style={{ flex: 1 }} onPress={async () => { const u = await choosePhoto(); if (u) setUri(u); }} />
+              </View>
+            ) : null}
           </>
         ) : (
           <>
@@ -380,7 +397,7 @@ export function AdvReview({ navigation }: P) {
       resetTo(navigation, { name: 'AdvStatus' });
     } catch (e) {
       setBusy(false);
-      Alert.alert(tr('Could not submit'), errText(e));
+      toast.error(tr('Could not submit'), errText(e));
     }
   };
   return (
@@ -452,6 +469,15 @@ export function AdvStatus({ navigation }: P) {
     // Once, on open; notifications refresh it after that.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // While the team is reviewing, also check every 30 s: the decision shows even if the live
+  // connection dropped (the screen can also be pulled down to refresh).
+  const waiting = a?.verification.status === 'pending';
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setInterval(() => reloadMe().catch(() => {}), 30000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting]);
   if (!a) return null;
   const v = a.verification.status;
   const re = v === 'reupload';
@@ -566,7 +592,7 @@ export function Plans({ navigation, route }: P) {
       if (renewing) navigation.goBack();
       else goNext(navigation, me);
     } catch (e: any) {
-      if (e?.code !== 'CANCELLED') Alert.alert(tr('Payment not completed'), errText(e));
+      if (e?.code !== 'CANCELLED') toast.error(tr('Payment not completed'), errText(e));
     } finally {
       setPaying(false);
     }
@@ -724,7 +750,7 @@ export function AdvDashboard({ navigation }: P) {
       navigation.navigate('CaseDetail', { id });
       cases.reload();
     } catch (e) {
-      Alert.alert(tr('Could not accept'), errText(e));
+      toast.error(tr('Could not accept'), errText(e));
     } finally {
       setAccepting('');
     }
@@ -909,7 +935,7 @@ export function CaseDetail({ navigation, route }: P) {
       await api('/advocate/cases/' + id + path, { method: 'POST', body: body ?? {} });
       reload();
     } catch (e) {
-      Alert.alert(tr('Could not update'), errText(e));
+      toast.error(tr('Could not update'), errText(e));
     } finally {
       setBusy(false);
     }
@@ -1051,10 +1077,9 @@ export function CaseDetail({ navigation, route }: P) {
               style={{ flex: 1 }}
               loading={busy}
               onPress={() =>
-                Alert.alert(tr('Mark as done?'), tr('The client will be asked to confirm. Payment is released after they confirm.'), [
-                  { text: tr('Cancel'), style: 'cancel' },
-                  { text: tr('Mark as done'), onPress: () => act('/done') },
-                ])
+                confirm({ title: tr('Mark as done?'), body: tr('The client will be asked to confirm. Payment is released after they confirm.'), ok: tr('Mark as done') }).then(yes => {
+                  if (yes) act('/done');
+                })
               }
             />
             <Button title="Chat" variant="line" icon={MessageCircle} onPress={chat} />
@@ -1091,7 +1116,7 @@ export function SendQuote({ navigation, route }: P) {
       navigation.replace('Chat', { id, side: 'advocate' });
     } catch (e) {
       setBusy(false);
-      Alert.alert(tr('Quote not sent'), errText(e));
+      toast.error(tr('Quote not sent'), errText(e));
     }
   };
   return (
@@ -1249,11 +1274,11 @@ export function Withdraw({ navigation }: P) {
     setBusy(true);
     try {
       await api('/advocate/withdrawals', { method: 'POST', body: { amount: n } });
-      Alert.alert(tr('Withdrawal requested'), tr('{x} will reach your account after our team approves it.', { x: inr(n) }));
+      toast.success(tr('Withdrawal requested'), tr('{x} will reach your account after our team approves it.', { x: inr(n) }));
       navigation.goBack();
     } catch (e) {
       setBusy(false);
-      Alert.alert(tr('Could not withdraw'), errText(e));
+      toast.error(tr('Could not withdraw'), errText(e));
     }
   };
   return (
@@ -1308,7 +1333,7 @@ export function Bank({ navigation }: P) {
       navigation.goBack();
     } catch (e) {
       setBusy(false);
-      Alert.alert(tr('Could not save'), errText(e));
+      toast.error(tr('Could not save'), errText(e));
     }
   };
   return (
@@ -1382,10 +1407,11 @@ export function AdvProfile({ navigation }: P) {
             title="Log out"
             danger
             onPress={() =>
-              Alert.alert(tr('Log out?'), tr('You can log in again with your mobile number.'), [
-                { text: tr('Cancel'), style: 'cancel' },
-                { text: tr('Log out'), style: 'destructive', onPress: async () => { await logout(); resetTo(navigation, { name: 'Role' }); } },
-              ])
+              confirm({ title: tr('Log out?'), body: tr('You can log in again with your mobile number.'), ok: tr('Log out'), destructive: true }).then(async yes => {
+                if (!yes) return;
+                await logout();
+                resetTo(navigation, { name: 'Role' });
+              })
             }
           />
         </Card>

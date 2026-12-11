@@ -22,6 +22,8 @@ so the artwork is scaled to 70% there and its edges fade into the background col
 import os
 from PIL import Image, ImageDraw, ImageFilter
 
+import utils.transport
+import utils.session
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, 'assets', 'brand', 'app-icon.png')
 RES = os.path.join(ROOT, 'android', 'app', 'src', 'main', 'res')

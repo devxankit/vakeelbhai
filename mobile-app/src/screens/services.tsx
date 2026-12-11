@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, TextInput, View } from 'react-native';
-import { Bike, Bus, Car, CircleCheck, Clock, MessageCircle, Plus, Receipt, Search, Trash2, Truck, Upload } from 'lucide-react-native';
+import { TextInput, View } from 'react-native';
+import { toast, confirm, choose } from '../components/feedback';
+import { Bike, Bus, Camera, Car, CircleCheck, Clock, MessageCircle, Plus, Receipt, Search, Trash2, Truck, Upload, Image as ImageIcon } from 'lucide-react-native';
 import T from '../components/T';
 import { AppBar, BillRow, Body, BottomBar, Button, Card, CheckBox, Chip, Divider, EmptyState, Field, Note, Pill, Tap, Timeline } from '../components/ui';
 import { LoadError, Loading, SecureImage, usePay } from '../components/data';
@@ -57,7 +58,7 @@ function AddVehicle({ onAdded, onCancel }: { onAdded: (v: Vehicle) => void; onCa
     try {
       onAdded((await api('/client/vehicles', { method: 'POST', body: { plate, type } })).data);
     } catch (e) {
-      Alert.alert(tr('Could not add the vehicle'), errText(e));
+      toast.error(tr('Could not add the vehicle'), errText(e));
     } finally {
       setBusy(false);
     }
@@ -150,7 +151,7 @@ export function Challan({ navigation }: P) {
       setSel([]);
       navigation.navigate('ChallanReceipt', { id: co.order.id });
     } catch (e: any) {
-      if (e?.code !== 'CANCELLED') Alert.alert(tr('Payment not completed'), errText(e));
+      if (e?.code !== 'CANCELLED') toast.error(tr('Payment not completed'), errText(e));
       challans.reload();
     } finally {
       setPaying(false);
@@ -159,22 +160,17 @@ export function Challan({ navigation }: P) {
 
   const remove = () =>
     v &&
-    Alert.alert(tr('Remove {n}?', { n: v.number }), tr('Your past payments and receipts stay in My payments.'), [
-      { text: tr('Cancel'), style: 'cancel' },
-      {
-        text: tr('Remove'),
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await api('/client/vehicles/' + v.id, { method: 'DELETE' });
-            setVid(null);
-            vehicles.reload();
-          } catch (e) {
-            Alert.alert(tr('Could not remove'), errText(e));
-          }
-        },
-      },
-    ]);
+    confirm({ title: tr('Remove {n}?', { n: v.number }), body: tr('Your past payments and receipts stay in My payments.'), ok: tr('Remove'), destructive: true }).then(async yes => {
+      if (!yes) return;
+      try {
+        await api('/client/vehicles/' + v.id, { method: 'DELETE' });
+        setVid(null);
+        vehicles.reload();
+        toast.success(tr('Vehicle removed'));
+      } catch (e) {
+        toast.error(tr('Could not remove'), errText(e));
+      }
+    });
 
   if (vehicles.error) return <Screen navigation={navigation}><LoadError error={vehicles.error} onRetry={vehicles.reload} /></Screen>;
   if (!vehicles.data) return <Screen navigation={navigation}><Loading /></Screen>;
@@ -492,7 +488,7 @@ export function GstFiling({ navigation }: P) {
       setBusiness('');
       navigation.navigate('GstDetail', { id: g.id });
     } catch (e) {
-      Alert.alert(tr('Could not send'), errText(e));
+      toast.error(tr('Could not send'), errText(e));
     } finally {
       setBusy(false);
     }
@@ -574,26 +570,24 @@ export function GstDetail({ navigation, route }: P) {
       await api('/client/gst-filings/' + id + '/documents', { method: 'POST', form: photoForm(uri) });
       reload();
     } catch (e) {
-      Alert.alert(tr('Not uploaded'), errText(e));
+      toast.error(tr('Not uploaded'), errText(e));
     } finally {
       setBusy(false);
     }
   };
   const add = () =>
-    Alert.alert(tr('Add a document'), tr('Photograph a paper or pick an image'), [
-      { text: tr('Camera'), onPress: async () => upload(await takePhoto()) },
-      { text: tr('Gallery'), onPress: async () => upload(await choosePhoto()) },
-      { text: tr('Cancel'), style: 'cancel' },
-    ]);
+    choose({ title: tr('Add a document'), body: tr('Photograph a paper or pick an image'), options: [{ key: 'camera', label: tr('Camera'), icon: Camera }, { key: 'gallery', label: tr('Gallery'), icon: ImageIcon }] }).then(async pick => {
+      if (pick) upload(pick === 'camera' ? await takePhoto() : await choosePhoto());
+    });
   const payFee = async () => {
     setBusy(true);
     try {
       const co = (await api('/client/gst-filings/' + id + '/checkout', { method: 'POST' })).data;
       await pay(co);
-      Alert.alert(tr('Paid'), tr('Our team starts the filing.'));
+      toast.success(tr('Paid'), tr('Our team starts the filing.'));
       reload();
     } catch (e: any) {
-      if (e?.code !== 'CANCELLED') Alert.alert(tr('Payment not completed'), errText(e));
+      if (e?.code !== 'CANCELLED') toast.error(tr('Payment not completed'), errText(e));
     } finally {
       setBusy(false);
     }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowRight, BadgeCheck, Car, Check, ChevronDown, FileText, Lock, MessageCircle, Receipt, Scale, ShieldCheck, Wallet } from 'lucide-react'
-import { Button, CategoryArt, Field, Note, cx } from '@/components/ui'
+import { Button, CategoryArt, Dropdown, Field, Note, cx } from '@/components/ui'
 import { CATEGORIES, categoryOf, DISTRICTS, FAQS, IMG, PHOTOS } from '@/lib/catalog'
 import { publicApi } from '@/lib/api'
 import { inr, advocatePayout } from '@/lib/money'
@@ -30,24 +30,20 @@ function Hero() {
               nav('/app/new?category=' + cat + '&district=' + encodeURIComponent(district))
             }}
             className="flex flex-wrap gap-2.5 bg-ink-2 border border-ink-line rounded-2xl p-2 max-w-xl">
-            <label className="sr-only" htmlFor="h-cat">
-              {t('Legal service')}
-            </label>
-            <select id="h-cat" value={cat} onChange={(e) => setCat(e.target.value)} className="flex-[1_1_200px] h-12 rounded-[10px] bg-white text-text px-3 font-semibold">
-              {CATEGORIES.map((c) => (
-                <option key={c.key} value={c.key}>
-                  {t(c.name)}
-                </option>
-              ))}
-            </select>
-            <label className="sr-only" htmlFor="h-dist">
-              {t('District')}
-            </label>
-            <select id="h-dist" value={district} onChange={(e) => setDistrict(e.target.value)} className="flex-[1_1_140px] h-12 rounded-[10px] bg-white text-text px-3 font-semibold">
-              {DISTRICTS.map((d) => (
-                <option key={d}>{d}</option>
-              ))}
-            </select>
+            <Dropdown
+              aria-label={t('Legal service')}
+              value={cat}
+              onChange={(e) => setCat(e.target.value)}
+              options={CATEGORIES.map((c) => ({ value: c.key, label: t(c.name) }))}
+              className="flex-[1.5_1_220px] min-w-0 h-12 rounded-[10px] bg-white text-text px-3.5 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+            />
+            <Dropdown
+              aria-label={t('District')}
+              value={district}
+              onChange={(e) => setDistrict(e.target.value)}
+              options={DISTRICTS}
+              className="flex-[1_1_130px] min-w-0 h-12 rounded-[10px] bg-white text-text px-3.5 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+            />
             <button className="flex-[1_1_180px] h-12 rounded-[10px] bg-gold text-ink font-bold hover:bg-gold-dark">{t('Request an advocate')}</button>
           </form>
           <div className="flex flex-wrap gap-x-6 gap-y-2 text-[13.5px] font-medium text-on-ink">

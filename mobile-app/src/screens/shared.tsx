@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, FlatList, TextInput, View } from 'react-native';
+import { FlatList, TextInput, View } from 'react-native';
+import { toast, confirm } from '../components/feedback';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Bell, ChevronDown, ChevronUp, CircleHelp, FileText, Headset, Lock, MessageCircle, Paperclip, Plus, Send, ShieldCheck, Trash2, User } from 'lucide-react-native';
 import T from '../components/T';
@@ -10,6 +11,7 @@ import { Msg, useApp } from '../store/AppStore';
 import { api, errText, photoForm } from '../api/client';
 import { openInvoice } from './client';
 import { useApi } from '../api/hooks';
+import { PullRefresh, useRefreshTarget } from '../api/refresh';
 import { useLive } from '../api/live';
 import { inr } from '../utils/money';
 import { ago, dateShort, time } from '../utils/format';
@@ -135,6 +137,7 @@ export function Chat({ navigation, route }: P) {
   useEffect(() => {
     load();
   }, [load]);
+  useRefreshTarget(load);
   const add = (m: Msg) => setMsgs(l => (l && !l.some(x => x.id === m.id) ? [...l, m] : l));
   useLive({
     message: p => p.number === id && add(p.message),
@@ -163,7 +166,7 @@ export function Chat({ navigation, route }: P) {
       add((await api(base, { method: 'POST', body: { text: t } })).data);
       return true;
     } catch (e) {
-      Alert.alert(tr('Not sent'), errText(e));
+      toast.error(tr('Not sent'), errText(e));
       return false;
     } finally {
       setBusy(false);
@@ -174,7 +177,7 @@ export function Chat({ navigation, route }: P) {
     try {
       add((await api(base + '/image', { method: 'POST', form: photoForm(uri) })).data);
     } catch (e) {
-      Alert.alert(tr('Not sent'), errText(e));
+      toast.error(tr('Not sent'), errText(e));
     } finally {
       setBusy(false);
     }
@@ -244,6 +247,7 @@ export function Chat({ navigation, route }: P) {
         <FlatList
           ref={list}
           data={msgs}
+          refreshControl={<PullRefresh />}
           keyExtractor={m => m.id}
           renderItem={render}
           contentContainerStyle={{ padding: 14, paddingBottom: 18 }}
@@ -481,7 +485,7 @@ export function NewTicket({ navigation, route }: P) {
       navigation.replace('Ticket', { id: t.id });
     } catch (e) {
       setBusy(false);
-      Alert.alert(tr('Not sent'), errText(e));
+      toast.error(tr('Not sent'), errText(e));
     }
   };
   return (
@@ -525,17 +529,16 @@ export function Ticket({ navigation, route }: P) {
       reload();
       return true;
     } catch (e) {
-      Alert.alert(tr('Not sent'), errText(e));
+      toast.error(tr('Not sent'), errText(e));
       return false;
     } finally {
       setBusy(false);
     }
   };
   const close = () =>
-    Alert.alert(tr('Close this ticket?'), tr('You can write again any time to reopen it.'), [
-      { text: tr('Cancel'), style: 'cancel' },
-      { text: tr('Close ticket'), onPress: () => api(path + '/close', { method: 'POST' }).then(reload).catch(e => Alert.alert(errText(e))) },
-    ]);
+    confirm({ title: tr('Close this ticket?'), body: tr('You can write again any time to reopen it.'), ok: tr('Close ticket') }).then(yes => {
+      if (yes) api(path + '/close', { method: 'POST' }).then(reload).catch(e => toast.error(tr('Could not close the ticket'), errText(e)));
+    });
   return (
     <View style={{ flex: 1, backgroundColor: colors.chatBg }}>
       <AppBar
@@ -552,6 +555,7 @@ export function Ticket({ navigation, route }: P) {
         <FlatList
           ref={list}
           data={t.messages}
+          refreshControl={<PullRefresh />}
           keyExtractor={m => m.id}
           contentContainerStyle={{ padding: 14, paddingBottom: 18 }}
           onContentSizeChange={() => list.current?.scrollToEnd({ animated: false })}
@@ -622,6 +626,7 @@ export function Invoices({ navigation }: P) {
         <FlatList
           data={list.data}
           keyExtractor={x => x.payment}
+          refreshControl={<PullRefresh />}
           contentContainerStyle={{ padding: 14, gap: 10 }}
           ListEmptyComponent={<EmptyState icon={FileText} title="No invoices yet" />}
           renderItem={({ item: x }) => (
@@ -653,21 +658,15 @@ export function Settings({ navigation }: P) {
   const push = prefs.pushEnabled !== false;
   const wa = prefs.waEnabled !== false;
   const remove = () =>
-    Alert.alert(tr('Delete account?'), tr('This erases your name and email and logs you out everywhere. Payment and case records are kept as the law requires. It cannot be undone.'), [
-      { text: tr('Cancel'), style: 'cancel' },
-      {
-        text: tr('Delete'),
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await deleteAccount();
-            resetTo(navigation, { name: 'Role' });
-          } catch (e) {
-            Alert.alert(tr('Could not delete the account'), errText(e));
-          }
-        },
-      },
-    ]);
+    confirm({ title: tr('Delete account?'), body: tr('This erases your name and email and logs you out everywhere. Payment and case records are kept as the law requires. It cannot be undone.'), ok: tr('Delete'), destructive: true }).then(async yes => {
+      if (!yes) return;
+      try {
+        await deleteAccount();
+        resetTo(navigation, { name: 'Role' });
+      } catch (e) {
+        toast.error(tr('Could not delete the account'), errText(e));
+      }
+    });
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Settings" onBack={() => navigation.goBack()} />

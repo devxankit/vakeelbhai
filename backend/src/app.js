@@ -25,7 +25,7 @@ import { adminChallanRoutes, clientChallanRoutes } from './modules/challans/chal
 import { adminSupportRoutes, supportRoutes } from './modules/support/support.routes.js'
 import { exploreRoutes } from './modules/advocates/explore.routes.js'
 import { notificationRoutes } from './modules/notifications/notifications.js'
-import { fcmTokenRoutes } from './modules/notifications/fcm.routes.js'
+import { adminFcmTokenRoutes, fcmTokenRoutes } from './modules/notifications/fcm.routes.js'
 import { adminOfferRoutes, advocateOfferRoutes, bannerRoutes, clientOfferRoutes } from './modules/offers/offer.routes.js'
 import { adminGstRoutes, clientGstRoutes } from './modules/gstfiling/gstfiling.routes.js'
 import { adminContentRoutes, contentRoutes } from './modules/content/content.js'
@@ -80,6 +80,7 @@ export function createApp() {
   api.use('/payments', paymentRoutes())
 
   api.use('/admin/auth', adminAuthRoutes())
+  api.use('/admin/fcm-tokens', adminFcmTokenRoutes())
   api.use('/admin/users', adminUsersRoutes())
   api.use('/admin/dashboard', adminDashboardRoutes())
   api.use('/admin/audit-logs', adminAuditRoutes())

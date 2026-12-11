@@ -1,8 +1,11 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, clearTokens, loadTokens, onSignedOut, refresh, verifyOtp } from '../api/client';
 import { loadApiUrl } from '../api/config';
 import { closeLive, useLive } from '../api/live';
+import { setAlwaysRefresh } from '../api/refresh';
+import { showNotice } from '../components/NoticeBanner';
 import { getSavedMobileFcmToken, registerMobileFcmToken, subscribeMobilePush, unregisterMobileFcmToken } from '../services/pushNotificationService';
 import { navigateToNoticeLink } from '../navigation/navRef';
 import { CategoryKey, DocKey } from '../data/catalog';
@@ -132,13 +135,19 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     setUnread(0);
   }, []);
 
+  // Stable across profile reloads (which replace `user`), so effects that depend on it do not
+  // re-run on every reload: push registration, listeners, the 30 s status check.
+  const roleRef = useRef<Role | null>(null);
+  roleRef.current = user?.role ?? null;
   const reloadMe = useCallback(async () => {
-    if (!user) return null;
-    const m = await fetchMe(user.role);
+    const role = roleRef.current;
+    if (!role) return null;
+    const m = await fetchMe(role);
+    if (roleRef.current !== role) return null; // signed out or switched meanwhile
     setMe(m);
     setUser(m.user);
     return m;
-  }, [user]);
+  }, []);
 
   const loadUnread = useCallback(async () => {
     try {
@@ -178,7 +187,44 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     })();
   }, [reloadMeta, signOutLocal, loadUnread]);
 
-  useLive({ notification: () => setUnread(n => n + 1) }, !!user);
+  // A new notification usually means the profile changed too (verified, membership...): reload it,
+  // so screens like "Verification in progress" move on without reopening the app.
+  const reloadMeQuiet = useCallback(() => {
+    reloadMe().catch(() => {});
+  }, [reloadMe]);
+  useLive(
+    {
+      notification: (n: { title: string; body: string; link: { kind: string; id: string | null } | null }) => {
+        setUnread(c => c + 1);
+        reloadMeQuiet();
+        showNotice(n);
+      },
+      // The live connection was down for a while: catch up.
+      reconnect: () => {
+        reloadMeQuiet();
+        loadUnread();
+      },
+    },
+    !!user,
+  );
+
+  // Back in the app after a while (or after tapping a notification): fresh status and count.
+  const signedIn = !!user;
+  useEffect(() => {
+    if (!signedIn) return;
+    const sub = AppState.addEventListener('change', s => {
+      if (s !== 'active') return;
+      reloadMeQuiet();
+      loadUnread();
+    });
+    return () => sub.remove();
+  }, [signedIn, reloadMeQuiet, loadUnread]);
+
+  // Pull-to-refresh on any screen also reloads the profile and the unread count.
+  useEffect(() => {
+    setAlwaysRefresh(signedIn ? () => Promise.all([reloadMe().catch(() => null), loadUnread()]) : null);
+    return () => setAlwaysRefresh(null);
+  }, [signedIn, reloadMe, loadUnread]);
 
   const userId = user?.id;
   const userRole = user?.role;
@@ -187,14 +233,17 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     if (!userId) return;
     if (pushEnabled) registerMobileFcmToken().catch(() => {});
     return subscribeMobilePush({
-      onForegroundMessage: () => {
+      onForegroundMessage: msg => {
         loadUnread();
+        reloadMeQuiet();
+        // Android shows nothing while the app is open: show the in-app banner.
+        if (msg.title) showNotice({ title: msg.title, body: msg.body ?? '', link: { type: msg.data.type, id: msg.data.id ?? null } });
       },
       onNotificationOpen: (data) => {
         setTimeout(() => navigateToNoticeLink(data, userRole), 250);
       },
     });
-  }, [userId, userRole, pushEnabled, loadUnread]);
+  }, [userId, userRole, pushEnabled, loadUnread, reloadMeQuiet]);
 
   const value = useMemo<Ctx>(
     () => ({

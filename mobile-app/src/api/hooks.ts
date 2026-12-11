@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { api, errText } from './client';
+import { useRefreshTarget } from './refresh';
 
 /**
  * Load one API path with loading and error state. Reloads when the screen comes back into
@@ -39,6 +40,9 @@ export function useApi<T = any>(path: string | null) {
       live.current = false;
     };
   }, [load]);
+
+  // Pull-to-refresh on this screen reloads it too.
+  useRefreshTarget(load);
 
   // Fresh data when the user comes back to this screen (skips the first focus).
   const first = useRef(true);

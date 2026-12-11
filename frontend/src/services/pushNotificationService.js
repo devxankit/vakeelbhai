@@ -1,5 +1,5 @@
 import { deleteToken, getToken, onMessage } from 'firebase/messaging'
-import { userApi } from '@/lib/api'
+import { adminApi, userApi } from '@/lib/api'
 import { VAPID_KEY, firebaseConfig, getFirebaseMessaging, isFirebaseConfigured } from '@/firebase'
 
 const TOKEN_STORAGE_KEY = 'fcm_token_web'
@@ -112,4 +112,37 @@ export async function setupForegroundNotificationHandler(handler) {
     }
     handler?.(payload)
   })
+}
+
+/* ---------------- admin panel ---------------- */
+
+const ADMIN_TOKEN_KEY = 'fcm_token_admin'
+
+/**
+ * Ask for permission and save this browser's token for the signed-in admin, so new advocates to
+ * verify and help desk tickets arrive as notifications. Saved on every sign-in: the server moves the
+ * token to whichever admin signed in last on this browser.
+ */
+export async function registerAdminFCMToken() {
+  if (!isFirebaseConfigured()) return null
+  if (!('Notification' in window) || !('serviceWorker' in navigator)) return null
+  const granted = await requestNotificationPermission()
+  if (!granted) return null
+  const token = await getFCMToken()
+  if (!token) return null
+  await adminApi('/admin/fcm-tokens/save', { method: 'POST', body: { token } })
+  localStorage.setItem(ADMIN_TOKEN_KEY, token)
+  return token
+}
+
+/** Stop admin notifications on this browser (call before the admin logs out). The token itself is
+ * kept: the client and advocate portals on this site may still use it. */
+export async function unregisterAdminFCMToken() {
+  const token = localStorage.getItem(ADMIN_TOKEN_KEY)
+  try {
+    if (token) await adminApi('/admin/fcm-tokens/remove', { method: 'DELETE', body: { token } })
+  } finally {
+    // The server also stops pushing to it once this session ends.
+    localStorage.removeItem(ADMIN_TOKEN_KEY)
+  }
 }

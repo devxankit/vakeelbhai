@@ -76,13 +76,17 @@ export function subscribeMobilePush({
   onForegroundMessage,
   onNotificationOpen,
 }: {
-  onForegroundMessage?: () => void;
+  onForegroundMessage?: (message: { title?: string; body?: string; data: Record<string, string | undefined> }) => void;
   onNotificationOpen?: (data: Record<string, string | undefined>) => void;
 }): () => void {
   const m = messagingIfReady();
   if (!m) return () => {};
-  const unsubMsg = onMessage(m, () => {
-    onForegroundMessage?.();
+  const unsubMsg = onMessage(m, remoteMessage => {
+    onForegroundMessage?.({
+      title: remoteMessage?.notification?.title ?? undefined,
+      body: remoteMessage?.notification?.body ?? undefined,
+      data: (remoteMessage?.data ?? {}) as Record<string, string | undefined>,
+    });
   });
   const unsubRefresh = onTokenRefresh(m, (token) => {
     api('/fcm-tokens/mobile/save', { method: 'POST', body: { token } }).catch(() => {});

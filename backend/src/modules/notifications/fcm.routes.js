@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { requireUser } from '../../middleware/auth.js'
+import { requireAdmin, requireUser } from '../../middleware/auth.js'
 import { validate } from '../../middleware/validate.js'
 import { ok } from '../../utils/http.js'
 import { User } from '../users/user.model.js'
@@ -15,7 +15,8 @@ async function saveTokenForUser(userId, sid, token, platform) {
   const field = platform === 'mobile' ? 'fcmTokenMobile' : 'fcmTokens'
   // A device switching accounts/roles should no longer receive notifications for the old account.
   await User.updateMany({ _id: { $ne: userId }, [field]: token }, { $pull: { [field]: token } })
-  await Session.updateMany({ _id: { $ne: sid }, fcmToken: token }, { $set: { fcmToken: null, fcmPlatform: null } })
+  // User sessions only: the same browser may also have an admin panel session with this token.
+  await Session.updateMany({ _id: { $ne: sid }, kind: 'user', fcmToken: token }, { $set: { fcmToken: null, fcmPlatform: null } })
   // Pull first then push with $slice so the newest token sits at the end without duplicates.
   await User.updateOne({ _id: userId }, { $pull: { [field]: token } })
   await User.updateOne({ _id: userId }, { $push: { [field]: { $each: [token], $slice: -MAX_TOKENS_PER_PLATFORM } } })
@@ -61,6 +62,28 @@ export function fcmTokenRoutes() {
       data: { type: 'test', link: linkToPath(user.role, null) },
     })
     ok(res, { sent: result.successCount ?? 0, failed: result.failureCount ?? 0, totalTokens: tokens.length, enabled: isPushEnabled() })
+  })
+
+  return r
+}
+
+/** Web push tokens for the admin panel: new advocates to verify, help desk tickets. */
+export function adminFcmTokenRoutes() {
+  const r = Router()
+  r.use(requireAdmin())
+
+  // The token is kept on this browser's admin session: it receives pushes only while that session lives.
+  r.post('/save', validate({ body: z.object({ token: tokenSchema }) }), async (req, res) => {
+    const { token } = req.valid.body
+    // One browser, one admin session: a token moves to the session that saved it last.
+    await Session.updateMany({ _id: { $ne: req.auth.sid }, kind: 'admin', fcmToken: token }, { $set: { fcmToken: null, fcmPlatform: null } })
+    await Session.updateOne({ _id: req.auth.sid, kind: 'admin' }, { $set: { fcmToken: token, fcmPlatform: 'web' } })
+    ok(res, { saved: true })
+  })
+
+  r.delete('/remove', validate({ body: z.object({ token: tokenSchema }) }), async (req, res) => {
+    await Session.updateMany({ kind: 'admin', subject: req.auth.id, fcmToken: req.valid.body.token }, { $set: { fcmToken: null, fcmPlatform: null } })
+    ok(res, { removed: true })
   })
 
   return r

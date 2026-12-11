@@ -1,4 +1,5 @@
-import { Alert, Linking } from 'react-native';
+import { Linking } from 'react-native';
+import { toast } from '../components/feedback';
 import { launchCamera, launchImageLibrary, ImagePickerResponse } from 'react-native-image-picker';
 import { tr } from '../i18n';
 
@@ -7,7 +8,7 @@ const OPTS = { mediaType: 'photo' as const, quality: 0.7 as const, maxWidth: 160
 function pick(res: ImagePickerResponse): string | null {
   if (res.didCancel) return null;
   if (res.errorCode) {
-    Alert.alert(tr('Could not open the camera'), res.errorMessage ?? res.errorCode);
+    toast.error(tr('Could not open the camera'), res.errorMessage ?? res.errorCode);
     return null;
   }
   return res.assets?.[0]?.uri ?? null;
@@ -26,8 +27,8 @@ export async function choosePhoto() {
 export function openWhatsApp(topic: string, number?: string) {
   const text = encodeURIComponent('Hi Vakeelbhai, I need help with: ' + topic);
   if (!number) {
-    Alert.alert(tr('WhatsApp support'), tr('Our WhatsApp number is not set up yet. Please use the help desk in the app.'));
+    toast.info(tr('WhatsApp support'), tr('Our WhatsApp number is not set up yet. Please use the help desk in the app.'));
     return;
   }
-  Linking.openURL('https://wa.me/' + number + '?text=' + text).catch(() => Alert.alert(tr('WhatsApp support'), tr('WhatsApp could not be opened on this phone.')));
+  Linking.openURL('https://wa.me/' + number + '?text=' + text).catch(() => toast.error(tr('WhatsApp support'), tr('WhatsApp could not be opened on this phone.')));
 }

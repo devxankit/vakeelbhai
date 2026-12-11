@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, CircleCheck, Pencil, Plus, RotateCw, Search, ZoomIn, ZoomOut } from 'lucide-react'
-import { Button, Card, Chip, Drawer, Field, Modal, Note, PageLoader, Pill, Table, Toggle, cx, useToast } from '@/components/ui'
+import { Button, Card, Chip, Drawer, Field, Modal, Note, PageLoader, Pill, Select, Table, Toggle, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { adminApi, adminFileUrl, errText } from '@/lib/api'
 import { ago, dateShort, phonePretty, time } from '@/lib/format'
@@ -393,16 +393,12 @@ function MembershipBox({ advocateId, membership: m, onDone }) {
           </Button>
         }>
         <p className="text-[14px] text-text-2">No payment is taken. {m?.active ? 'The new period starts when the current one ends.' : 'It starts today.'}</p>
-        <label className="flex flex-col gap-1.5">
-          <span className="text-[13px] font-semibold text-text-2">Plan</span>
-          <select value={chosen} onChange={(e) => setPlanId(e.target.value)} className="h-[46px] rounded-xl border border-line-strong bg-white px-3 text-[15px]">
-            {plans.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} · {p.durationMonths} {p.durationMonths === 1 ? 'month' : 'months'}
-              </option>
-            ))}
-          </select>
-        </label>
+        <Select
+          label="Plan"
+          value={chosen}
+          onChange={(e) => setPlanId(e.target.value)}
+          options={plans.map((p) => ({ value: p.id, label: p.name + ' · ' + p.durationMonths + ' ' + (p.durationMonths === 1 ? 'month' : 'months') }))}
+        />
         <Field label="Reason (kept in the audit log)" as="textarea" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="e.g. Pilot advocate before online payments go live" />
       </Modal>
     </Card>

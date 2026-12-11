@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Animated, Image, Pressable, TextInput, View, useWindowDimensions } from 'react-native';
+import { Animated, Image, Pressable, TextInput, View, useWindowDimensions } from 'react-native';
+import { toast } from '../components/feedback';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, ArrowRight, Globe, Lock, ShieldCheck } from 'lucide-react-native';
 import T from '../components/T';
@@ -299,7 +300,7 @@ export function Login({ navigation }: P) {
       await sendOtp(p, prefs.role ?? 'client');
       navigation.navigate('Otp', { phone: p });
     } catch (e) {
-      Alert.alert(tr('Could not send the code'), errText(e));
+      toast.error(tr('Could not send the code'), errText(e));
     } finally {
       setBusy(false);
     }
