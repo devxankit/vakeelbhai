@@ -5,7 +5,6 @@ import { Copy, FileText, Gift, MessageCircle, Receipt, Share2, Tag, Upload } fro
 import { BillRow, Button, Card, EmptyState, Field, Note, PageLoader, Pill, Select, Timeline, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { errText, publicApi, uploadForm, userApi, userFileUrl } from '@/lib/api'
-import { IMG } from '@/lib/catalog'
 import { useLive } from '@/lib/live'
 import { useGatewayPay } from '@/lib/pay'
 import { inr } from '@/lib/money'
@@ -62,19 +61,24 @@ export async function openInvoice(paymentId) {
 /* ---------------- banners ---------------- */
 
 const LINK_TO = { offers: '/app/offers', challan: '/app/challan', categories: '/app/new', gst: '/app/gst' }
-const FIXED = [
-  { id: 'f1', title: 'Talk to a verified advocate today', sub: 'Matched by our team in your district', tag: 'New', art: 'criminal', to: '/app/new' },
-  { id: 'f2', title: 'Clear your e-Challans in one go', sub: 'We pay the department for you', tag: 'e-Challan', art: 'challan', to: '/app/challan' },
-]
 
-/** Home banners from the admin; the two standard ones until the admin adds any. */
+/** Home banners: exactly what the admin has switched on, nothing when there are none. */
 export function useBanners() {
-  const [list, setList] = useState(FIXED)
+  const [list, setList] = useState([])
   useEffect(() => {
     publicApi('/banners?audience=client')
       .then((j) => {
-        if (!j.data.length) return
-        setList(j.data.map((b) => ({ id: b.id, title: b.title, sub: b.sub, tag: b.tag, img: b.hasImage ? API + '/api/banners/' + b.id + '/image?v=' + b.imageVersion : null, art: b.link.kind === 'category' ? b.link.value : b.link.kind === 'challan' ? 'challan' : null, to: b.link.kind === 'category' ? '/app/new?category=' + b.link.value : LINK_TO[b.link.kind] ?? null })))
+        setList(
+          j.data.map((b) => ({
+            id: b.id,
+            title: b.title,
+            sub: b.sub,
+            tag: b.tag,
+            img: b.hasImage ? API + '/api/banners/' + b.id + '/image?v=' + b.imageVersion : null,
+            art: b.link?.kind === 'category' ? b.link.value : b.link?.kind === 'challan' ? 'challan' : null,
+            to: b.link?.kind === 'category' ? '/app/new?category=' + b.link.value : LINK_TO[b.link?.kind] ?? null,
+          })),
+        )
       })
       .catch(() => {})
   }, [])
@@ -83,9 +87,10 @@ export function useBanners() {
 
 /* ---------------- offers ---------------- */
 
-export function OffersPage() {
+export function OffersPage({ meta }) {
   const { data, error, reload } = useApi('/client/offers')
   const toast = useToast()
+  const catName = Object.fromEntries((meta?.categories ?? []).map((c) => [c.key, c.short || c.name]))
   if (error) return <Failed error={error} onRetry={reload} />
   if (!data) return <PageLoader />
   return (
@@ -104,7 +109,7 @@ export function OffersPage() {
               <div className="p-4 flex flex-col gap-2">
                 {o.description ? <p className="text-[13px] text-text-2">{o.description}</p> : null}
                 <p className="text-[12px] text-muted">
-                  {(o.categories.length ? o.categories.join(', ') : 'All legal services') + (o.minOrder ? ' · fee from ' + inr(o.minOrder) : '') + (o.firstServiceOnly ? ' · first paid service only' : '') + ' · till ' + dateShort(new Date(o.endAt).getTime())}
+                  {(o.categories.length ? o.categories.map((k) => catName[k] ?? k).join(', ') : 'All legal services') + (o.minOrder ? ' · fee from ' + inr(o.minOrder) : '') + (o.firstServiceOnly ? ' · first paid service only' : '') + ' · till ' + dateShort(new Date(o.endAt).getTime())}
                 </p>
                 <div className="flex items-center justify-between">
                   {o.code ? (
@@ -285,8 +290,9 @@ export function GstFilingDetailPage() {
       setBusy(false)
     }
   }
-  const order = ['requested', 'in_review', 'documents_needed', 'filed', 'closed']
-  const at = order.indexOf(g.status)
+  const closed = g.status === 'closed'
+  const reviewed = !!(g.fee || g.paid || g.filedRef || ['in_review', 'documents_needed', 'filed'].includes(g.status))
+  const filed = g.status === 'filed' || !!g.filedRef
   return (
     <div className="flex flex-col gap-4 max-w-2xl">
       <PageHead back="/app/gst" title={g.id + ' · ' + g.returnType} sub={(g.gstin || g.businessName) + (g.period ? ' · ' + g.period : '')} right={<Pill tone={GST_STATUS[g.status][1]}>{GST_STATUS[g.status][0]}</Pill>} />
@@ -305,9 +311,9 @@ export function GstFilingDetailPage() {
         <Timeline
           steps={[
             { title: 'Requested', sub: when(g.createdAt), state: 'done' },
-            { title: 'Team review and fee', sub: g.fee ? inr(g.fee.total) + (g.paid ? ' · paid ' + when(g.paidAt) : ' · to pay') : 'We tell you the fee here', state: at >= 1 ? 'done' : 'now' },
-            { title: 'Documents', sub: g.docs.length + ' added', state: g.status === 'documents_needed' ? 'now' : at >= 1 ? 'done' : 'todo' },
-            { title: 'Filed', sub: g.filedRef ? 'ARN ' + g.filedRef : undefined, state: at >= 3 ? 'done' : g.paid ? 'now' : 'todo' },
+            { title: 'Team review and fee', sub: g.fee ? inr(g.fee.total) + (g.paid ? ' · paid ' + when(g.paidAt) : g.refunded ? ' · refunded' : ' · to pay') : 'We tell you the fee here', state: g.fee || g.status === 'in_review' || filed ? 'done' : closed ? 'todo' : 'now' },
+            { title: 'Documents', sub: g.docs.length + ' added', state: g.status === 'documents_needed' ? 'now' : filed || g.paid ? 'done' : reviewed ? 'done' : 'todo' },
+            { title: closed && !g.filedRef ? 'Closed' : 'Filed', sub: g.filedRef ? 'ARN ' + g.filedRef : closed ? (g.refunded ? 'Fee refunded' : 'Closed without filing') : undefined, state: filed ? 'done' : closed ? 'done' : g.paid ? 'now' : 'todo' },
           ]}
         />
       </Card>
@@ -347,14 +353,14 @@ export function GstFilingDetailPage() {
 
 const PURPOSE = { service: 'Legal service', membership: 'Membership', challan: 'e-Challan', gst: 'GST filing' }
 
-export function Invoices() {
+export function Invoices({ back = '/app/profile' }) {
   const toast = useToast()
   const { data, error, reload } = useApi('/invoices')
   if (error) return <Failed error={error} onRetry={reload} />
   if (!data) return <PageLoader />
   return (
     <div className="flex flex-col gap-3 max-w-2xl">
-      <PageHead back="/app/profile" title="My invoices" sub="A GST invoice for every payment." />
+      <PageHead back={back} title="My invoices" sub="A GST invoice for every payment." />
       {data.length === 0 ? <EmptyState icon={Receipt} title="No invoices yet" /> : null}
       {data.map((x) => (
         <button key={x.payment} onClick={() => openInvoice(x.payment).catch((e) => toast(errText(e), 'red'))} className="card p-4 flex items-center gap-3 text-left hover:border-line-strong">

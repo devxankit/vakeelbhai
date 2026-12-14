@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, FlatList, Image, Linking, ScrollView, Share, TextInput, View, useWindowDimensions } from 'react-native';
+import { FlatList, Image, Linking, Platform, ScrollView, Share, TextInput, View, useWindowDimensions } from 'react-native';
+import { toast, confirm, choose } from '../components/feedback';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Bell,
@@ -27,6 +28,8 @@ import {
   UserRound,
   Wallet as WalletIcon,
   X,
+  Camera,
+  Image as ImageIcon,
 } from 'lucide-react-native';
 import T from '../components/T';
 import { AppBar, BillRow, Body, BottomBar, Button, Card, Chip, Divider, EmptyState, Field, IconBtn, InkHeader, ListRow, Note, Pill, SectionHeader, Select, Tap, Timeline, Toggle, useBarStyle } from '../components/ui';
@@ -34,24 +37,55 @@ import { AdvocateCard, AdvocateRow, REQ_STATUS } from '../components/brand';
 import { CategoryArt, GlowArt } from '../components/art';
 import { LoadError, Loading, SecureImage, usePay } from '../components/data';
 import { colors, categoryTone } from '../theme';
-import { BANNERS, CATEGORIES, categoryOf, CategoryKey, DISTRICTS, STATES } from '../data/catalog';
+import { CATEGORIES, categoryOf, CategoryKey, DISTRICTS, STATES, withValue } from '../data/catalog';
 import { ReqStatus, useApp, useClientMe } from '../store/AppStore';
 import { api, apiUrl, errText, photoForm } from '../api/client';
+import ReactNativeBlobUtil from 'react-native-blob-util';
 
-/** Open a payment's GST invoice PDF in the phone's browser (a link valid for 10 minutes). */
+/**
+ * Download a payment's GST invoice PDF into the phone's Downloads, with Android's own
+ * "Download complete" notification, then open it in the phone's PDF viewer. Uses a signed link
+ * valid for 10 minutes. iOS: opens the PDF (Safari shows it with a share/save button).
+ */
 export async function openInvoice(paymentId: string) {
   try {
     const j = await api('/payments/' + paymentId + '/invoice-link');
-    await Linking.openURL(apiUrl() + j.data.path);
+    const url = apiUrl() + j.data.path;
+    if (Platform.OS !== 'android') {
+      await Linking.openURL(url);
+      return;
+    }
+    const name = 'Vakeel-Bhai-' + String(j.data.invoiceNo).replace(/[^A-Za-z0-9-]+/g, '-') + '.pdf';
+    toast.info(tr('Downloading invoice'), name);
+    const res = await ReactNativeBlobUtil.config({
+      addAndroidDownloads: {
+        useDownloadManager: true,
+        notification: true,
+        title: name,
+        description: tr('GST invoice'),
+        mime: 'application/pdf',
+        mediaScannable: true,
+        storeInDownloads: true,
+        path: ReactNativeBlobUtil.fs.dirs.LegacyDownloadDir + '/' + name,
+      },
+    }).fetch('GET', url);
+    const status = res.info()?.status;
+    if (status && status >= 400) throw new Error(tr('The invoice could not be downloaded. Try again.'));
+    toast.success(tr('Invoice downloaded'), tr('Saved in Downloads') + ' · ' + name);
+    // Open it straight away; if no PDF app is installed, it stays in Downloads.
+    const saved = res.path();
+    if (saved) ReactNativeBlobUtil.android.actionViewIntent(saved, 'application/pdf').catch(() => {});
   } catch (e) {
-    Alert.alert(tr('Invoice'), errText(e));
+    toast.error(tr('Invoice not downloaded'), errText(e));
   }
 }
 
 type HomeBanner = { key: string; title: string; sub: string; tag: string; image: string | null; art: string[]; go: () => void };
 import { useApi } from '../api/hooks';
+import { PullRefresh } from '../api/refresh';
 import { useLive } from '../api/live';
 import { inr } from '../utils/money';
+import { APP_VERSION } from '../utils/version';
 import { ago, dateShort, phonePretty } from '../utils/format';
 import { choosePhoto, takePhoto } from '../utils/media';
 import { resetTo } from './auth';
@@ -104,11 +138,12 @@ export function Initials({ name, size = 40, dark }: { name: string; size?: numbe
 /* ---------- profile setup ---------- */
 
 function DistrictPicker({ value, onChange, label = 'City / district' }: { value: string; onChange: (d: string) => void; label?: string }) {
-  return <Select label={label} value={value} options={DISTRICTS.includes(value) || !value ? DISTRICTS : [value, ...DISTRICTS]} onChange={onChange} placeholder="Choose your city" />;
+  const { meta } = useApp();
+  return <Select label={label} value={value} options={withValue(meta?.districts ?? DISTRICTS, value)} onChange={onChange} placeholder="Choose your city" />;
 }
 
 export function ClientSetup({ navigation, route }: P) {
-  const { reloadMe } = useApp();
+  const { reloadMe, meta } = useApp();
   const me = useClientMe();
   const editing = route?.params?.edit;
   const [name, setName] = useState(me?.user.name ?? '');
@@ -117,7 +152,7 @@ export function ClientSetup({ navigation, route }: P) {
   const [state, setState] = useState(me?.state || 'Madhya Pradesh');
   const [busy, setBusy] = useState(false);
   const [ref, setRef] = useState('');
-  const ok = name.trim().length >= 2 && (!email || /\S+@\S+\.\S+/.test(email));
+  const ok = name.trim().length >= 2 && (!email.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()));
   const save = async () => {
     setBusy(true);
     try {
@@ -126,14 +161,14 @@ export function ClientSetup({ navigation, route }: P) {
         try {
           await api('/client/referral/apply', { method: 'POST', body: { code: ref.trim().toUpperCase() } });
         } catch (e) {
-          Alert.alert(tr('Referral code not applied'), errText(e));
+          toast.error(tr('Referral code not applied'), errText(e));
         }
       }
       await reloadMe();
       if (editing) navigation.goBack();
       else resetTo(navigation, { name: 'ClientTabs' });
     } catch (e) {
-      Alert.alert(tr('Could not save'), errText(e));
+      toast.error(tr('Could not save'), errText(e));
       setBusy(false);
     }
   };
@@ -155,7 +190,7 @@ export function ClientSetup({ navigation, route }: P) {
         <Field label="Your name" value={name} onChangeText={setName} placeholder="Full name" autoFocus={!editing} />
         <Field label="Email (for invoices)" value={email} onChangeText={setEmail} placeholder="name@example.com" keyboardType="email-address" />
         <DistrictPicker value={city} onChange={setCity} />
-        <Select label="State" value={state} options={STATES.includes(state) ? STATES : [state, ...STATES]} onChange={setState} placeholder="Choose your state" />
+        <Select label="State" value={state} options={withValue(meta?.states ?? STATES, state)} onChange={setState} placeholder="Choose your state" />
         {!editing ? <Field label="Referral code (optional)" value={ref} onChangeText={t => setRef(t.toUpperCase().replace(/[^A-Z0-9]/g, ''))} placeholder="e.g. VBRAHUL123" maxLength={20} autoCapitalize="characters" /> : null}
       </Body>
       <BottomBar>
@@ -182,10 +217,9 @@ export function ClientHome({ navigation }: P) {
   const requests = useApi<ClientRequest[]>('/client/requests?tab=active');
   const wallet = useApi<{ balance: number }>('/client/wallet');
   const live = useApi<{ id: string; title: string; sub: string; tag: string; hasImage: boolean; imageVersion: number; link: { kind: string; value: string } }[]>('/banners?audience=client');
-  useLive({ 'request:update': requests.reload });
-  // Banners from the admin; the two standard ones until the admin adds any.
-  const banners: HomeBanner[] = live.data?.length
-    ? live.data.map(b => ({
+  useLive({ 'request:update': requests.reload, notification: (n: any) => n?.link?.kind === 'wallet' && wallet.reload(), reconnect: () => { requests.reload(); wallet.reload(); } });
+  // Exactly the banners the admin has switched on; no banner area when there are none.
+  const banners: HomeBanner[] = (live.data ?? []).map(b => ({
         key: b.id,
         title: b.title,
         sub: b.sub,
@@ -193,9 +227,8 @@ export function ClientHome({ navigation }: P) {
         image: b.hasImage ? apiUrl() + '/api/banners/' + b.id + '/image?v=' + b.imageVersion : null,
         art: ['other', 'notary'],
         go: () =>
-          b.link.kind === 'offers' ? navigation.navigate('Offers') : b.link.kind === 'challan' ? navigation.navigate('Challan') : b.link.kind === 'gst' ? navigation.navigate('GstFiling') : b.link.kind === 'category' ? navigation.navigate('RequestNew', { category: b.link.value }) : b.link.kind === 'categories' ? navigation.navigate('Categories') : undefined,
-      }))
-    : BANNERS.map(b => ({ key: b.key, title: tr(b.title), sub: tr(b.sub), tag: tr(b.tag), image: null, art: b.art, go: () => navigation.navigate(b.go === 'challan' ? 'Challan' : 'Categories') }));
+          b.link?.kind === 'offers' ? navigation.navigate('Offers') : b.link?.kind === 'challan' ? navigation.navigate('Challan') : b.link?.kind === 'gst' ? navigation.navigate('GstFiling') : b.link?.kind === 'category' ? navigation.navigate('RequestNew', { category: b.link.value }) : b.link?.kind === 'categories' ? navigation.navigate('Categories') : undefined,
+      }));
   const count = banners.length;
   useEffect(() => {
     const t = setInterval(() => {
@@ -268,8 +301,8 @@ export function ClientHome({ navigation }: P) {
         </Tap>
       </View>
 
-      <ScrollView contentContainerStyle={{ paddingTop: 12, paddingBottom: 20, gap: 16 }} showsVerticalScrollIndicator={false}>
-        <View style={{ gap: 8 }}>
+      <ScrollView refreshControl={<PullRefresh />} contentContainerStyle={{ paddingTop: 12, paddingBottom: 20, gap: 16 }} showsVerticalScrollIndicator={false}>
+        {count ? <View style={{ gap: 8 }}>
           <ScrollView
             ref={scroller}
             horizontal
@@ -310,7 +343,7 @@ export function ClientHome({ navigation }: P) {
               <View key={b.key} style={{ height: 5, width: i === slide ? 16 : 5, borderRadius: 3, backgroundColor: i === slide ? colors.ink : colors.lineStrong }} />
             ))}
           </View>
-        </View>
+        </View> : null}
 
         <View style={{ marginHorizontal: 14, backgroundColor: colors.white, borderRadius: 14, borderWidth: 1, borderColor: colors.line, padding: 12, gap: 12 }}>
           <SectionHeader title="Legal services" action="See all" onAction={() => navigation.navigate('Categories')} />
@@ -433,50 +466,73 @@ export function Explore({ navigation }: P) {
   const [cat, setCat] = useState('');
   const [typed, setTyped] = useState('');
   const [q, setQ] = useState('');
+  const [page, setPage] = useState(1);
+  const [items, setItems] = useState<Listed[]>([]);
   useEffect(() => {
-    const t = setTimeout(() => setQ(typed.trim()), 350);
+    const t = setTimeout(() => {
+      setQ(typed.trim());
+      setPage(1);
+    }, 350);
     return () => clearTimeout(t);
   }, [typed]);
-  const list = useApi<Listed[]>('/client/advocates?limit=60' + (cat ? '&category=' + cat : '') + (q ? '&q=' + encodeURIComponent(q) : ''));
+  const list = useApi<Listed[]>('/client/advocates?limit=24&page=' + page + (cat ? '&category=' + cat : '') + (q ? '&q=' + encodeURIComponent(q) : ''));
+  useEffect(() => {
+    if (!list.data) return;
+    setItems(prev => (page === 1 ? list.data! : [...prev, ...list.data!.filter(x => !prev.some(p => p.id === x.id))]));
+  }, [list.data, page]);
   const cardW = (width - 28 - 10) / 2;
+  const pick = (k: string) => {
+    if (k === cat) return; // already showing it: clearing the list would leave it empty
+    setCat(k);
+    setPage(1);
+    setItems([]);
+  };
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Explore advocates" sub="Verified by the Vakeelbhai team" />
       <View style={{ backgroundColor: colors.white, paddingHorizontal: 14, paddingBottom: 10, gap: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}>
         <View style={{ height: 42, borderRadius: 12, backgroundColor: colors.surface2, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 }}>
           <Search size={17} color={colors.muted} />
-          <TextInput value={typed} onChangeText={setTyped} placeholder={tr('Search by name')} placeholderTextColor={colors.faint} style={{ flex: 1, fontSize: 14, color: colors.text, paddingVertical: 0 }} accessibilityLabel={tr('Search by name')} />
+          <TextInput value={typed} onChangeText={setTyped} maxLength={40} placeholder={tr('Search by name')} placeholderTextColor={colors.faint} style={{ flex: 1, fontSize: 14, color: colors.text, paddingVertical: 0 }} accessibilityLabel={tr('Search by name')} />
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-          <Chip label="All" active={!cat} onPress={() => setCat('')} />
+          <Chip label="All" active={!cat} onPress={() => pick('')} />
           {(meta?.categories ?? []).map(c => (
-            <Chip key={c.key} label={c.short || c.name} raw active={cat === c.key} onPress={() => setCat(c.key)} />
+            <Chip key={c.key} label={c.short || c.name} raw active={cat === c.key} onPress={() => pick(c.key)} />
           ))}
         </ScrollView>
       </View>
-      {list.error ? (
+      {list.error && items.length === 0 ? (
         <LoadError error={list.error} onRetry={list.reload} />
-      ) : !list.data ? (
+      ) : !list.data && items.length === 0 ? (
         <Loading />
       ) : (
         <FlatList
-          data={list.data}
+          data={items}
           keyExtractor={a => a.id}
           numColumns={2}
           columnWrapperStyle={{ gap: 10 }}
           contentContainerStyle={{ padding: 14, gap: 10 }}
-          refreshing={list.loading}
-          onRefresh={list.reload}
+          refreshing={list.loading && page === 1}
+          onRefresh={() => {
+            if (page === 1) list.reload();
+            else setPage(1);
+          }}
           ListEmptyComponent={<EmptyState icon={UserRound} title="No advocates found" sub={q || cat ? 'Try another name or practice area.' : 'Verified advocates appear here once they join.'} />}
           ListFooterComponent={
-            <View style={{ marginTop: 6, backgroundColor: colors.ink, borderRadius: 14, padding: 14, gap: 10 }}>
-              <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-                <ShieldCheck size={20} color={colors.gold} />
-                <T size={12.5} color={colors.onInkSoft} lh={18} style={{ flex: 1 }}>
-                  Tell us your problem and our team assigns a verified advocate from your district.
-                </T>
+            <View style={{ marginTop: 6, gap: 10 }}>
+              {list.meta && page < list.meta.pages ? (
+                <Button title="Load more" small variant="line" loading={list.loading} onPress={() => setPage(p => p + 1)} />
+              ) : null}
+              <View style={{ backgroundColor: colors.ink, borderRadius: 14, padding: 14, gap: 10 }}>
+                <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+                  <ShieldCheck size={20} color={colors.gold} />
+                  <T size={12.5} color={colors.onInkSoft} lh={18} style={{ flex: 1 }}>
+                    Tell us your problem and our team assigns a verified advocate from your district.
+                  </T>
+                </View>
+                <Button title="Request an advocate" small onPress={() => navigation.navigate('Categories')} />
               </View>
-              <Button title="Request an advocate" small onPress={() => navigation.navigate('Categories')} />
             </View>
           }
           renderItem={({ item: a }) => (
@@ -528,6 +584,7 @@ export function Categories({ navigation }: P) {
 /* ---------- new request ---------- */
 
 const REQ_LANGS = ['हिन्दी', 'English', 'मराठी', 'ગુજરાતી', 'বাংলা', 'ਪੰਜਾਬੀ', 'தமிழ்', 'తెలుగు', 'ಕನ್ನಡ'];
+const LANG_LABEL_BY_CODE: Record<string, string> = { hi: 'हिन्दी', en: 'English', mr: 'मराठी', gu: 'ગુજરાતી', bn: 'বাংলা', pa: 'ਪੰਜਾਬੀ', ta: 'தமிழ்', te: 'తెలుగు', kn: 'ಕನ್ನಡ' };
 
 export function RequestNew({ navigation, route }: P) {
   const { prefs, meta } = useApp();
@@ -535,9 +592,12 @@ export function RequestNew({ navigation, route }: P) {
   const keys = (meta?.categories ?? []).map(c => c.key);
   const wanted = route.params?.category;
   const [cat, setCat] = useState<string>(keys.includes(wanted) ? wanted : keys.includes('other') ? 'other' : keys[0] ?? 'other');
+  useEffect(() => {
+    if (wanted && (keys.length === 0 || keys.includes(wanted))) setCat(wanted);
+  }, [wanted, keys.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
   const [issue, setIssue] = useState('');
   const [district, setDistrict] = useState(me?.city || 'Indore');
-  const [lang, setLang] = useState(prefs.lang === 'en' ? 'English' : REQ_LANGS[LANGS.findIndex(l => l.code === prefs.lang) - 1] ?? 'हिन्दी');
+  const [lang, setLang] = useState(LANG_LABEL_BY_CODE[prefs.lang] ?? 'हिन्दी');
   const [docs, setDocs] = useState<string[]>([]);
   const [pickCat, setPickCat] = useState(false);
   const [busy, setBusy] = useState('');
@@ -546,11 +606,11 @@ export function RequestNew({ navigation, route }: P) {
   const ok = issue.trim().length >= 15;
 
   const addDoc = () =>
-    Alert.alert(tr('Add a document'), tr('Photograph a paper or pick an image'), [
-      { text: tr('Camera'), onPress: async () => { const u = await takePhoto(); if (u) setDocs(d => [...d, u]); } },
-      { text: tr('Gallery'), onPress: async () => { const u = await choosePhoto(); if (u) setDocs(d => [...d, u]); } },
-      { text: tr('Cancel'), style: 'cancel' },
-    ]);
+    choose({ title: tr('Add a document'), body: tr('Photograph a paper or pick an image'), options: [{ key: 'camera', label: tr('Camera'), icon: Camera }, { key: 'gallery', label: tr('Gallery'), icon: ImageIcon }] }).then(async pick => {
+      if (!pick) return;
+      const u = pick === 'camera' ? await takePhoto() : await choosePhoto();
+      if (u) setDocs(d => [...d, u]);
+    });
 
   const submit = async () => {
     setBusy(tr('Sending your request…'));
@@ -559,7 +619,7 @@ export function RequestNew({ navigation, route }: P) {
       id = (await api('/client/requests', { method: 'POST', body: { category: cat, issue: issue.trim(), district, language: lang } })).data.id;
     } catch (e) {
       setBusy('');
-      Alert.alert(tr('Could not send the request'), errText(e));
+      toast.error(tr('Could not send the request'), errText(e));
       return;
     }
     let failed = 0;
@@ -572,7 +632,7 @@ export function RequestNew({ navigation, route }: P) {
       }
     }
     setBusy('');
-    if (failed) Alert.alert(tr('Request sent'), tr('{n} document(s) could not be uploaded. You can share them in the chat later.', { n: failed }));
+    if (failed) toast.info(tr('Request sent'), tr('{n} document(s) could not be uploaded. You can share them in the chat later.', { n: failed }));
     navigation.replace('RequestSubmitted', { id });
   };
 
@@ -618,7 +678,7 @@ export function RequestNew({ navigation, route }: P) {
             Preferred language
           </T>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {REQ_LANGS.slice(0, 5).map(l => (
+            {REQ_LANGS.map(l => (
               <Chip key={l} label={l} raw active={lang === l} onPress={() => setLang(l)} />
             ))}
           </View>
@@ -795,9 +855,8 @@ export function RequestDetail({ navigation, route }: P) {
   const c = categoryOf(r.category, meta);
   const adv = r.advocate;
   const st = REQ_STATUS[r.status];
-  const order = ['submitted', 'assigned', 'quoted', 'paid', 'done', 'completed'];
-  const at = r.status === 'disputed' ? 4 : order.indexOf(r.status);
-  const step = (i: number) => (i < at || r.status === 'completed' ? 'done' : i === at ? 'now' : 'todo') as 'done' | 'now' | 'todo';
+  const doneTo = ({ submitted: 0, assigned: 1, quoted: 2, paid: 3, done: 4, disputed: 3, refunded: 4, completed: 5 } as Record<string, number>)[r.status] ?? 0;
+  const step = (i: number) => (i <= doneTo ? 'done' : i === doneTo + 1 ? 'now' : 'todo') as 'done' | 'now' | 'todo';
   const autoDays = r.autoConfirmAt ? Math.max(0, Math.ceil((ts(r.autoConfirmAt) - Date.now()) / 86400000)) : meta?.autoConfirmDays ?? 7;
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -899,9 +958,14 @@ export function RequestDetail({ navigation, route }: P) {
             <BillRow label="Advocate's fee" value={inr(r.paid.fee)} />
             {r.paid.discount ? <BillRow label="Offer" value={'−' + inr(r.paid.discount)} color={colors.green} /> : null}
             <BillRow label="GST" value={inr(r.paid.gst)} />
-            {r.paid.wallet ? <BillRow label="Wallet" value={'−' + inr(r.paid.wallet)} color={colors.green} /> : null}
             <Divider />
-            <BillRow label="Paid" value={inr(r.paid.total)} strong />
+            {r.paid.wallet ? (
+              <>
+                <BillRow label="Paid from wallet" value={inr(r.paid.wallet)} color={colors.green} />
+                <BillRow label="Paid online" value={inr(Math.max(0, r.paid.total - r.paid.wallet))} />
+              </>
+            ) : null}
+            <BillRow label={r.paid.wallet ? 'Total paid' : 'Paid'} value={inr(r.paid.total)} strong />
             <T size={11.5} color={colors.muted} raw>
               {tr('Payment') + ' ' + r.paid.id + ' · ' + dateShort(ts(r.paid.at)) + (r.paid.refund ? ' · ' + tr('refund') + ' ' + r.paid.refund : '')}
             </T>
@@ -976,7 +1040,7 @@ export function Checkout({ navigation, route }: P) {
   const r = req.data;
   const b = bill.data;
   // A coupon error is shown under the coupon field, not as a page error.
-  const err = req.error || (code || codeError ? '' : bill.error);
+  const err = req.error || (code ? '' : bill.error);
   if (err) return <Shell title="Checkout" onBack={() => navigation.goBack()}><LoadError error={err} onRetry={() => { req.reload(); bill.reload(); }} /></Shell>;
   if (!r || !b) return <Shell title="Checkout" onBack={() => navigation.goBack()}><Loading /></Shell>;
   const c = categoryOf(r.category, meta);
@@ -986,10 +1050,10 @@ export function Checkout({ navigation, route }: P) {
     try {
       const co = (await api('/client/requests/' + r.id + '/checkout', { method: 'POST', body: { useWallet: useWallet && b.walletBalance > 0, ...(code ? { code } : {}) } })).data;
       const paid: any = await pay(co);
-      navigation.replace('PaymentDone', { id: r.id, total: paid?.total != null ? paid.total + (paid.wallet ?? 0) : b.total });
+      navigation.replace('PaymentDone', { id: r.id, total: paid?.total != null ? paid.total + (paid.wallet ?? 0) : b.total + b.wallet });
     } catch (e: any) {
       setPaying(false);
-      if (e?.code !== 'CANCELLED') Alert.alert(tr('Payment not completed'), errText(e));
+      if (e?.code !== 'CANCELLED') toast.error(tr('Payment not completed'), errText(e));
       bill.reload();
     }
   };
@@ -1031,7 +1095,10 @@ export function Checkout({ navigation, route }: P) {
             <TextInput
               value={code || typed}
               editable={!code}
-              onChangeText={t => setTyped(t.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+              onChangeText={t => {
+                setTyped(t.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+                setCodeError('');
+              }}
               placeholder={tr('Coupon code')}
               placeholderTextColor={colors.faint}
               autoCapitalize="characters"
@@ -1130,7 +1197,7 @@ export function Confirm({ navigation, route }: P) {
       navigation.goBack();
     } catch (e) {
       setBusy(false);
-      Alert.alert(tr('Could not confirm'), errText(e));
+      toast.error(tr('Could not confirm'), errText(e));
     }
   };
   return (
@@ -1175,7 +1242,7 @@ export function Dispute({ navigation, route }: P) {
       navigation.goBack();
     } catch (e) {
       setBusy(false);
-      Alert.alert(tr('Could not raise the dispute'), errText(e));
+      toast.error(tr('Could not raise the dispute'), errText(e));
     }
   };
   return (
@@ -1316,10 +1383,10 @@ export function Refer({ navigation }: P) {
     setBusy(true);
     try {
       await api('/client/referral/apply', { method: 'POST', body: { code: code.trim().toUpperCase() } });
-      Alert.alert(tr('Code applied'), tr('Your friend earns a reward when your first paid service is done.'));
+      toast.success(tr('Code applied'), tr('Your friend earns a reward when your first paid service is done.'));
       r.reload();
     } catch (e) {
-      Alert.alert(tr('Could not apply'), errText(e));
+      toast.error(tr('Could not apply'), errText(e));
     } finally {
       setBusy(false);
     }
@@ -1492,15 +1559,16 @@ export function ClientProfile({ navigation }: P) {
             title="Log out"
             danger
             onPress={() =>
-              Alert.alert(tr('Log out?'), tr('You can log in again with your mobile number.'), [
-                { text: tr('Cancel'), style: 'cancel' },
-                { text: tr('Log out'), style: 'destructive', onPress: async () => { await logout(); resetTo(navigation, { name: 'Role' }); } },
-              ])
+              confirm({ title: tr('Log out?'), body: tr('You can log in again with your mobile number.'), ok: tr('Log out'), destructive: true }).then(async yes => {
+                if (!yes) return;
+                await logout();
+                resetTo(navigation, { name: 'Role' });
+              })
             }
           />
         </Card>
         <T size={12} color={colors.faint} center raw>
-          Vakeelbhai 1.0.0
+          {'Vakeelbhai ' + APP_VERSION}
         </T>
       </Body>
     </View>

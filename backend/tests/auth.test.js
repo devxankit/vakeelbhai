@@ -9,6 +9,8 @@ beforeEach(clearDb)
 
 const { Otp } = await import('../src/modules/auth/otp.model.js')
 const { User } = await import('../src/modules/users/user.model.js')
+const { env, setEnv } = await import('../src/config/env.js')
+const { sendOtpSms, setSmsSender } = await import('../src/providers/sms/index.js')
 
 // Lets a test skip the resend cooldown without waiting.
 const expireCooldown = (phone, role = 'client') => Otp.updateOne({ phone, role }, { $set: { lastSentAt: new Date(Date.now() - 60_000) } })
@@ -105,6 +107,68 @@ describe('OTP login', () => {
     await t.api().post('/api/auth/otp/send').send({ phone: '9999999999', role: 'advocate' }).expect(200)
     assert.equal(sms.has('9999999999'), false)
     await t.api().post('/api/auth/otp/verify').send({ phone: '9999999999', role: 'advocate', otp: '123456' }).expect(200)
+  })
+
+  test('console SMS in development uses fixed 123456; non-console provider uses random OTP', async () => {
+    const base = {
+      UPLOAD_DIR: env.UPLOAD_DIR,
+      FILES_ENC_KEY: env.FILES_ENC_KEY,
+      MONGODB_URI: env.MONGODB_URI,
+      JWT_ACCESS_SECRET: env.JWT_ACCESS_SECRET,
+      OTP_SECRET: env.OTP_SECRET,
+      OTP_RESEND_SECONDS: '30',
+      OTP_MAX_SENDS_PER_HOUR: '3',
+      OTP_MAX_ATTEMPTS: '3',
+      OTP_TEST_NUMBERS: '9999999999:123456',
+      RATE_LIMIT_AUTH: '10000',
+      RATE_LIMIT_API: '10000',
+    }
+    try {
+      setEnv({ ...base, NODE_ENV: 'development', SMS_PROVIDER: 'console' })
+      await t.api().post('/api/auth/otp/send').send({ phone: '9876543211', role: 'client' }).expect(200)
+      assert.equal(sms.get('9876543211'), '123456')
+      await t.api().post('/api/auth/otp/verify').send({ phone: '9876543211', role: 'client', otp: '123456' }).expect(200)
+
+      assert.throws(() => setEnv({ ...base, NODE_ENV: 'production', SMS_PROVIDER: 'smsindiahub', CORS_ORIGINS: 'https://vakeelbhai.com' }), /SMSINDIAHUB_API_KEY/)
+
+      setEnv({
+        ...base,
+        NODE_ENV: 'production',
+        SMS_PROVIDER: 'smsindiahub',
+        CORS_ORIGINS: 'https://vakeelbhai.com',
+        SMSINDIAHUB_API_KEY: 'test-key',
+        SMSINDIAHUB_SENDER_ID: 'VKSHUB',
+        SMSINDIAHUB_DLT_TEMPLATE_ID: '1707000000000000001',
+      })
+      await t.api().post('/api/auth/otp/send').send({ phone: '9876543212', role: 'client' }).expect(200)
+      assert.match(sms.get('9876543212'), /^\d{6}$/)
+      await t.api().post('/api/auth/otp/verify').send({ phone: '9876543212', role: 'client', otp: sms.get('9876543212') }).expect(200)
+
+      // Exercise the real smsindiahub HTTP adapter with a mocked fetch.
+      const prevFetch = globalThis.fetch
+      setSmsSender(null)
+      try {
+        let seenBody
+        globalThis.fetch = async (_url, opts) => {
+          seenBody = JSON.parse(opts.body)
+          return new Response(JSON.stringify({ ErrorCode: '000', ErrorMessage: 'Done' }), { status: 200 })
+        }
+        await sendOtpSms('9876543212', '654321')
+        assert.equal(seenBody.APIKey, 'test-key')
+        assert.equal(seenBody.senderid, 'VKSHUB')
+        assert.equal(seenBody.DLTTemplateId, '1707000000000000001')
+        assert.equal(seenBody.number, '919876543212')
+        assert.match(seenBody.text, /654321/)
+
+        globalThis.fetch = async () => new Response(JSON.stringify({ ErrorCode: '101', ErrorMessage: 'Invalid APIKey' }), { status: 200 })
+        await assert.rejects(() => sendOtpSms('9876543212', '654321'), { code: 'SMS_GATEWAY_ERROR' })
+      } finally {
+        globalThis.fetch = prevFetch
+        setSmsSender(async (phone, code) => sms.set(phone, code))
+      }
+    } finally {
+      setEnv({ ...base, NODE_ENV: 'test', SMS_PROVIDER: 'console' })
+    }
   })
 
   test('input validation', async () => {

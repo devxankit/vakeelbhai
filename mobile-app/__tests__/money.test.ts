@@ -45,5 +45,8 @@ describe('money rules (SCOPE-OF-WORK section 5)', () => {
     expect(inr(999)).toBe('₹999');
     expect(inr(-20000)).toBe('−₹20,000');
     expect(inr(10.5)).toBe('₹10.50');
+    expect(inr(0.999)).toBe('₹1');
+    expect(inr(99.999)).toBe('₹100');
+    expect(inr(-99.999)).toBe('−₹100');
   });
 });

@@ -84,12 +84,10 @@ export function categoryOf(k: string, meta?: { categories: { key: string; name: 
   return live ? { ...local, key: k as CategoryKey, name: live.name, short: live.short || live.name, covers: live.covers, gstOnService: live.gstOnService ?? local.gstOnService } : local;
 }
 
-/** Fixed promotions in the app (admin-managed banners and offers come with Phase 4b). */
-export const BANNERS = [
-  { key: 'b2', title: 'Talk to a verified advocate today', sub: 'Matched by our team in your district', tag: 'New', art: ['criminal', 'civil'], go: 'categories' },
-  { key: 'b3', title: 'Clear your e-Challans in one go', sub: 'See pending fines and pay safely', tag: 'e-Challan', art: ['challan', 'accident'], go: 'challan' },
-];
+/** A picker's options, always including the value already saved. */
+export const withValue = (list: string[], v: string) => (!v || list.includes(v) ? list : [v, ...list]);
 
+/** Only used until GET /api/meta has loaded: the admin edits the real lists in Settings. */
 export const DISTRICTS = [
   'Indore', 'Bhopal', 'Ujjain', 'Gwalior', 'Jabalpur', 'Dewas', 'Sagar', 'Ratlam',
   'Mumbai', 'Pune', 'Delhi', 'Jaipur', 'Lucknow', 'Ahmedabad', 'Kolkata', 'Bengaluru', 'Hyderabad', 'Chennai',

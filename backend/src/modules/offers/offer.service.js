@@ -109,9 +109,11 @@ export async function markOfferUsed(session, paymentId) {
 /** Offers a user can see now (client: service offers; advocate: membership offers). */
 export async function liveOffers(scope, userId) {
   const list = await Offer.find({ ...liveFilter(), scope }).sort({ endAt: 1 }).lean()
+  const paidBefore = userId ? await hasPaidService(userId) : false
   const out = []
   for (const o of list) {
     if (o.usageLimit != null && o.usedCount >= o.usageLimit) continue
+    if (o.firstServiceOnly && paidBefore) continue
     const used = userId ? (await userUses(o._id, userId)) >= o.perUserLimit : false
     out.push({ ...offerView(o), label: offerLabel(o), used })
   }

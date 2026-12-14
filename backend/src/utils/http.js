@@ -17,3 +17,14 @@ export const pageMeta = ({ page, limit }, total) => ({ page, limit, total, pages
 
 /** Escape user text before using it in a RegExp search. */
 export const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+const IST_OFFSET_MS = 330 * 60 * 1000
+
+/** YYYY-MM-DD in Asia/Kolkata (IST). */
+export const istYmd = (d) => (d ? new Date(new Date(d).getTime() + IST_OFFSET_MS).toISOString().slice(0, 10) : '')
+
+/** Start of the current calendar month in Asia/Kolkata (IST), as a UTC Date. */
+export function istMonthStart(d = new Date()) {
+  const ist = new Date(new Date(d).getTime() + IST_OFFSET_MS)
+  return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - IST_OFFSET_MS)
+}

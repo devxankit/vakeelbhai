@@ -61,6 +61,10 @@ export const categoryOf = (k) => CATEGORIES.find((c) => c.key === k) ?? CATEGORI
 
 export const PHOTOS = { priya: advPriya, rohan: advRohan, imran: advImran, harpreet: advHarpreet, ananya: clientAnanya, gurpreet: clientGurpreet }
 
+/** A picker's options, always including the value already saved. */
+export const withValue = (list, v) => (!v || list.includes(v) ? list : [v, ...list])
+
+/** Only used until GET /api/meta has loaded: the admin edits the real lists in Settings. */
 export const DISTRICTS = ['Indore', 'Bhopal', 'Ujjain', 'Gwalior', 'Jabalpur', 'Dewas', 'Sagar', 'Ratlam', 'Mumbai', 'Pune', 'Delhi', 'Jaipur', 'Lucknow', 'Ahmedabad', 'Kolkata', 'Bengaluru', 'Hyderabad', 'Chennai']
 export const STATES = ['Madhya Pradesh', 'Maharashtra', 'Delhi', 'Rajasthan', 'Uttar Pradesh', 'Gujarat', 'West Bengal', 'Karnataka', 'Telangana', 'Tamil Nadu']
 export const REQ_LANGS = ['Hindi', 'English', 'Marathi', 'Gujarati', 'Bengali', 'Punjabi', 'Tamil', 'Telugu', 'Kannada']

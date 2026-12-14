@@ -7,6 +7,9 @@ export async function getSettings(session) {
   return s
 }
 
+const LISTS = ['districts', 'states', 'declineReasons', 'withdrawalAmounts']
+const listsOf = (s) => Object.fromEntries(LISTS.map((k) => [k, [...(s[k] ?? [])]]))
+
 /** Admin view: percentages and rupees, as typed in the admin panel. */
 export function toAdminView(s) {
   const r = s.referral ?? {}
@@ -27,6 +30,7 @@ export function toAdminView(s) {
       rewardValue: r.rewardValue == null ? null : r.rewardType === 'flat' ? toRupees(r.rewardValue) : bpToPercent(r.rewardValue),
       monthlyCap: r.monthlyCapPaise == null ? null : toRupees(r.monthlyCapPaise),
     },
+    ...listsOf(s),
     updatedAt: s.updatedAt,
   }
 }
@@ -43,6 +47,7 @@ export function fromAdminPatch(p, current) {
   if (p.minWithdrawal !== undefined) out.minWithdrawalPaise = p.minWithdrawal == null ? null : toPaise(p.minWithdrawal)
   if (p.challanFee !== undefined) out.challanFeePaise = p.challanFee == null ? null : toPaise(p.challanFee)
   if (p.challanPayHours !== undefined) out.challanPayHours = p.challanPayHours
+  for (const k of LISTS) if (p[k] !== undefined) out[k] = p[k]
   if (p.invoice) out.invoice = { legalName: current.invoice?.legalName ?? 'Vakeel Bhai', gstin: current.invoice?.gstin ?? '', address: current.invoice?.address ?? '', email: current.invoice?.email ?? '', ...p.invoice }
   if (p.referral) {
     const cur = current.referral ?? {}
@@ -67,6 +72,8 @@ export function toPublicView(s) {
     autoConfirmDays: s.autoConfirmDays,
     quoteValidityDays: s.quoteValidityDays,
     walletMaxUsePercent: s.walletMaxUseBp == null ? null : bpToPercent(s.walletMaxUseBp),
+    minWithdrawal: s.minWithdrawalPaise == null ? null : toRupees(s.minWithdrawalPaise),
+    ...listsOf(s),
     supportWhatsApp: s.supportWhatsApp,
     referralOn: !!s.referral?.enabled,
     referral: s.referral?.enabled ? { rewardType: s.referral.rewardType, reward: s.referral.rewardValue == null ? null : s.referral.rewardType === 'flat' ? toRupees(s.referral.rewardValue) : bpToPercent(s.referral.rewardValue) } : null,

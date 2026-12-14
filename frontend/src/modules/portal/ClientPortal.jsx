@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Car, ChevronRight, Compass, FileText, Gift, Headset, House, MessageCircle, Plus, Receipt, ShieldCheck, Star, User, Wallet, X } from 'lucide-react'
-import { Button, Card, CategoryArt, Chip, GlowArt, EmptyState, Field, Note, PageLoader, Pill, REQ_STATUS, SectionTitle, Select, Timeline, Toggle, cx, useToast } from '@/components/ui'
+import { Button, Card, CategoryArt, Chip, GlowArt, EmptyState, Field, Modal, Note, PageLoader, Pill, REQ_STATUS, SectionTitle, Select, Timeline, Toggle, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
-import { categoryOf, DISPUTE_REASONS, DISTRICTS, IMG, REQ_LANGS, STATES } from '@/lib/catalog'
+import { categoryOf, DISPUTE_REASONS, DISTRICTS, REQ_LANGS, STATES, withValue } from '@/lib/catalog'
 import { errText, publicApi, refreshUser, uploadForm, userApi, userFileUrl, userSession } from '@/lib/api'
 import { closeLive, useLive } from '@/lib/live'
+import { getSavedWebFcmToken, registerFCMToken, unregisterFCMToken } from '@/services/pushNotificationService'
 import { useGatewayPay } from '@/lib/pay'
 import { inr } from '@/lib/money'
 import { ago, dateShort, phonePretty, useTitle } from '@/lib/format'
@@ -64,11 +65,21 @@ export default function ClientPortal() {
 
 
   const logout = async () => {
+    const fcmToken = getSavedWebFcmToken()
+    await unregisterFCMToken().catch(() => {})
     try {
-      await userApi('/auth/logout', { method: 'POST' })
+      await userApi('/auth/logout', { method: 'POST', body: fcmToken ? { fcmToken, platform: 'web' } : {} })
     } catch {
       /* already gone */
     }
+    userSession.clear()
+    closeLive('user')
+    setAcct(null)
+  }
+
+  const deleteAccount = async () => {
+    await userApi('/auth/account', { method: 'DELETE' })
+    await unregisterFCMToken().catch(() => {})
     userSession.clear()
     closeLive('user')
     setAcct(null)
@@ -90,7 +101,7 @@ export default function ClientPortal() {
     )
   if (acct === undefined || !meta) return <PageLoader />
   const me = { id: acct.user.id, name: acct.user.name, email: acct.user.email, city: acct.city, state: acct.state, phone: acct.user.phone }
-  if (!acct.complete) return <Setup acct={acct} onSaved={setAcct} />
+  if (!acct.complete) return <Setup acct={acct} meta={meta} onSaved={setAcct} onLogout={logout} />
   const title = NAV.find((n) => (n.end ? loc.pathname === n.to : loc.pathname.startsWith(n.to)))?.label ?? 'My account'
   return (
     <PortalShell nav={NAV} user={me} userId={me.id} title={title} roleLabel="Client" onLogout={logout}>
@@ -115,8 +126,8 @@ export default function ClientPortal() {
         <Route path="invoices" element={<Invoices />} />
         <Route path="wallet" element={<ClientWallet />} />
         <Route path="refer" element={<ReferPage />} />
-        <Route path="offers" element={<OffersPage />} />
-        <Route path="profile" element={<Profile me={me} onSaved={setAcct} onLogout={logout} />} />
+        <Route path="offers" element={<OffersPage meta={meta} />} />
+        <Route path="profile" element={<Profile me={me} meta={meta} onSaved={setAcct} onLogout={logout} onDeleteAccount={deleteAccount} />} />
         <Route path="*" element={<Navigate to="/app" replace />} />
       </Routes>
     </PortalShell>
@@ -138,10 +149,13 @@ function Blocked({ onLogout }) {
 }
 
 /** The app's ClientSetup: name, email, city/state (referral code arrives with Refer and earn). */
-function Setup({ acct, onSaved }) {
+function Setup({ acct, meta, onSaved, onLogout }) {
   const [f, setF] = useState({ name: acct.user.name || '', email: acct.user.email || '', city: acct.city || 'Indore', state: acct.state || 'Madhya Pradesh' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  useEffect(() => {
+    registerFCMToken({ userId: acct.user.id }).catch(() => {})
+  }, [acct.user.id])
   const save = async (e) => {
     e.preventDefault()
     setBusy(true)
@@ -157,17 +171,22 @@ function Setup({ acct, onSaved }) {
   return (
     <div className="min-h-screen bg-page">
       <div className="bg-ink px-5 py-10">
-        <div className="max-w-lg mx-auto">
-          <p className="font-serif font-bold text-[28px] text-white">A few details</p>
-          <p className="text-on-ink-muted mt-1">So the right advocate can help you. Takes 30 seconds.</p>
+        <div className="max-w-lg mx-auto flex items-start justify-between gap-4">
+          <div>
+            <p className="font-serif font-bold text-[28px] text-white">A few details</p>
+            <p className="text-on-ink-muted mt-1">So the right advocate can help you. Takes 30 seconds.</p>
+          </div>
+          <button type="button" onClick={onLogout} className="text-[13px] font-semibold text-on-ink-muted hover:text-white pt-1">
+            Log out
+          </button>
         </div>
       </div>
       <form className="max-w-lg mx-auto p-5 flex flex-col gap-4" onSubmit={save}>
         <Field label="Your name" autoFocus value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={80} />
         <Field label="Email (for invoices)" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} maxLength={120} />
         <div className="grid grid-cols-2 gap-3">
-          <Select label="City / district" value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} options={DISTRICTS} />
-          <Select label="State" value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })} options={STATES} />
+          <Select label="City / district" value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} options={withValue(meta?.districts ?? DISTRICTS, f.city)} />
+          <Select label="State" value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })} options={withValue(meta?.states ?? STATES, f.state)} />
         </div>
         {error ? <Note tone="orange">{error}</Note> : null}
         <Button type="submit" size="lg" loading={busy} disabled={f.name.trim().length < 2}>
@@ -397,11 +416,11 @@ function NewRequest({ me, meta }) {
           </div>
         ) : null}
         <Field label="Tell us what happened" as="textarea" maxLength={1000} value={issue} onChange={(e) => setIssue(e.target.value)} placeholder="Describe your problem in your own words. Mention dates, places and what you want to achieve." hint={issue.length + ' / 1000'} />
-        <Select label="District" value={district} onChange={(e) => setDistrict(e.target.value)} options={DISTRICTS.includes(district) ? DISTRICTS : [district, ...DISTRICTS]} />
+        <Select label="District" value={district} onChange={(e) => setDistrict(e.target.value)} options={withValue(meta.districts ?? DISTRICTS, district)} />
         <div className="flex flex-col gap-2">
           <span className="text-[13px] font-semibold text-text-2">Preferred language</span>
           <div className="flex flex-wrap gap-2">
-            {REQ_LANGS.slice(0, 5).map((l) => (
+            {REQ_LANGS.map((l) => (
               <Chip key={l} active={lang === l} onClick={() => setLang(l)}>
                 {l}
               </Chip>
@@ -558,9 +577,8 @@ function RequestDetail({ meta }) {
   const c = catOf(meta, r.category)
   const adv = r.advocate
   const st = REQ_STATUS[r.status] ?? { label: r.status, tone: 'neutral' }
-  const order = ['submitted', 'assigned', 'quoted', 'paid', 'done', 'completed']
-  const at = r.status === 'disputed' || r.status === 'refunded' ? 4 : order.indexOf(r.status)
-  const step = (i) => (i < at || r.status === 'completed' ? 'done' : i === at ? 'now' : 'todo')
+  const doneTo = { submitted: 0, assigned: 1, quoted: 2, paid: 3, done: 4, disputed: 3, refunded: 4, completed: 5 }[r.status] ?? 0
+  const step = (i) => (i <= doneTo ? 'done' : i === doneTo + 1 && r.status !== 'refunded' ? 'now' : 'todo')
   const advPhoto = (cls) => (adv?.hasPhoto ? <SecureImage load={userFileUrl} path={'/client/requests/' + r.id + '/advocate/photo'} alt="" className={cls} /> : <span className={cx(cls, 'bg-surface-2')} />)
   const toCheckout = () => nav('/app/requests/' + r.id + '/checkout')
 
@@ -661,9 +679,14 @@ function RequestDetail({ meta }) {
               <BillRow label="Advocate's fee" value={inr(r.paid.fee)} />
               {r.paid.discount ? <BillRow label="Offer" value={'−' + inr(r.paid.discount)} tone="green" /> : null}
               <BillRow label="GST" value={inr(r.paid.gst)} />
-              {r.paid.wallet ? <BillRow label="Wallet" value={'−' + inr(r.paid.wallet)} tone="green" /> : null}
               <span className="h-px bg-line" />
-              <BillRow label="Paid" value={inr(r.paid.total)} strong />
+              {r.paid.wallet ? (
+                <>
+                  <BillRow label="Paid from wallet" value={inr(r.paid.wallet)} tone="green" />
+                  <BillRow label="Paid online" value={inr(Math.max(0, r.paid.total - r.paid.wallet))} />
+                </>
+              ) : null}
+              <BillRow label={r.paid.wallet ? 'Total paid' : 'Paid'} value={inr(r.paid.total)} strong />
               <p className="text-[12px] text-muted">
                 {r.paid.id} · {dateShort(new Date(r.paid.at).getTime())}
               </p>
@@ -736,7 +759,11 @@ function Checkout({ meta }) {
   useEffect(() => {
     let live = true
     userApi('/client/requests/' + id + '/checkout?useWallet=' + (useWallet ? 1 : 0) + (code ? '&code=' + encodeURIComponent(code) : ''))
-      .then((j) => live && (setBill(j.data), setBillError(''), setCodeError('')))
+      .then((j) => {
+        if (!live) return
+        setBill(j.data)
+        setBillError('')
+      })
       .catch((e) => {
         if (!live) return
         // A bad coupon: say why, and go back to the bill without it.
@@ -791,8 +818,8 @@ function Checkout({ meta }) {
         <Toggle checked={useWallet && (bill?.walletBalance ?? 0) > 0} onChange={(v) => (bill?.walletBalance ?? 0) > 0 && setUseWallet(v)} label="Use wallet" />
       </Card>
       <Card className="p-4 flex flex-col gap-2">
-        <form className="flex gap-2" onSubmit={(e) => (e.preventDefault(), setCode(typed.trim().toUpperCase()))}>
-          <input value={typed} onChange={(e) => setTyped(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} maxLength={20} placeholder="Coupon code" aria-label="Coupon code" className="flex-1 h-11 rounded-xl border border-line-strong px-3 text-[14px] font-semibold tracking-wide outline-none focus:border-ink" />
+        <form className="flex gap-2" onSubmit={(e) => (e.preventDefault(), setCodeError(''), setCode(typed.trim().toUpperCase()))}>
+          <input value={typed} onChange={(e) => (setTyped(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')), setCodeError(''))} maxLength={20} placeholder="Coupon code" aria-label="Coupon code" className="flex-1 h-11 rounded-xl border border-line-strong px-3 text-[14px] font-semibold tracking-wide outline-none focus:border-ink" />
           {code ? (
             <Button type="button" variant="line" onClick={() => (setCode(''), setTyped(''))}>Remove</Button>
           ) : (
@@ -1001,10 +1028,12 @@ function ClientWallet() {
   )
 }
 
-function Profile({ me, onSaved, onLogout }) {
+function Profile({ me, meta, onSaved, onLogout, onDeleteAccount }) {
   const toast = useToast()
   const [f, setF] = useState({ name: me.name, email: me.email, city: me.city || 'Indore', state: me.state || 'Madhya Pradesh' })
   const [busy, setBusy] = useState(false)
+  const [confirmDel, setConfirmDel] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const save = async () => {
     setBusy(true)
     try {
@@ -1014,6 +1043,15 @@ function Profile({ me, onSaved, onLogout }) {
       toast(errText(e), 'red')
     } finally {
       setBusy(false)
+    }
+  }
+  const removeAccount = async () => {
+    setDeleting(true)
+    try {
+      await onDeleteAccount()
+    } catch (e) {
+      toast(errText(e), 'red')
+      setDeleting(false)
     }
   }
   return (
@@ -1032,8 +1070,8 @@ function Profile({ me, onSaved, onLogout }) {
         <Field label="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={80} />
         <Field label="Email (for invoices)" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} maxLength={120} />
         <div className="grid grid-cols-2 gap-3">
-          <Select label="City / district" value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} options={DISTRICTS.includes(f.city) ? DISTRICTS : [f.city, ...DISTRICTS]} />
-          <Select label="State" value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })} options={STATES.includes(f.state) ? STATES : [f.state, ...STATES]} />
+          <Select label="City / district" value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} options={withValue(meta?.districts ?? DISTRICTS, f.city)} />
+          <Select label="State" value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })} options={withValue(meta?.states ?? STATES, f.state)} />
         </div>
         <Button loading={busy} disabled={f.name.trim().length < 2} onClick={save}>
           Save
@@ -1046,13 +1084,27 @@ function Profile({ me, onSaved, onLogout }) {
         <Link to="/app/invoices" className="h-10 px-4 inline-flex items-center rounded-[10px] border border-line-strong bg-white font-semibold text-[14px]">
           My invoices
         </Link>
-        <Link to="/help" className="h-10 px-4 inline-flex items-center rounded-[10px] border border-line-strong bg-white font-semibold text-[14px]">
-          Help
+        <Link to="/app/help" className="h-10 px-4 inline-flex items-center rounded-[10px] border border-line-strong bg-white font-semibold text-[14px]">
+          Help desk
         </Link>
+        <Button variant="line" onClick={() => setConfirmDel(true)}>
+          Delete account
+        </Button>
         <Button variant="danger" onClick={onLogout}>
           Log out
         </Button>
       </div>
+      <Modal
+        open={confirmDel}
+        onClose={() => !deleting && setConfirmDel(false)}
+        title="Delete your account?"
+        footer={
+          <Button variant="danger" loading={deleting} onClick={removeAccount}>
+            Delete my account
+          </Button>
+        }>
+        <p className="text-[14px] text-text-2">This erases your name and email and logs you out everywhere. Payment and case records are kept as the law requires. It cannot be undone.</p>
+      </Modal>
     </div>
   )
 }

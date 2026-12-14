@@ -57,12 +57,13 @@ export function adminAdvocateRoutes() {
   const r = Router()
   r.use(requireAdmin())
 
-  /** List with filters: status = draft|pending|reupload|approved|rejected|blocked, q = name/phone/enrolment. */
+  /** List with filters: status = draft|pending|reupload|approved|rejected|blocked|active, q = name/phone/enrolment. */
   r.get('/', validate({ query: listQuery }), async (req, res) => {
     const q = req.valid.query
     const pg = pageArgs(q)
     const match = { role: 'advocate', status: { $ne: 'deleted' } }
     if (q.status === 'blocked') match.status = 'blocked'
+    else if (q.status === 'active' || (q.status && VERIFICATION.includes(q.status))) match.status = 'active'
     const pipeline = [{ $match: match }, { $lookup: { from: 'advocateprofiles', localField: '_id', foreignField: 'user', as: 'p' } }, { $set: { p: { $first: '$p' } } }]
     const after = {}
     if (q.status && VERIFICATION.includes(q.status)) after['p.verification.status'] = q.status === 'draft' ? { $in: ['draft', null] } : q.status
@@ -238,10 +239,13 @@ export function adminClientRoutes() {
     const pg = pageArgs(q)
     const match = { role: 'client', status: q.status === 'blocked' ? 'blocked' : q.status === 'active' ? 'active' : { $ne: 'deleted' } }
     const pipeline = [{ $match: match }, { $lookup: { from: 'clientprofiles', localField: '_id', foreignField: 'user', as: 'p' } }, { $set: { p: { $first: '$p' } } }]
+    const after = {}
+    if (q.district) after['p.city'] = new RegExp('^' + escapeRegex(q.district) + '$', 'i')
     if (q.q) {
       const rx = new RegExp(escapeRegex(q.q), 'i')
-      pipeline.push({ $match: { $or: [{ name: rx }, { phone: rx }, { email: rx }, { 'p.city': rx }] } })
+      after.$or = [{ name: rx }, { phone: rx }, { email: rx }, { 'p.city': rx }]
     }
+    if (Object.keys(after).length) pipeline.push({ $match: after })
     pipeline.push({ $sort: { createdAt: -1 } })
     const [out] = await User.aggregate([...pipeline, { $facet: { items: [{ $skip: pg.skip }, { $limit: pg.limit }], total: [{ $count: 'n' }] } }])
     ok(

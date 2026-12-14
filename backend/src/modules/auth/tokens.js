@@ -3,6 +3,7 @@ import { env } from '../../config/env.js'
 import { randomToken, safeEqualHex, sha256 } from '../../utils/crypto.js'
 import { unauthorized } from '../../utils/errors.js'
 import { Session } from './session.model.js'
+import { User } from '../users/user.model.js'
 
 const ISSUER = 'vakeelbhai-api'
 const DAY = 24 * 60 * 60 * 1000
@@ -24,6 +25,21 @@ export function verifyAccess(token) {
   } catch (e) {
     throw e?.name === 'TokenExpiredError' ? unauthorized('Session expired', 'TOKEN_EXPIRED') : unauthorized('Invalid token', 'INVALID_TOKEN')
   }
+}
+
+async function clearSessionFcmToken(session) {
+  if (!session || session.kind !== 'user' || !session.fcmToken) return
+  const stillUsed = await Session.exists({
+    _id: { $ne: session._id },
+    subject: session.subject,
+    kind: 'user',
+    fcmToken: session.fcmToken,
+    revokedAt: null,
+    expiresAt: { $gt: new Date() },
+  })
+  if (stillUsed) return
+  const pull = session.fcmPlatform === 'mobile' ? { fcmTokenMobile: session.fcmToken } : session.fcmPlatform === 'web' ? { fcmTokens: session.fcmToken } : { fcmTokens: session.fcmToken, fcmTokenMobile: session.fcmToken }
+  await User.updateOne({ _id: session.subject }, { $pull: pull })
 }
 
 const lifetime = (kind) => (kind === 'admin' ? env.ADMIN_REFRESH_TOKEN_HOURS * 3600 * 1000 : env.REFRESH_TOKEN_DAYS * DAY)
@@ -64,6 +80,7 @@ export async function rotateSession(refreshToken, kind) {
       session.revokedAt = new Date()
       session.revokedReason = 'refresh_reuse'
       await session.save()
+      await clearSessionFcmToken(session)
     }
     throw unauthorized('Session ended. Please log in again.', 'SESSION_ENDED')
   }
@@ -79,9 +96,14 @@ export async function rotateSession(refreshToken, kind) {
 }
 
 export async function revokeSession(sid, reason = 'logout') {
-  await Session.updateOne({ _id: sid, revokedAt: null }, { $set: { revokedAt: new Date(), revokedReason: reason } })
+  const session = await Session.findOneAndUpdate({ _id: sid, revokedAt: null }, { $set: { revokedAt: new Date(), revokedReason: reason } })
+  await clearSessionFcmToken(session)
 }
 
 export async function revokeAllFor(subject, reason) {
+  const active = await Session.find({ subject, revokedAt: null }).select('_id kind subject fcmToken fcmPlatform').lean()
   await Session.updateMany({ subject, revokedAt: null }, { $set: { revokedAt: new Date(), revokedReason: reason } })
+  if (active.some((s) => s.kind === 'user')) {
+    await User.updateOne({ _id: subject }, { $set: { fcmTokens: [], fcmTokenMobile: [] } })
+  }
 }

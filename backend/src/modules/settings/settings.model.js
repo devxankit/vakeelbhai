@@ -9,6 +9,11 @@ import mongoose from 'mongoose'
  * Every change is written to the audit log with before/after values, and each paid request
  * will store the rates that applied when it was paid (Phase 4), so history never changes.
  */
+/** Starting values of the lists the admin can edit in Settings. */
+const DISTRICTS = ['Indore', 'Bhopal', 'Ujjain', 'Gwalior', 'Jabalpur', 'Dewas', 'Sagar', 'Ratlam', 'Mumbai', 'Pune', 'Delhi', 'Jaipur', 'Lucknow', 'Ahmedabad', 'Kolkata', 'Bengaluru', 'Hyderabad', 'Chennai']
+const STATES = ['Madhya Pradesh', 'Maharashtra', 'Delhi', 'Rajasthan', 'Uttar Pradesh', 'Gujarat', 'West Bengal', 'Karnataka', 'Telangana', 'Tamil Nadu']
+const DECLINE_REASONS = ['Not my practice area', 'Too many active cases', 'Conflict of interest', 'Not available this week']
+
 const settingsSchema = new mongoose.Schema(
   {
     _id: { type: String, default: 'global' },
@@ -24,6 +29,11 @@ const settingsSchema = new mongoose.Schema(
     walletMaxUseBp: { type: Number, default: null, min: 0, max: 10000 },
     /** Smallest advocate withdrawal (paise). null = no minimum. Not decided yet. */
     minWithdrawalPaise: { type: Number, default: null, min: 0 },
+    /** Lists shown in the apps: city and state pickers, decline reasons, quick withdrawal amounts (rupees). */
+    districts: { type: [String], default: () => [...DISTRICTS] },
+    states: { type: [String], default: () => [...STATES] },
+    declineReasons: { type: [String], default: () => [...DECLINE_REASONS] },
+    withdrawalAmounts: { type: [Number], default: () => [1000, 5000, 10000] },
     /** Support WhatsApp number, digits with country code. Empty until the client provides it. */
     supportWhatsApp: { type: String, default: '', match: /^(|\d{10,15})$/ },
     /**

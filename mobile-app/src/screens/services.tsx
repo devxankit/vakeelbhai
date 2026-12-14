@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, TextInput, View } from 'react-native';
-import { Bike, Bus, Car, CircleCheck, Clock, MessageCircle, Plus, Receipt, Search, Trash2, Truck, Upload } from 'lucide-react-native';
+import { TextInput, View } from 'react-native';
+import { toast, confirm, choose } from '../components/feedback';
+import { Bike, Bus, Camera, Car, CircleCheck, Clock, MessageCircle, Plus, Receipt, Search, Trash2, Truck, Upload, Image as ImageIcon } from 'lucide-react-native';
 import T from '../components/T';
 import { AppBar, BillRow, Body, BottomBar, Button, Card, CheckBox, Chip, Divider, EmptyState, Field, Note, Pill, Tap, Timeline } from '../components/ui';
 import { LoadError, Loading, SecureImage, usePay } from '../components/data';
@@ -57,7 +58,7 @@ function AddVehicle({ onAdded, onCancel }: { onAdded: (v: Vehicle) => void; onCa
     try {
       onAdded((await api('/client/vehicles', { method: 'POST', body: { plate, type } })).data);
     } catch (e) {
-      Alert.alert(tr('Could not add the vehicle'), errText(e));
+      toast.error(tr('Could not add the vehicle'), errText(e));
     } finally {
       setBusy(false);
     }
@@ -150,7 +151,7 @@ export function Challan({ navigation }: P) {
       setSel([]);
       navigation.navigate('ChallanReceipt', { id: co.order.id });
     } catch (e: any) {
-      if (e?.code !== 'CANCELLED') Alert.alert(tr('Payment not completed'), errText(e));
+      if (e?.code !== 'CANCELLED') toast.error(tr('Payment not completed'), errText(e));
       challans.reload();
     } finally {
       setPaying(false);
@@ -159,22 +160,17 @@ export function Challan({ navigation }: P) {
 
   const remove = () =>
     v &&
-    Alert.alert(tr('Remove {n}?', { n: v.number }), tr('Your past payments and receipts stay in My payments.'), [
-      { text: tr('Cancel'), style: 'cancel' },
-      {
-        text: tr('Remove'),
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await api('/client/vehicles/' + v.id, { method: 'DELETE' });
-            setVid(null);
-            vehicles.reload();
-          } catch (e) {
-            Alert.alert(tr('Could not remove'), errText(e));
-          }
-        },
-      },
-    ]);
+    confirm({ title: tr('Remove {n}?', { n: v.number }), body: tr('Your past payments and receipts stay in My payments.'), ok: tr('Remove'), destructive: true }).then(async yes => {
+      if (!yes) return;
+      try {
+        await api('/client/vehicles/' + v.id, { method: 'DELETE' });
+        setVid(null);
+        vehicles.reload();
+        toast.success(tr('Vehicle removed'));
+      } catch (e) {
+        toast.error(tr('Could not remove'), errText(e));
+      }
+    });
 
   if (vehicles.error) return <Screen navigation={navigation}><LoadError error={vehicles.error} onRetry={vehicles.reload} /></Screen>;
   if (!vehicles.data) return <Screen navigation={navigation}><Loading /></Screen>;
@@ -332,7 +328,7 @@ export function Challan({ navigation }: P) {
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             <View>
               <T w="extrabold" size={19} raw>
-                {inr(total)}
+                {cfg?.fee == null ? '—' : inr(total)}
               </T>
               <T size={11.5} w="medium" color={colors.muted} raw>
                 {tr('{a} of {b} selected', { a: chosen.length, b: due.length })}
@@ -444,6 +440,7 @@ type Gst = {
   note: string;
   docs: { id: string; name: string; at: string }[];
   status: 'requested' | 'in_review' | 'documents_needed' | 'filed' | 'closed';
+  refunded?: boolean;
   fee: { fee: number; gst: number; total: number; gstPercent: number } | null;
   paid: boolean;
   paidAt: string | null;
@@ -473,7 +470,7 @@ export function GstFiling({ navigation }: P) {
   useLang();
   const list = useApi<Gst[]>('/client/gst-filings');
   useLive({ 'gst:update': list.reload });
-  const types: string[] = meta?.gstReturnTypes ?? ['GSTR-1', 'GSTR-3B'];
+  const types: string[] = meta?.gstReturnTypes ?? ['GSTR-1', 'GSTR-3B', 'GSTR-9 (annual)', 'New GST registration'];
   const [type, setType] = useState('GSTR-3B');
   const [gstin, setGstin] = useState('');
   const [business, setBusiness] = useState('');
@@ -485,14 +482,14 @@ export function GstFiling({ navigation }: P) {
   const submit = async () => {
     setBusy(true);
     try {
-      const g = (await api('/client/gst-filings', { method: 'POST', body: { returnType: type, gstin: isReg ? '' : gstin, businessName: business.trim(), period: period.trim(), note: note.trim() } })).data;
+      const g = (await api('/client/gst-filings', { method: 'POST', body: { returnType: type, gstin: isReg ? '' : gstin, businessName: business.trim(), period: isReg ? '' : period.trim(), note: note.trim() } })).data;
       setGstin('');
       setPeriod('');
       setNote('');
       setBusiness('');
       navigation.navigate('GstDetail', { id: g.id });
     } catch (e) {
-      Alert.alert(tr('Could not send'), errText(e));
+      toast.error(tr('Could not send'), errText(e));
     } finally {
       setBusy(false);
     }
@@ -574,32 +571,32 @@ export function GstDetail({ navigation, route }: P) {
       await api('/client/gst-filings/' + id + '/documents', { method: 'POST', form: photoForm(uri) });
       reload();
     } catch (e) {
-      Alert.alert(tr('Not uploaded'), errText(e));
+      toast.error(tr('Not uploaded'), errText(e));
     } finally {
       setBusy(false);
     }
   };
   const add = () =>
-    Alert.alert(tr('Add a document'), tr('Photograph a paper or pick an image'), [
-      { text: tr('Camera'), onPress: async () => upload(await takePhoto()) },
-      { text: tr('Gallery'), onPress: async () => upload(await choosePhoto()) },
-      { text: tr('Cancel'), style: 'cancel' },
-    ]);
+    choose({ title: tr('Add a document'), body: tr('Photograph a paper or pick an image'), options: [{ key: 'camera', label: tr('Camera'), icon: Camera }, { key: 'gallery', label: tr('Gallery'), icon: ImageIcon }] }).then(async pick => {
+      if (pick) upload(pick === 'camera' ? await takePhoto() : await choosePhoto());
+    });
   const payFee = async () => {
     setBusy(true);
     try {
       const co = (await api('/client/gst-filings/' + id + '/checkout', { method: 'POST' })).data;
       await pay(co);
-      Alert.alert(tr('Paid'), tr('Our team starts the filing.'));
+      toast.success(tr('Paid'), tr('Our team starts the filing.'));
       reload();
     } catch (e: any) {
-      if (e?.code !== 'CANCELLED') Alert.alert(tr('Payment not completed'), errText(e));
+      if (e?.code !== 'CANCELLED') toast.error(tr('Payment not completed'), errText(e));
     } finally {
       setBusy(false);
     }
   };
-  const at = ['requested', 'in_review', 'documents_needed', 'filed', 'closed'].indexOf(g.status);
-  const open = !['filed', 'closed'].includes(g.status);
+  const closed = g.status === 'closed';
+  const filed = g.status === 'filed' || !!g.filedRef;
+  const reviewed = !!(g.fee || g.paid || filed || ['in_review', 'documents_needed'].includes(g.status));
+  const open = !filed && !closed;
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title={g.id + ' · ' + g.returnType} sub={(g.gstin || g.businessName) + (g.period ? ' · ' + g.period : '')} onBack={() => navigation.goBack()} right={<Pill label={GST_PILL[g.status].label} tone={GST_PILL[g.status].tone} />} />
@@ -622,9 +619,9 @@ export function GstDetail({ navigation, route }: P) {
           <Timeline
             steps={[
               { title: tr('Requested'), sub: dateShort(ts(g.createdAt)), state: 'done' },
-              { title: tr('Team review and fee'), sub: g.fee ? inr(g.fee.total) + (g.paid ? ' · ' + tr('paid') : ' · ' + tr('to pay')) : tr('We tell you the fee here'), state: at >= 1 ? 'done' : 'now' },
-              { title: tr('Documents'), sub: tr('{n} added', { n: g.docs.length }), state: g.status === 'documents_needed' ? 'now' : at >= 1 ? 'done' : 'todo' },
-              { title: tr('Filed'), sub: g.filedRef ? 'ARN ' + g.filedRef : undefined, state: at >= 3 ? 'done' : g.paid ? 'now' : 'todo' },
+              { title: tr('Team review and fee'), sub: g.fee ? inr(g.fee.total) + ' · ' + tr(g.paid ? 'paid' : g.refunded ? 'refunded' : 'to pay') : tr('We tell you the fee here'), state: g.fee || g.status === 'in_review' || filed ? 'done' : closed ? 'todo' : 'now' },
+              { title: tr('Documents'), sub: tr('{n} added', { n: g.docs.length }), state: g.status === 'documents_needed' ? 'now' : filed || g.paid || reviewed ? 'done' : 'todo' },
+              { title: closed && !g.filedRef ? tr('Closed') : tr('Filed'), sub: g.filedRef ? 'ARN ' + g.filedRef : closed ? tr(g.refunded ? 'Fee refunded' : 'Closed without filing') : undefined, state: filed || closed ? 'done' : g.paid ? 'now' : 'todo' },
             ]}
           />
         </Card>

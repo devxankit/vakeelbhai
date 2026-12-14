@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { istMonthStart } from '../../utils/http.js'
 import { applyBp, toRupees } from '../../utils/money.js'
 import { getSettings } from '../settings/settings.service.js'
 import { post } from '../wallet/wallet.service.js'
@@ -6,6 +7,7 @@ import { WalletTransaction } from '../wallet/wallet.models.js'
 import { ClientProfile } from '../clients/clientProfile.model.js'
 import { User } from '../users/user.model.js'
 import { Payment } from '../payments/payment.models.js'
+import { ServiceRequest } from '../requests/request.models.js'
 
 /**
  * Refer and earn (SCOPE-OF-WORK 7, clients only). The referrer earns when the referred client
@@ -48,13 +50,13 @@ export async function rewardReferral(session, clientId, payment) {
   if (amount <= 0) return null
   const profile = await ClientProfile.findOne({ user: clientId }).session(session).lean()
   if (!profile?.referredBy) return null
-  const earlier = await Payment.countDocuments({ user: clientId, purpose: 'service', status: 'paid', _id: { $ne: payment._id }, paidAt: { $lt: payment.paidAt } }).session(session)
-  if (earlier > 0) return null
+  const earlier = await ServiceRequest.exists({ client: clientId, status: 'completed', _id: { $ne: payment.request } }).session(session)
+  if (earlier) return null
   const referrer = await User.findOne({ _id: profile.referredBy, status: 'active' }).session(session).lean()
   if (!referrer) return null
   const cap = settings.referral.monthlyCapPaise
   if (cap != null) {
-    const since = new Date(new Date().getFullYear(), new Date().getMonth(), 1)
+    const since = istMonthStart()
     const got = await WalletTransaction.aggregate([{ $match: { user: referrer._id, type: 'referral', createdAt: { $gte: since } } }, { $group: { _id: null, s: { $sum: '$amountPaise' } } }]).session(session)
     amount = Math.min(amount, Math.max(0, cap - (got[0]?.s ?? 0)))
     if (amount <= 0) return null

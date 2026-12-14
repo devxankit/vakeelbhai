@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { api, errText } from './client';
+import { useRefreshTarget } from './refresh';
 
 /**
  * Load one API path with loading and error state. Reloads when the screen comes back into
@@ -9,13 +10,21 @@ import { api, errText } from './client';
 export function useApi<T = any>(path: string | null) {
   const [data, setData] = useState<T | null>(null);
   const [meta, setMeta] = useState<any>(null);
-  const [error, setError] = useState('');
+  const [failed, setFailed] = useState<{ path: string | null; text: string }>({ path: null, text: '' });
+  // An error from the previous path is not this path's error.
+  const error = failed.path === path ? failed.text : '';
   const [loading, setLoading] = useState(!!path);
   const live = useRef(true);
   const seq = useRef(0);
 
   const load = useCallback(async () => {
-    if (!path) return;
+    if (!path) {
+      setData(null);
+      setMeta(null);
+      setFailed({ path, text: '' });
+      setLoading(false);
+      return;
+    }
     const n = ++seq.current;
     setLoading(true);
     try {
@@ -23,9 +32,9 @@ export function useApi<T = any>(path: string | null) {
       if (!live.current || n !== seq.current) return;
       setData(j.data);
       setMeta(j.meta ?? null);
-      setError('');
+      setFailed({ path, text: '' });
     } catch (e) {
-      if (live.current && n === seq.current) setError(errText(e));
+      if (live.current && n === seq.current) setFailed({ path, text: errText(e) });
     } finally {
       if (live.current && n === seq.current) setLoading(false);
     }
@@ -40,16 +49,22 @@ export function useApi<T = any>(path: string | null) {
     };
   }, [load]);
 
-  // Fresh data when the user comes back to this screen (skips the first focus).
-  const first = useRef(true);
+  // Pull-to-refresh on this screen reloads it too.
+  useRefreshTarget(load);
+
+  // Fresh data when the user comes back to this screen (skips the first focus and avoids double-firing on path change).
+  const loadedForPath = useRef<string | null>(null);
+  useEffect(() => {
+    loadedForPath.current = path;
+  }, [path]);
   useFocusEffect(
     useCallback(() => {
-      if (first.current) {
-        first.current = false;
+      if (loadedForPath.current === path) {
+        loadedForPath.current = '__focused__';
         return;
       }
       load();
-    }, [load]),
+    }, [load, path]),
   );
 
   return { data, meta, error, loading, reload: load, setData };

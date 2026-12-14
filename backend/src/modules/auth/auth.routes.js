@@ -13,6 +13,10 @@ import { conflict } from '../../utils/errors.js'
 import { ServiceRequest } from '../requests/request.models.js'
 import { ChallanOrder } from '../challans/challan.models.js'
 import { Wallet } from '../wallet/wallet.models.js'
+import { AdvocateDocument, AdvocateProfile } from '../advocates/advocate.models.js'
+import { ClientProfile } from '../clients/clientProfile.model.js'
+import { Membership } from '../membership/membership.model.js'
+import { removePrivate } from '../../providers/storage/privateFiles.js'
 
 /**
  * Client and advocate login: mobile number + OTP only (SCOPE-OF-WORK section 2, confirmed
@@ -97,14 +101,26 @@ export function authRoutes() {
     deliver(req, res, rotated.tokens, { user: user.toPublic() })
   })
 
-  /** Ends this device's session only. */
-  r.post('/logout', requireUser(), async (req, res) => {
+  /** Ends this device's session only (and clears any FCM token passed or tied to this session). */
+  r.post('/logout', requireUser(), validate({ body: z.object({ fcmToken: z.string().trim().max(1024).optional(), platform: z.enum(['web', 'mobile']).optional() }).optional() }), async (req, res) => {
+    const { fcmToken, platform } = req.valid.body ?? {}
     await revokeSession(req.auth.sid, 'logout')
+    if (fcmToken) {
+      const pull = platform ? { [platform === 'mobile' ? 'fcmTokenMobile' : 'fcmTokens']: fcmToken } : { fcmTokens: fcmToken, fcmTokenMobile: fcmToken }
+      await User.updateOne({ _id: req.auth.id }, { $pull: pull })
+    }
     if (isWeb(req)) res.clearCookie(COOKIE, cookieOpts())
     ok(res, { loggedOut: true })
   })
 
   r.get('/me', requireUser(), (req, res) => ok(res, req.auth.user.toPublic()))
+
+  r.patch('/preferences', requireUser(), validate({ body: z.object({ waEnabled: z.boolean() }).strict() }), async (req, res) => {
+    const u = req.auth.user
+    u.waEnabled = req.valid.body.waEnabled
+    await u.save()
+    ok(res, u.toPublic())
+  })
 
   /**
    * Delete my account (DPDP Act: the user can erase their profile). Refused while money or
@@ -123,10 +139,24 @@ export function authRoutes() {
     if (busy) throw conflict(u.role === 'client' ? 'Finish or close your active requests first' : 'Finish your active cases first', 'ACTIVE_WORK')
     if (challans) throw conflict('An e-Challan payment is still being processed', 'ACTIVE_WORK')
     if (u.role === 'advocate' && wallet && (wallet.balancePaise > 0 || wallet.holdPaise > 0)) throw conflict('Withdraw your wallet balance first', 'WALLET_NOT_EMPTY')
-    if (u.role === 'client') await ServiceRequest.updateMany({ client: id, status: 'submitted' }, { $set: { status: 'cancelled', completedAt: new Date() } })
+    if (u.role === 'client') {
+      await ServiceRequest.updateMany({ client: id, status: 'submitted' }, { $set: { status: 'cancelled', completedAt: new Date() } })
+      await ClientProfile.updateOne({ user: id }, { $set: { city: '', state: '' } })
+    } else if (u.role === 'advocate') {
+      const [prof, docs] = await Promise.all([AdvocateProfile.findOne({ user: id }).lean(), AdvocateDocument.find({ user: id }).lean()])
+      await Promise.all([
+        AdvocateProfile.deleteOne({ user: id }),
+        AdvocateDocument.deleteMany({ user: id }),
+        Membership.updateMany({ user: id, revokedAt: null }, { $set: { revokedAt: new Date() } }),
+      ])
+      await Promise.all([removePrivate(prof?.photo?.path), ...docs.map((d) => removePrivate(d.file?.path))])
+    }
     u.status = 'deleted'
     u.name = ''
     u.email = ''
+    u.waEnabled = true
+    u.fcmTokens = []
+    u.fcmTokenMobile = []
     await u.save()
     await revokeAllFor(id, 'account_deleted')
     ok(res, { deleted: true })

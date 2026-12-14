@@ -37,9 +37,9 @@ export function membershipTotal(price, rates = DEFAULT_RATES) {
 export function inr(n) {
   if (n == null || Number.isNaN(n)) return '—'
   const neg = n < 0
-  const v = Math.abs(n)
-  const whole = Math.floor(v)
-  const paise = Math.round((v - whole) * 100)
+  const totalPaise = Math.round(Math.abs(n) * 100)
+  const whole = Math.floor(totalPaise / 100)
+  const paise = totalPaise % 100
   const s = String(whole)
   const last3 = s.slice(-3)
   const rest = s.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',')

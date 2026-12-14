@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { Menu, MessageCircle, X } from 'lucide-react'
 import { Wordmark, cx } from '@/components/ui'
+import { publicApi } from '@/lib/api'
+import { CATEGORIES } from '@/lib/catalog'
 import { LangCtx, useLang, useT } from './lang'
 import * as P from './pages'
 
@@ -77,8 +79,18 @@ function Header() {
 
 function Footer() {
   const t = useT()
+  const [cats, setCats] = useState(CATEGORIES)
+  useEffect(() => {
+    let live = true
+    publicApi('/meta')
+      .then((j) => live && j.data?.categories?.length && setCats(j.data.categories))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [])
   const cols = [
-    { title: 'Services', links: [['/services/criminal', 'Criminal lawyer'], ['/services/civil', 'Civil lawyer'], ['/services/matrimonial', 'Matrimonial lawyer'], ['/services/consumer', 'Consumer court'], ['/services/notary', 'Notary services']] },
+    { title: 'Services', links: cats.slice(0, 5).map((c) => ['/services/' + c.key, c.name]) },
     { title: 'Vakeel Bhai', links: [['/about', 'About'], ['/for-advocates', 'For advocates'], ['/contact', 'Contact'], ['/help', 'Help']] },
     { title: 'Legal', links: [['/legal/terms', 'Terms'], ['/legal/privacy', 'Privacy'], ['/legal/refund', 'Refund policy']] },
   ]
@@ -88,9 +100,9 @@ function Footer() {
         <div className="flex flex-col gap-3 max-w-xs">
           <Wordmark className="h-8 self-start" />
           <p className="text-[13px] leading-relaxed text-on-ink-muted">{t('Vakeel Bhai connects clients with verified advocates. We are a technology platform, not a law firm.')}</p>
-          <a href="/help" className="inline-flex items-center gap-2 text-[13px] font-semibold text-gold">
-            <MessageCircle className="size-4" /> {t('WhatsApp support')}
-          </a>
+          <Link to="/contact" className="inline-flex items-center gap-2 text-[13px] font-semibold text-gold">
+            <MessageCircle className="size-4" /> {t('Contact support')}
+          </Link>
         </div>
         {cols.map((c) => (
           <div key={c.title} className="flex flex-col gap-2.5">

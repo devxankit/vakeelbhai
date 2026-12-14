@@ -8,6 +8,7 @@ import { badRequest, conflict, notFound } from '../../utils/errors.js'
 import { ok } from '../../utils/http.js'
 import { removePrivate, savePrivate, sendPrivate } from '../../providers/storage/privateFiles.js'
 import { AdvocateDocument, AdvocateProfile, DOC_KEYS, VerificationEvent } from './advocate.models.js'
+import { sendPushToAdmins } from '../../providers/push/firebase.js'
 import { checkPractice, getOrCreateProfile, missingForSubmit, ownView } from './advocate.service.js'
 
 const docKey = z.object({ key: z.enum(DOC_KEYS) })
@@ -90,6 +91,7 @@ export function advocateRoutes() {
     const saved = await savePrivate(req.file.buffer, req.auth.id)
     const file = { ...saved, mime: req.file.mime, uploadedAt: new Date() }
     let oldPath
+    let resubmitted = false
     try {
       await withTransaction(async (session) => {
         const profile = await getOrCreateProfile(userId, session)
@@ -108,6 +110,7 @@ export function advocateRoutes() {
           if (!left) {
             await AdvocateProfile.updateOne({ _id: profile._id, 'verification.status': 'reupload' }, { $set: { 'verification.status': 'pending', 'verification.submittedAt': new Date() } }, { session })
             await VerificationEvent.create([{ user: userId, action: 'resubmitted' }], { session })
+            resubmitted = true
           }
         }
       })
@@ -116,6 +119,7 @@ export function advocateRoutes() {
       throw e
     }
     await removePrivate(oldPath)
+    if (resubmitted) notifyAdminsOfReview(req.auth.user, true)
     ok(res, await ownView(req.auth.user))
   })
 
@@ -137,8 +141,20 @@ export function advocateRoutes() {
       if (!u.modifiedCount) throw conflict('Already submitted', 'ALREADY_SUBMITTED')
       await VerificationEvent.create([{ user: user._id, action: 'submitted' }], { session })
     })
+    notifyAdminsOfReview(user, false)
     ok(res, await ownView(user))
   })
 
   return r
+}
+
+/** Push to the admin panel: an advocate is waiting for verification. Fire and forget. */
+function notifyAdminsOfReview(user, resubmitted) {
+  const who = user.name || '+91 ' + (user.phone ?? '')
+  sendPushToAdmins({
+    title: resubmitted ? 'Documents re-uploaded' : 'New advocate to verify',
+    body: who + (resubmitted ? ' uploaded the documents you asked for.' : ' submitted their profile for verification.'),
+    link: '/admin/advocates/' + String(user._id),
+    data: { type: 'advocate_verification' },
+  })
 }

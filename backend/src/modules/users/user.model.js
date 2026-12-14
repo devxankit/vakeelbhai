@@ -16,6 +16,9 @@ const userSchema = new mongoose.Schema(
     email: { type: String, trim: true, lowercase: true, maxlength: 120, default: '' },
     blockedReason: { type: String, maxlength: 300 },
     lastLoginAt: Date,
+    fcmTokens: { type: [String], default: [] },
+    fcmTokenMobile: { type: [String], default: [] },
+    waEnabled: { type: Boolean, default: true },
   },
   { timestamps: true },
 )
@@ -24,7 +27,7 @@ userSchema.index({ phone: 1, role: 1 }, { unique: true })
 userSchema.index({ role: 1, createdAt: -1 })
 
 userSchema.methods.toPublic = function () {
-  return { id: this.id, phone: this.phone, role: this.role, status: this.status, name: this.name, email: this.email, createdAt: this.createdAt }
+  return { id: this.id, phone: this.phone, role: this.role, status: this.status, name: this.name, email: this.email, waEnabled: this.waEnabled !== false, createdAt: this.createdAt }
 }
 
 export const User = mongoose.model('User', userSchema)

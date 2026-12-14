@@ -4,3 +4,5 @@ node_modules/
 uploads/public/*
 uploads/private/*
 !uploads/**/.gitkeep
+config/firebase-service-account*.json
+firebase-service-account*.json

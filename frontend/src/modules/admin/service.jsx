@@ -118,7 +118,8 @@ export function HelpDesk() {
   )
 }
 
-const refLink = (ref) => (ref.startsWith('VB-') ? '/admin/requests/' + ref : ref.startsWith('EC-') ? '/admin/challans/' + ref : null)
+const refLink = (ref) =>
+  ref.startsWith('VB-') ? '/admin/requests/' + ref : ref.startsWith('EC-') ? '/admin/challans/' + ref : ref.startsWith('GST-') ? '/admin/gst-filings/' + ref : null
 
 export function HelpDeskTicket() {
   const { id } = useParams()
@@ -278,7 +279,7 @@ export function Challans() {
             {l}
           </Chip>
         ))}
-        <input value={q} onChange={(e) => (setQ(e.target.value), setPage(1))} placeholder="Order, number plate or challan no." aria-label="Search" className="ml-auto h-10 w-64 rounded-xl border border-line-strong bg-white px-3 text-[14px]" />
+        <input value={q} maxLength={30} onChange={(e) => (setQ(e.target.value), setPage(1))} placeholder="Order, number plate or challan no." aria-label="Search" className="ml-auto h-10 w-64 rounded-xl border border-line-strong bg-white px-3 text-[14px]" />
       </div>
       {loading && !data ? (
         <PageLoader />

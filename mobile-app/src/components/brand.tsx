@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Image, View } from 'react-native';
-import Svg, { Rect } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import { BadgeCheck } from 'lucide-react-native';
 import T from './T';
 import { Tone } from './ui';
@@ -9,6 +9,7 @@ import { colors } from '../theme';
 import { categoryOf } from '../data/catalog';
 import type { AdvocateMe, CaseStatus, ReqStatus } from '../store/AppStore';
 import { dateShort } from '../utils/format';
+import { qrMatrix } from '../utils/qr';
 import { tr } from '../i18n';
 
 export const IMG = {
@@ -90,14 +91,17 @@ export const CASE_STATUS: Record<CaseStatus, { label: string; tone: Tone }> = {
 
 /* ---------- membership card ---------- */
 
-function QR({ size = 52 }: { size?: number }) {
-  // Decorative stand-in. The real card encodes a verification link.
-  const cells = ['1101101', '1001001', '1011101', '0010100', '1110111', '1000101', '1101011'];
-  const c = size / 7;
+/** A real QR code (a phone camera reads the text). Nothing when the text cannot be encoded. */
+function QR({ text, size = 66 }: { text: string; size?: number }) {
+  const cells = useMemo(() => qrMatrix(text), [text]);
+  if (!cells) return null;
+  const n = cells.length;
+  // One path for all dark modules; the 4-module white border is part of the standard.
+  const d = cells.map((row, y) => row.map((v, x) => (v ? 'M' + (x + 4) + ' ' + (y + 4) + 'h1v1h-1z' : '')).join('')).join('');
   return (
-    <View style={{ width: size + 8, height: size + 8, backgroundColor: colors.white, borderRadius: 6, padding: 4 }}>
-      <Svg width={size} height={size}>
-        {cells.flatMap((row, y) => row.split('').map((v, x) => (v === '1' ? <Rect key={x + '-' + y} x={x * c} y={y * c} width={c} height={c} fill={colors.ink} /> : null)))}
+    <View style={{ backgroundColor: colors.white, borderRadius: 6, overflow: 'hidden' }} accessible accessibilityLabel={tr('Membership QR code')}>
+      <Svg width={size} height={size} viewBox={'0 0 ' + (n + 8) + ' ' + (n + 8)}>
+        <Path d={d} fill="#000000" />
       </Svg>
     </View>
   );
@@ -131,7 +135,7 @@ export function MembershipCard({ adv, planName, preview }: { adv: AdvocateMe; pl
             {practice + ' · ' + (adv.district || '')}
           </T>
         </View>
-        <QR />
+        {m ? <QR text={'VAKEELBHAI ' + m.memberId + (adv.enrolmentNumber ? ' ' + adv.enrolmentNumber : '')} /> : null}
       </View>
       <View style={{ flexDirection: 'row', gap: 18 }}>
         <KV k="Enrolment no." v={adv.enrolmentNumber || '—'} />

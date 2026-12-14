@@ -4,9 +4,10 @@ import { ArrowLeft, Camera, Check, Clock, FileCheck, IdCard, Image as ImageIcon,
 import { Button, Card, CategoryArt, Field, Note, PageLoader, Pill, Radio, Select, Timeline, Wordmark, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import AdvocateArea from './AdvocateArea'
-import { CATEGORIES, DISTRICTS, DOC_STEPS, IMG, STATES } from '@/lib/catalog'
+import { DISTRICTS, DOC_STEPS, IMG, STATES, withValue } from '@/lib/catalog'
 import { errText, publicApi, refreshUser, uploadForm, userApi, userFileUrl, userSession } from '@/lib/api'
 import { closeLive } from '@/lib/live'
+import { getSavedWebFcmToken, registerFCMToken, setupForegroundNotificationHandler, unregisterFCMToken } from '@/services/pushNotificationService'
 import { useGatewayPay } from '@/lib/pay'
 import { dateShort, phonePretty, useTitle } from '@/lib/format'
 import { inr } from '@/lib/money'
@@ -35,7 +36,8 @@ export default function AdvocatePortal() {
       setMeta(m.data)
       setMe(p.data)
     } catch (e) {
-      if (e.status === 401 || e.status === 403) setMe(null)
+      if (e.code === 'ACCOUNT_BLOCKED') setMe('blocked')
+      else if (e.status === 401 || e.status === 403) setMe(null)
       else setError(errText(e))
     }
   }, [])
@@ -48,8 +50,10 @@ export default function AdvocatePortal() {
   }, [load])
 
   const logout = async () => {
+    const fcmToken = getSavedWebFcmToken()
+    await unregisterFCMToken().catch(() => {})
     try {
-      await userApi('/auth/logout', { method: 'POST' })
+      await userApi('/auth/logout', { method: 'POST', body: fcmToken ? { fcmToken, platform: 'web' } : {} })
     } catch {
       /* already gone */
     }
@@ -58,7 +62,27 @@ export default function AdvocatePortal() {
     setMe(null)
   }
 
+  const deleteAccount = async () => {
+    await userApi('/auth/account', { method: 'DELETE' })
+    await unregisterFCMToken().catch(() => {})
+    userSession.clear()
+    closeLive('user')
+    setMe(null)
+  }
+
   if (me === null) return <Navigate to={'/login?role=advocate&next=' + encodeURIComponent(loc.pathname + loc.search)} replace />
+  if (me === 'blocked')
+    return (
+      <div className="min-h-screen grid place-items-center p-6">
+        <Card className="p-6 max-w-sm text-center flex flex-col gap-3">
+          <p className="text-[18px] font-bold">Your account is on hold</p>
+          <p className="text-muted text-[14px]">Please contact Vakeel Bhai support.</p>
+          <Button variant="line" onClick={logout}>
+            Log out
+          </Button>
+        </Card>
+      </div>
+    )
   if (error)
     return (
       <Shell onLogout={logout}>
@@ -73,7 +97,7 @@ export default function AdvocatePortal() {
     )
   if (me === undefined || !meta) return <PageLoader />
   // Verified with an active membership: the app's main tabs (AdvTabs).
-  if (me.verification.status === 'approved' && me.membership?.active) return <AdvocateArea me={me} meta={meta} onLogout={logout} onRefresh={load} />
+  if (me.verification.status === 'approved' && me.membership?.active) return <AdvocateArea me={me} meta={meta} onLogout={logout} onDeleteAccount={deleteAccount} onRefresh={load} />
 
   return (
     <Shell me={me} onLogout={logout}>
@@ -85,6 +109,22 @@ export default function AdvocatePortal() {
 /* ---------------- shell ---------------- */
 
 function Shell({ me, onLogout, children }) {
+  const uid = me?.user?.id
+  useEffect(() => {
+    if (!uid) return
+    registerFCMToken({ userId: uid }).catch(() => {})
+    let active = true
+    let unsub = () => {}
+    setupForegroundNotificationHandler().then((fn) => {
+      if (active) unsub = fn
+      else fn?.()
+    })
+    return () => {
+      active = false
+      unsub()
+    }
+  }, [uid])
+
   return (
     <div className="min-h-screen bg-page flex flex-col">
       <header className="bg-ink">
@@ -173,7 +213,7 @@ function Registration({ me, meta, setMe }) {
   })
   const back = step > 1 ? () => setStep(step - 1) : undefined
   const wa = meta.supportWhatsApp
-  if (step === 1) return <DetailsStep me={me} setMe={setMe} wa={wa} onNext={() => setStep(2)} />
+  if (step === 1) return <DetailsStep me={me} meta={meta} setMe={setMe} wa={wa} onNext={() => setStep(2)} />
   if (step === 2) return <PracticeStep me={me} meta={meta} setMe={setMe} wa={wa} onBack={back} onNext={() => setStep(3)} />
   if (step <= 7) return <DocStep key={step} i={step - 3} me={me} setMe={setMe} wa={wa} onBack={back} onNext={() => setStep(step + 1)} />
   return <ReviewStep me={me} meta={meta} setMe={setMe} wa={wa} onBack={back} goTo={setStep} />
@@ -228,7 +268,7 @@ function useSave(setMe) {
 }
 
 /* 1. details + profile photo */
-function DetailsStep({ me, setMe, wa, onNext }) {
+function DetailsStep({ me, meta, setMe, wa, onNext }) {
   const [f, setF] = useState({ name: me.user.name, email: me.user.email, address: me.address, state: me.state || 'Madhya Pradesh', district: me.district || 'Indore' })
   const [photoV, setPhotoV] = useState(0)
   const { busy, error, save } = useSave(setMe)
@@ -257,8 +297,8 @@ function DetailsStep({ me, setMe, wa, onNext }) {
       <Field label="Email" type="email" value={f.email} onChange={set('email')} maxLength={120} placeholder="name@example.com" autoComplete="email" />
       <Field label="Address" value={f.address} onChange={set('address')} maxLength={300} placeholder="Chamber or office address" />
       <div className="grid grid-cols-2 gap-3">
-        <Select label="State" value={f.state} onChange={set('state')} options={STATES} />
-        <Select label="District" value={f.district} onChange={set('district')} options={DISTRICTS} />
+        <Select label="State" value={f.state} onChange={set('state')} options={withValue(meta?.states ?? STATES, f.state)} />
+        <Select label="District" value={f.district} onChange={set('district')} options={withValue(meta?.districts ?? DISTRICTS, f.district)} />
       </div>
       <p className="text-[12px] text-muted">Mobile: +91 {phonePretty(me.user.phone)}</p>
       {error ? <Note tone="orange">{error}</Note> : null}
@@ -630,8 +670,11 @@ export function Plans({ me, meta, onBack, renew = false, onPaid }) {
       )}
 
       <Card className="p-4 flex flex-col gap-2.5">
-        <p className="text-[14px] font-bold">Every plan includes</p>
-        {['Client requests in your practice areas and district', 'Verified badge and a digital membership card', 'Wallet with a full commission and GST breakup, withdrawals to your bank', 'GST invoice for your membership fee'].map((t) => (
+        <p className="text-[14px] font-bold">{sel?.benefits?.length ? 'Plan includes' : 'Every plan includes'}</p>
+        {(sel?.benefits?.length
+          ? sel.benefits
+          : ['Client requests in your practice areas and district', 'Verified badge and a digital membership card', 'Wallet with a full commission and GST breakup, withdrawals to your bank', 'GST invoice for your membership fee']
+        ).map((t) => (
           <p key={t} className="flex gap-2.5 text-[13px] font-medium text-text-2">
             <Check className="size-[18px] text-green shrink-0" /> {t}
           </p>

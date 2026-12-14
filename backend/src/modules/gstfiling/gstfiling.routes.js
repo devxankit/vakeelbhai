@@ -30,7 +30,10 @@ const STATUS_TEXT = { requested: 'Requested', in_review: 'In review', documents_
 
 export function gstView(g, settings) {
   const gstBp = settings?.gstBp ?? 1800
-  const t = g.feePaise != null ? membershipTotal(g.feePaise, gstBp) : null
+  const paidAmt = g.paidAt && g.paidPayment?.amounts
+  const feePaise = paidAmt ? paidAmt.basePaise : g.feePaise
+  const t = feePaise != null ? membershipTotal(feePaise, paidAmt ? (g.paidPayment.rates?.gstBp ?? gstBp) : gstBp) : null
+  const refunded = g.paidPayment?.status === 'refunded'
   return {
     id: g.number,
     returnType: g.returnType,
@@ -40,8 +43,13 @@ export function gstView(g, settings) {
     note: g.note,
     docs: g.docs.map((d) => ({ id: String(d._id), name: d.name ?? '', at: iso(d.createdAt) })),
     status: g.status,
-    fee: t ? { fee: toRupees(t.basePaise), gst: toRupees(t.gstPaise), total: toRupees(t.totalPaise), gstPercent: gstBp / 100 } : null,
-    paid: !!g.paidAt,
+    fee: paidAmt
+      ? { fee: toRupees(paidAmt.basePaise), gst: toRupees(paidAmt.gstPaise), total: toRupees(paidAmt.basePaise + paidAmt.gstPaise), gstPercent: (g.paidPayment.rates?.gstBp ?? gstBp) / 100 }
+      : t
+        ? { fee: toRupees(t.basePaise), gst: toRupees(t.gstPaise), total: toRupees(t.totalPaise), gstPercent: gstBp / 100 }
+        : null,
+    paid: !!g.paidAt && !refunded,
+    refunded,
     paidAt: iso(g.paidAt),
     filedRef: g.filedRef || null,
     ticket: g.ticketNumber ?? null,
@@ -56,8 +64,11 @@ function notify(g) {
 }
 
 async function withTicket(g) {
-  const t = g.ticket ? await SupportTicket.findById(g.ticket).select('number').lean() : null
-  return Object.assign(g, { ticketNumber: t?.number ?? null })
+  const [t, p] = await Promise.all([
+    g.ticket ? SupportTicket.findById(g.ticket).select('number').lean() : null,
+    g.payment ? Payment.findById(g.payment).select('status amounts rates').lean() : null,
+  ])
+  return Object.assign(g, { ticketNumber: t?.number ?? null, paidPayment: p })
 }
 
 /* ================================================================== client */
@@ -212,8 +223,9 @@ export function adminGstRoutes() {
       const g = await GstFiling.findOne({ number: req.valid.params.number })
       if (!g) throw notFound('GST request')
       if (g.status === 'closed') throw conflict('This request is closed')
+      const effectiveFee = b.fee !== undefined ? toPaise(b.fee) : g.feePaise
       if (b.fee !== undefined && g.paidAt) throw conflict('The fee is already paid and cannot change', 'ALREADY_PAID')
-      if (b.status === 'filed' && g.feePaise != null && g.feePaise > 0 && !g.paidAt) throw conflict('The client has not paid the fee yet', 'NOT_PAID')
+      if (b.status === 'filed' && effectiveFee != null && effectiveFee > 0 && !g.paidAt) throw conflict('The client has not paid the fee yet', 'NOT_PAID')
       const set = { status: b.status }
       if (b.fee !== undefined) set.feePaise = toPaise(b.fee)
       if (b.filedRef) set.filedRef = b.filedRef
@@ -235,6 +247,7 @@ export function adminGstRoutes() {
     const g = await GstFiling.findOne({ number: req.valid.params.number })
     if (!g?.payment) throw conflict('Nothing was paid on this request', 'NOT_PAID')
     const p = await Payment.findById(g.payment)
+    if (!p) throw notFound('Payment')
     await refundPayment(p, { adminId: req.auth.id, reason: req.valid.body.reason })
     const upd = await GstFiling.findByIdAndUpdate(g._id, { $set: { status: 'closed' }, $push: { events: { status: 'closed', at: new Date(), note: 'Fee refunded: ' + req.valid.body.reason } } }, { new: true })
     await audit(req, { action: 'gst.refunded', entityType: 'GstFiling', entityId: g.number, after: { reason: req.valid.body.reason } })

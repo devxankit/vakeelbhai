@@ -4,7 +4,7 @@ import { validate } from '../../middleware/validate.js'
 import { requireAdmin } from '../../middleware/auth.js'
 import { badRequest, notFound } from '../../utils/errors.js'
 import { created, ok } from '../../utils/http.js'
-import { bpToFraction, bpToPercent, percentToBp } from '../../utils/money.js'
+import { bpToFraction, bpToPercent, percentToBp, twoDp } from '../../utils/money.js'
 import { audit, diff } from '../audit/audit.service.js'
 import { withTransaction } from '../../config/db.js'
 import { Category } from './category.model.js'
@@ -44,7 +44,7 @@ const fields = {
   typicalDocs: z.array(z.string().trim().min(1).max(80)).max(10),
   active: z.boolean(),
   gstOnService: z.boolean(),
-  commissionPercent: z.number().min(0).max(100).refine((n) => Math.round(n * 100) === n * 100, 'At most 2 decimal places').nullable(),
+  commissionPercent: z.number().min(0).max(100).refine(twoDp, 'At most 2 decimal places').nullable(),
 }
 
 const createSchema = z.object({

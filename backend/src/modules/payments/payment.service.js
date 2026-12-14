@@ -56,6 +56,10 @@ async function cancelOpen(session, filter, why) {
   for (const p of open) await closeUnpaid(session, p, 'cancelled', why)
 }
 
+export async function cancelOpenForRequest(session, requestId, why) {
+  await cancelOpen(session, { request: requestId }, why)
+}
+
 async function closeUnpaid(session, p, status, reason) {
   const u = await Payment.updateOne({ _id: p._id, status: 'created' }, { $set: { status, failureReason: reason } }, { session })
   if (!u.modifiedCount) return false
@@ -83,7 +87,9 @@ export async function startServiceCheckout(r, client, { useWallet, code }) {
     // Close an earlier checkout first (returning its wallet amount), THEN price this one,
     // so the wallet balance used here is the real one.
     await cancelOpen(session, { request: r._id }, 'A new checkout was started')
-    const priced = await previewServiceBill(r, client.id, { useWallet, code }, session)
+    const fresh = await ServiceRequest.findById(r._id).session(session)
+    if (!fresh) throw notFound('Service request')
+    const priced = await previewServiceBill(fresh, client.id, { useWallet, code }, session)
     bill = priced.bill
     const { rates, payout, offer } = priced
     if (bill.totalPaise > 0 && !provider) throw unavailable('Online payment is not available yet', 'PAYMENTS_DISABLED')
@@ -136,8 +142,8 @@ export async function startMembershipCheckout(advocate, planId, code) {
   const offer = await pickOffer({ code, userId: advocate.id, scope: 'membership', feePaise: plan.pricePaise })
   const oa = offer ? offerAmounts(offer, plan.pricePaise) : { discountPaise: 0 }
   const t = membershipTotal(plan.pricePaise, settings.gstBp, oa.discountPaise)
-  if (t.totalPaise <= 0) throw badRequest('This plan has no price to pay')
-  const provider = gateway()
+  const provider = t.totalPaise > 0 ? (paymentsEnabled() ? gateway() : null) : null
+  if (t.totalPaise > 0 && !provider) throw unavailable('Online payment is not available yet', 'PAYMENTS_DISABLED')
   const payment = await withTransaction(async (session) => {
     await cancelOpen(session, { user: advocate.id, purpose: 'membership' }, 'A new checkout was started')
     const [p] = await Payment.create(
@@ -152,7 +158,7 @@ export async function startMembershipCheckout(advocate, planId, code) {
           amounts: { feePaise: t.pricePaise, discountPaise: t.discountPaise, basePaise: t.basePaise, gstPaise: t.gstPaise, totalPaise: t.totalPaise },
           rates: { gstBp: settings.gstBp },
           offer: offer ? { id: offer._id, title: offer.title, code: offer.code, kind: offer.kind, cashbackPaise: 0 } : undefined,
-          provider: provider.name,
+          provider: provider?.name ?? 'wallet',
           expiresAt: new Date(Date.now() + env.PAYMENT_EXPIRY_MINUTES * 60000),
         },
       ],
@@ -161,6 +167,10 @@ export async function startMembershipCheckout(advocate, planId, code) {
     if (offer) await reserveOffer(session, offer, { userId: advocate.id, paymentId: p._id, discountPaise: t.discountPaise, cashbackPaise: 0 })
     return p
   })
+  if (t.totalPaise === 0) {
+    await finalizePaid(payment._id, { gatewayPaymentId: null, method: 'free' })
+    return { payment: await Payment.findById(payment._id), gateway: null }
+  }
   try {
     const { orderId } = await provider.createOrder({ amountPaise: t.totalPaise, receipt: payment.number, notes: { purpose: 'membership', plan: plan.name, payment: payment.number } })
     payment.orderId = orderId
@@ -428,19 +438,37 @@ export async function autoConfirmDue() {
  * removed, the wallet part goes back to the client's wallet, the gateway part is refunded to
  * the original payment method. Partial refunds are an open business decision.
  */
-export async function refundPayment(payment, { adminId, reason, requestNumber }) {
+export async function executeGatewayRefund(payment) {
+  if (!payment?.amounts?.totalPaise) return payment
+  try {
+    const g = await gateway().refund({ paymentId: payment.gatewayPaymentId, amountPaise: payment.amounts.totalPaise, notes: { payment: payment.number } })
+    await Payment.updateOne({ _id: payment._id }, { $set: { 'refund.status': g.status === 'failed' ? 'failed' : 'processed', 'refund.gatewayRefundId': g.refundId, ...(g.status === 'failed' ? {} : { 'refund.error': '' }) } })
+  } catch (e) {
+    await Payment.updateOne({ _id: payment._id }, { $set: { 'refund.status': 'failed', 'refund.error': e.message } })
+    logger.error({ err: e, payment: payment.number }, 'Gateway refund failed')
+  }
+  return Payment.findById(payment._id)
+}
+
+export async function refundPayment(payment, { adminId, reason, requestNumber, onBeforeGateway }) {
+  if (!payment) throw notFound('Payment')
+  // Captured by the gateway after the checkout was closed: the wallet part and the offer were
+  // returned at that time, so only the gateway part goes back now.
+  const late = ['failed', 'expired', 'cancelled'].includes(payment.status) && !!payment.needsAttention && !!payment.gatewayPaymentId
   let after = null
   await withTransaction(async (session) => {
     const p = await Payment.findOneAndUpdate(
-      { _id: payment._id, status: 'paid' },
-      { $set: { status: 'refunded', refund: { status: payment.amounts.totalPaise > 0 ? 'pending' : 'processed', gatewayPaise: payment.amounts.totalPaise, walletPaise: payment.amounts.walletPaise, reason, by: adminId, at: new Date() } } },
+      { _id: payment._id, status: late ? payment.status : 'paid' },
+      { $set: { status: 'refunded', refund: { status: payment.amounts.totalPaise > 0 ? 'pending' : 'processed', gatewayPaise: payment.amounts.totalPaise, walletPaise: late ? 0 : payment.amounts.walletPaise, reason, by: adminId, at: new Date() } } },
       { new: true, session },
     )
     if (!p) throw conflict('This payment cannot be refunded', 'CANNOT_REFUND')
+    if (late) return
     if (p.offer?.id) await releaseOffer(session, p._id)
     if (p.amounts.walletPaise > 0) {
       await post(session, { userId: p.user, role: 'client', type: 'refund', amount: p.amounts.walletPaise, title: 'Refund to wallet', sub: requestNumber ? 'Request ' + requestNumber : 'Payment ' + p.number, ref: { kind: 'payment', id: p.number }, key: 'pay:' + p.number + ':refund-wallet' })
     }
+    if (onBeforeGateway) await onBeforeGateway(session)
     if (p.purpose !== 'service' || p.needsAttention) return
     const r = await ServiceRequest.findOneAndUpdate(
       { _id: p.request, status: { $in: ['disputed', 'paid', 'done'] } },
@@ -454,15 +482,7 @@ export async function refundPayment(payment, { adminId, reason, requestNumber })
     after = { r, m }
   })
   // The gateway part, after the books are updated. A failure is recorded for the admin to retry.
-  if (payment.amounts.totalPaise > 0) {
-    try {
-      const g = await gateway().refund({ paymentId: payment.gatewayPaymentId, amountPaise: payment.amounts.totalPaise, notes: { payment: payment.number } })
-      await Payment.updateOne({ _id: payment._id }, { $set: { 'refund.status': g.status === 'failed' ? 'failed' : 'processed', 'refund.gatewayRefundId': g.refundId } })
-    } catch (e) {
-      await Payment.updateOne({ _id: payment._id }, { $set: { 'refund.status': 'failed', 'refund.error': e.message } })
-      logger.error({ err: e, payment: payment.number }, 'Gateway refund failed')
-    }
-  }
+  await executeGatewayRefund(payment)
   if (after) {
     notifyChange(after.r)
     notifyMessage(after.r, after.m)

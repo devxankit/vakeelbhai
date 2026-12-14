@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, CircleCheck, Pencil, Plus, RotateCw, Search, ZoomIn, ZoomOut } from 'lucide-react'
-import { Button, Card, Chip, Drawer, Field, Modal, Note, PageLoader, Pill, Table, Toggle, cx, useToast } from '@/components/ui'
+import { Button, Card, Chip, Drawer, Field, Modal, Note, PageLoader, Pill, Select, Table, Toggle, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { adminApi, adminFileUrl, errText } from '@/lib/api'
 import { ago, dateShort, phonePretty, time } from '@/lib/format'
@@ -51,7 +51,7 @@ function Pager({ meta, page, setPage }) {
   )
 }
 
-function SearchBox({ value, onChange, placeholder }) {
+function SearchBox({ value, onChange, placeholder, maxLength = 60 }) {
   const [v, setV] = useState(value)
   useEffect(() => {
     const t = setTimeout(() => v !== value && onChange(v), 350)
@@ -60,7 +60,7 @@ function SearchBox({ value, onChange, placeholder }) {
   return (
     <label className="flex items-center gap-2 h-11 px-3 rounded-xl border border-line-strong bg-white w-full sm:w-72 focus-within:border-ink">
       <Search className="size-4 text-muted" />
-      <input value={v} onChange={(e) => setV(e.target.value)} placeholder={placeholder} className="flex-1 bg-transparent outline-none text-[14px]" aria-label="Search" />
+      <input value={v} onChange={(e) => setV(e.target.value)} maxLength={maxLength} placeholder={placeholder} className="flex-1 bg-transparent outline-none text-[14px]" aria-label="Search" />
     </label>
   )
 }
@@ -351,7 +351,7 @@ function MembershipBox({ advocateId, membership: m, onDone }) {
   const grant = async () => {
     setBusy(true)
     try {
-      await adminApi('/admin/advocates/' + advocateId + '/membership', { method: 'POST', body: { planId, reason: reason.trim() } })
+      await adminApi('/admin/advocates/' + advocateId + '/membership', { method: 'POST', body: { planId: chosen, reason: reason.trim() } })
       toast(m?.active ? 'Membership extended' : 'Membership granted', 'green')
       setOpen(false)
       setReason('')
@@ -393,16 +393,12 @@ function MembershipBox({ advocateId, membership: m, onDone }) {
           </Button>
         }>
         <p className="text-[14px] text-text-2">No payment is taken. {m?.active ? 'The new period starts when the current one ends.' : 'It starts today.'}</p>
-        <label className="flex flex-col gap-1.5">
-          <span className="text-[13px] font-semibold text-text-2">Plan</span>
-          <select value={chosen} onChange={(e) => setPlanId(e.target.value)} className="h-[46px] rounded-xl border border-line-strong bg-white px-3 text-[15px]">
-            {plans.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} · {p.durationMonths} {p.durationMonths === 1 ? 'month' : 'months'}
-              </option>
-            ))}
-          </select>
-        </label>
+        <Select
+          label="Plan"
+          value={chosen}
+          onChange={(e) => setPlanId(e.target.value)}
+          options={plans.map((p) => ({ value: p.id, label: p.name + ' · ' + p.durationMonths + ' ' + (p.durationMonths === 1 ? 'month' : 'months') }))}
+        />
         <Field label="Reason (kept in the audit log)" as="textarea" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="e.g. Pilot advocate before online payments go live" />
       </Modal>
     </Card>

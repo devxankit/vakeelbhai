@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Download, ImagePlus, Plus, Send, Trash2 } from 'lucide-react'
-import { BillRow, Button, Card, Chip, Field, Modal, Note, PageLoader, Pill, Select, Table, Toggle, useToast } from '@/components/ui'
+import { BillRow, Button, Card, Chip, Field, Modal, Note, PageLoader, Pill, Select, Table, Toggle, useConfirm, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { adminApi, adminFileUrl, errText, uploadForm } from '@/lib/api'
 import { useLive } from '@/lib/live'
@@ -14,7 +14,8 @@ import { ReasonModal } from './money'
 /** Phase 4b/5 admin screens: offers and banners, GST filing, reports, content. */
 
 const when = (d) => (d ? dateShort(new Date(d).getTime()) + ', ' + time(new Date(d).getTime()) : '—')
-const dayInput = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '')
+const dayInput = (d) => (d ? new Date(new Date(d).getTime() + 19800000).toISOString().slice(0, 10) : '')
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 
 function LoadError({ error, onRetry }) {
   return (
@@ -151,6 +152,7 @@ function Offers() {
   const { isSuper } = useAdmin()
   const { data, error, loading, reload } = useAdminData('/admin/offers')
   const cats = useAdminData('/admin/categories')
+  const catName = Object.fromEntries((cats.data ?? []).map((c) => [c.key, c.short || c.name]))
   const [edit, setEdit] = useState(null)
   if (error) return <LoadError error={error} onRetry={reload} />
   if (loading && !data) return <PageLoader />
@@ -167,7 +169,7 @@ function Offers() {
             <span key="t" className="font-semibold whitespace-normal max-w-[220px] block">{o.title}</span>,
             o.code ? <span key="c" className="font-mono font-bold">{o.code}</span> : <Pill key="c" tone="blue">Automatic</Pill>,
             o.label,
-            o.scope === 'service' ? (o.categories.length ? o.categories.join(', ') : 'All services') : 'Memberships',
+            o.scope === 'service' ? (o.categories.length ? o.categories.map((k) => catName[k] ?? k).join(', ') : 'All services') : 'Memberships',
             <span key="d" className="text-[12.5px]">{dateShort(new Date(o.startAt).getTime())} – {dateShort(new Date(o.endAt).getTime())}</span>,
             o.usedCount + (o.usageLimit ? ' / ' + o.usageLimit : ''),
             inr(o.totalDiscount + o.totalCashback),
@@ -224,6 +226,7 @@ function BannerForm({ open, initial, onClose, onSaved }) {
 function Banners() {
   const { isSuper } = useAdmin()
   const toast = useToast()
+  const confirm = useConfirm()
   const { data, error, loading, reload } = useAdminData('/admin/banners')
   const [edit, setEdit] = useState(null)
   if (error) return <LoadError error={error} onRetry={reload} />
@@ -238,7 +241,7 @@ function Banners() {
     }
   }
   const remove = async (b) => {
-    if (!window.confirm('Delete the banner "' + b.title + '"?')) return
+    if (!(await confirm({ title: 'Delete this banner?', body: '"' + b.title + '" is removed from the app and the website.', ok: 'Delete', danger: true }))) return
     await adminApi('/admin/banners/' + b.id, { method: 'DELETE' }).then(reload, (e) => toast(errText(e), 'red'))
   }
   return (
@@ -250,7 +253,7 @@ function Banners() {
         {data.map((b) => (
           <Card key={b.id} className="overflow-hidden">
             <div className="relative h-36 bg-ink">
-              {b.hasImage ? <img src={'/api/banners/' + b.id + '/image?v=' + b.imageVersion} alt="" className="absolute inset-0 size-full object-cover opacity-80" /> : null}
+              {b.hasImage ? <img src={API_BASE + '/api/banners/' + b.id + '/image?v=' + b.imageVersion} alt="" className="absolute inset-0 size-full object-cover opacity-80" /> : null}
               <div className="relative p-4 text-white flex flex-col gap-1 max-w-[70%]">
                 {b.tag ? <span className="self-start rounded bg-gold px-1.5 text-[11px] font-bold text-ink">{b.tag}</span> : null}
                 <p className="font-serif font-bold text-[18px] leading-tight">{b.title}</p>
@@ -315,14 +318,17 @@ export function GstFilings() {
               g.returnType,
               g.gstin || g.businessName || '—',
               g.period || '—',
-              g.fee ? inr(g.fee.total) + (g.paid ? ' · paid' : ' · unpaid') : 'Not set',
+              g.fee ? inr(g.fee.total) + (g.paid ? ' · paid' : g.refunded ? ' · refunded' : ' · unpaid') : 'Not set',
               <Pill key="s" tone={GST_STATUS[g.status][1]}>{GST_STATUS[g.status][0]}</Pill>,
             ],
           }))}
         />
       )}
       {meta && meta.pages > 1 ? (
-        <div className="flex gap-2 justify-end">
+        <div className="flex items-center gap-2 justify-end">
+          <span className="text-[13px] text-muted mr-2">
+            Page {meta.page} of {meta.pages} · {meta.total} total
+          </span>
           <Button size="sm" variant="line" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
           <Button size="sm" variant="line" disabled={page >= meta.pages} onClick={() => setPage(page + 1)}>Next</Button>
         </div>
@@ -396,7 +402,7 @@ export function GstFilingDetail() {
           <Card className="p-4 flex flex-col gap-3">
             <p className="text-[12px] font-semibold text-muted">Status</p>
             <Pill tone={GST_STATUS[g.status][1]}>{GST_STATUS[g.status][0]}</Pill>
-            {g.fee ? <BillRow label={'Fee + GST ' + g.fee.gstPercent + '%'} value={inr(g.fee.total) + (g.paid ? ' · paid' : ' · unpaid')} /> : null}
+            {g.fee ? <BillRow label={'Fee + GST ' + g.fee.gstPercent + '%'} value={inr(g.fee.total) + (g.paid ? ' · paid' : g.refunded ? ' · refunded' : ' · unpaid')} /> : null}
             {g.filedRef ? <BillRow label="ARN" value={g.filedRef} /> : null}
           </Card>
           {g.status !== 'closed' ? (
@@ -434,8 +440,9 @@ export function GstFilingDetail() {
 export function Reports() {
   const toast = useToast()
   const today = new Date()
-  const [from, setFrom] = useState(dayInput(new Date(today.getFullYear(), today.getMonth() - 11, 1)))
-  const [to, setTo] = useState(dayInput(today))
+  const localDay = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
+  const [from, setFrom] = useState(localDay(new Date(today.getFullYear(), today.getMonth() - 11, 1)))
+  const [to, setTo] = useState(localDay(today))
   const [tab, setTab] = useState('summary')
   const q = '?from=' + from + '&to=' + to
   const { data, error, loading, reload } = useAdminData(tab === 'summary' ? '/admin/reports/summary' + q : '/admin/referrals')
@@ -497,6 +504,7 @@ export function Reports() {
 export function ContentPage() {
   const { isSuper } = useAdmin()
   const toast = useToast()
+  const confirm = useConfirm()
   const { data, error, loading, reload } = useAdminData('/admin/content')
   const [tab, setTab] = useState('faqs')
   const [faqs, setFaqs] = useState([])
@@ -536,7 +544,7 @@ export function ContentPage() {
     }
   }
   const send = async () => {
-    if (!window.confirm('Send "' + b.title + '" to all ' + b.audience + '?')) return
+    if (!(await confirm({ title: 'Send this notification?', body: '"' + b.title + '" goes to all ' + b.audience + ' as an in-app and push notification. It cannot be taken back.', ok: 'Send' }))) return
     setBusy(true)
     try {
       const r = await adminApi('/admin/notifications/broadcast', { method: 'POST', body: b })

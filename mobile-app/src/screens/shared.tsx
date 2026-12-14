@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, FlatList, TextInput, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { FlatList, TextInput, View } from 'react-native';
+import { toast, confirm } from '../components/feedback';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Bell, ChevronDown, ChevronUp, CircleHelp, FileText, Headset, Lock, MessageCircle, Paperclip, Plus, Send, ShieldCheck, Trash2, User } from 'lucide-react-native';
 import T from '../components/T';
@@ -10,10 +12,13 @@ import { Msg, useApp } from '../store/AppStore';
 import { api, errText, photoForm } from '../api/client';
 import { openInvoice } from './client';
 import { useApi } from '../api/hooks';
+import { PullRefresh, useRefreshTarget } from '../api/refresh';
 import { useLive } from '../api/live';
 import { inr } from '../utils/money';
+import { APP_VERSION } from '../utils/version';
 import { ago, dateShort, time } from '../utils/format';
 import { choosePhoto, openWhatsApp } from '../utils/media';
+import { advocateRoute } from '../navigation/routes';
 import { resetTo } from './auth';
 import { tr, useLang } from '../i18n';
 
@@ -135,6 +140,17 @@ export function Chat({ navigation, route }: P) {
   useEffect(() => {
     load();
   }, [load]);
+  const firstFocus = useRef(true);
+  useFocusEffect(
+    useCallback(() => {
+      if (firstFocus.current) {
+        firstFocus.current = false;
+        return;
+      }
+      load();
+    }, [load]),
+  );
+  useRefreshTarget(load);
   const add = (m: Msg) => setMsgs(l => (l && !l.some(x => x.id === m.id) ? [...l, m] : l));
   useLive({
     message: p => p.number === id && add(p.message),
@@ -163,7 +179,7 @@ export function Chat({ navigation, route }: P) {
       add((await api(base, { method: 'POST', body: { text: t } })).data);
       return true;
     } catch (e) {
-      Alert.alert(tr('Not sent'), errText(e));
+      toast.error(tr('Not sent'), errText(e));
       return false;
     } finally {
       setBusy(false);
@@ -174,7 +190,7 @@ export function Chat({ navigation, route }: P) {
     try {
       add((await api(base + '/image', { method: 'POST', form: photoForm(uri) })).data);
     } catch (e) {
-      Alert.alert(tr('Not sent'), errText(e));
+      toast.error(tr('Not sent'), errText(e));
     } finally {
       setBusy(false);
     }
@@ -207,7 +223,7 @@ export function Chat({ navigation, route }: P) {
               <Button title="Accept and pay" small onPress={() => navigation.navigate('Checkout', { id })} />
             ) : (
               <T size={12} w="semibold" color={colors.muted}>
-                {side === 'advocate' ? (caseStatus === 'quoted' ? 'Waiting for the client to pay' : 'Paid by the client') : ['paid', 'done', 'completed', 'disputed'].includes(reqStatus ?? '') ? 'Paid' : 'GST shown at checkout'}
+                {side === 'advocate' ? (caseStatus === 'quoted' ? 'Waiting for the client to pay' : caseStatus === 'refunded' ? 'Refunded' : 'Paid by the client') : reqStatus === 'refunded' ? 'Refunded' : ['paid', 'done', 'completed', 'disputed'].includes(reqStatus ?? '') ? 'Paid' : 'GST shown at checkout'}
               </T>
             )}
           </View>
@@ -244,6 +260,7 @@ export function Chat({ navigation, route }: P) {
         <FlatList
           ref={list}
           data={msgs}
+          refreshControl={<PullRefresh />}
           keyExtractor={m => m.id}
           renderItem={render}
           contentContainerStyle={{ padding: 14, paddingBottom: 18 }}
@@ -281,7 +298,7 @@ export function Chat({ navigation, route }: P) {
 type Notice = { id: string; title: string; body: string; link: { kind: string; id: string | null } | null; read: boolean; at: string };
 
 export function Notifications({ navigation }: P) {
-  const { setUnread, user } = useApp();
+  const { setUnread, user, reloadMe } = useApp();
   useLang();
   const list = useApi<Notice[]>('/notifications');
   useLive({ notification: list.reload });
@@ -305,7 +322,7 @@ export function Notifications({ navigation }: P) {
     else if (l.kind === 'gst' && l.id) navigation.navigate('GstDetail', { id: l.id });
     else if (l.kind === 'wallet') navigation.navigate(user?.role === 'advocate' ? 'AdvTabs' : 'ClientTabs', { screen: user?.role === 'advocate' ? 'AdvWallet' : 'Wallet' });
     else if (l.kind === 'membership') navigation.navigate('MembershipCard');
-    else if (l.kind === 'verification') navigation.navigate('Splash');
+    else if (l.kind === 'verification') reloadMe().then(m => resetTo(navigation, m?.kind === 'advocate' ? advocateRoute(m) : { name: 'Splash' })).catch(() => {});
   };
 
   return (
@@ -465,9 +482,10 @@ export function Help({ navigation }: P) {
 
 /** params (optional): { topic, ref } to start a ticket about a request, case or payment. */
 export function NewTicket({ navigation, route }: P) {
-  const { user } = useApp();
+  const { user, meta } = useApp();
   useLang();
-  const topics = TOPICS.filter(t => user?.role === 'client' || !t.client);
+  const baseTopics = meta?.supportTopics?.length ? TOPICS.filter(t => meta.supportTopics.includes(t.key)) : TOPICS;
+  const topics = baseTopics.filter(t => user?.role === 'client' || !t.client);
   const [topic, setTopic] = useState<string>(topics.some(t => t.key === route.params?.topic) ? route.params.topic : 'payments');
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
@@ -481,7 +499,7 @@ export function NewTicket({ navigation, route }: P) {
       navigation.replace('Ticket', { id: t.id });
     } catch (e) {
       setBusy(false);
-      Alert.alert(tr('Not sent'), errText(e));
+      toast.error(tr('Not sent'), errText(e));
     }
   };
   return (
@@ -525,17 +543,16 @@ export function Ticket({ navigation, route }: P) {
       reload();
       return true;
     } catch (e) {
-      Alert.alert(tr('Not sent'), errText(e));
+      toast.error(tr('Not sent'), errText(e));
       return false;
     } finally {
       setBusy(false);
     }
   };
   const close = () =>
-    Alert.alert(tr('Close this ticket?'), tr('You can write again any time to reopen it.'), [
-      { text: tr('Cancel'), style: 'cancel' },
-      { text: tr('Close ticket'), onPress: () => api(path + '/close', { method: 'POST' }).then(reload).catch(e => Alert.alert(errText(e))) },
-    ]);
+    confirm({ title: tr('Close this ticket?'), body: tr('You can write again any time to reopen it.'), ok: tr('Close ticket') }).then(yes => {
+      if (yes) api(path + '/close', { method: 'POST' }).then(reload).catch(e => toast.error(tr('Could not close the ticket'), errText(e)));
+    });
   return (
     <View style={{ flex: 1, backgroundColor: colors.chatBg }}>
       <AppBar
@@ -552,6 +569,7 @@ export function Ticket({ navigation, route }: P) {
         <FlatList
           ref={list}
           data={t.messages}
+          refreshControl={<PullRefresh />}
           keyExtractor={m => m.id}
           contentContainerStyle={{ padding: 14, paddingBottom: 18 }}
           onContentSizeChange={() => list.current?.scrollToEnd({ animated: false })}
@@ -622,6 +640,7 @@ export function Invoices({ navigation }: P) {
         <FlatList
           data={list.data}
           keyExtractor={x => x.payment}
+          refreshControl={<PullRefresh />}
           contentContainerStyle={{ padding: 14, gap: 10 }}
           ListEmptyComponent={<EmptyState icon={FileText} title="No invoices yet" />}
           renderItem={({ item: x }) => (
@@ -649,25 +668,19 @@ export function Invoices({ navigation }: P) {
 /* ---------- settings ---------- */
 
 export function Settings({ navigation }: P) {
-  const { user, deleteAccount } = useApp();
-  const [push, setPush] = useState(true);
-  const [wa, setWa] = useState(true);
+  const { user, prefs, setPushEnabled, setWaEnabled, deleteAccount } = useApp();
+  const push = prefs.pushEnabled !== false;
+  const wa = user?.waEnabled ?? (prefs.waEnabled !== false);
   const remove = () =>
-    Alert.alert(tr('Delete account?'), tr('This erases your name and email and logs you out everywhere. Payment and case records are kept as the law requires. It cannot be undone.'), [
-      { text: tr('Cancel'), style: 'cancel' },
-      {
-        text: tr('Delete'),
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await deleteAccount();
-            resetTo(navigation, { name: 'Role' });
-          } catch (e) {
-            Alert.alert(tr('Could not delete the account'), errText(e));
-          }
-        },
-      },
-    ]);
+    confirm({ title: tr('Delete account?'), body: tr('This erases your name and email and logs you out everywhere. Payment and case records are kept as the law requires. It cannot be undone.'), ok: tr('Delete'), destructive: true }).then(async yes => {
+      if (!yes) return;
+      try {
+        await deleteAccount();
+        resetTo(navigation, { name: 'Role' });
+      } catch (e) {
+        toast.error(tr('Could not delete the account'), errText(e));
+      }
+    });
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Settings" onBack={() => navigation.goBack()} />
@@ -677,21 +690,21 @@ export function Settings({ navigation }: P) {
             <T w="semibold" size={14} style={{ flex: 1 }}>
               Push notifications
             </T>
-            <Toggle value={push} onChange={setPush} label="Push notifications" />
+            <Toggle value={push} onChange={v => { setPushEnabled(v).catch(() => {}); }} label="Push notifications" />
           </View>
           <Divider />
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             <T w="semibold" size={14} style={{ flex: 1 }}>
               Updates on WhatsApp
             </T>
-            <Toggle value={wa} onChange={setWa} label="Updates on WhatsApp" />
+            <Toggle value={wa} onChange={setWaEnabled} label="Updates on WhatsApp" />
           </View>
         </Card>
         <Card style={{ padding: 0 }}>
           <ListRow icon={Trash2} title="Delete my account" sub="Erases your profile from Vakeelbhai" danger onPress={remove} />
         </Card>
         <T size={12} color={colors.faint} center raw>
-          {'Vakeelbhai 1.0.0 · ' + (user?.role ?? '')}
+          {'Vakeelbhai ' + APP_VERSION + ' · ' + (user?.role ?? '')}
         </T>
       </Body>
     </View>

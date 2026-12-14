@@ -7,6 +7,7 @@ import { ok } from '../../utils/http.js'
 import { audit } from '../audit/audit.service.js'
 import { User } from '../users/user.model.js'
 import { Notification } from '../notifications/notifications.js'
+import { sendPushToUsers } from '../../providers/push/firebase.js'
 import { toUser } from '../../realtime/io.js'
 
 /**
@@ -122,10 +123,12 @@ export function adminContentRoutes() {
       const f = { status: 'active', ...(audience === 'all' ? {} : { role: audience === 'clients' ? 'client' : 'advocate' }) }
       let sent = 0
       let batch = []
+      const broadcastLink = audience === 'clients' ? '/app' : audience === 'advocates' ? '/advocate' : '/'
       const flush = async () => {
         if (!batch.length) return
         const docs = await Notification.insertMany(batch.map((u) => ({ user: u, title, body })))
         docs.forEach((n) => toUser(n.user, 'notification', { id: String(n._id), title, body, link: null, read: false, at: n.createdAt }))
+        await sendPushToUsers(batch, { title, body, data: { type: 'broadcast', link: broadcastLink } })
         sent += docs.length
         batch = []
       }

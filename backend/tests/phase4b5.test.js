@@ -1,4 +1,4 @@
-import { after, before, beforeEach, describe, test } from 'node:test'
+import { after, before, beforeEach, describe, test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { PNG, bearer, clearDb, createAdmin, loginAdmin, loginUser, startTestServer } from './helpers.js'
 
@@ -50,6 +50,9 @@ async function payGateway(tok, co) {
   return (await t.api().post('/api/payments/' + co.payment.id + '/verify').set(bearer(tok)).send(g).expect(200)).body.data
 }
 const offer = (b) => t.api().post('/api/admin/offers').set(bearer(admin)).send({ startAt: new Date(Date.now() - day), endAt: new Date(Date.now() + 30 * day), ...b })
+
+const { checkMoney } = await import('../src/modules/payments/moneyCheck.js')
+afterEach(async () => assert.deepEqual((await checkMoney()).problems, []))
 
 describe('Offers', () => {
   test('coupon: 10% up to ₹500, GST and commission on the discounted fee; one use per client; released if not paid', async () => {

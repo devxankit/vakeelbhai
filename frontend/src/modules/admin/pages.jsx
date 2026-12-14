@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowDown, ArrowUp, FolderTree, Pencil, Plus } from 'lucide-react'
-import { Button, Card, Drawer, EmptyState, Field, Modal, Note, PageLoader, Pill, Select, Stat, Table, Toggle, cx, useToast } from '@/components/ui'
+import { Button, Card, Drawer, Dropdown, EmptyState, Field, Modal, Note, PageLoader, PasswordField, Pill, Select, Stat, Table, Toggle, cx, useToast } from '@/components/ui'
 import { adminApi, adminSession, errText } from '@/lib/api'
 import { inr } from '@/lib/money'
 import { ago, dateShort, time } from '@/lib/format'
@@ -341,6 +341,10 @@ const toForm = (s) => ({
   invGstin: s.invoice?.gstin ?? '',
   invAddress: s.invoice?.address ?? '',
   invEmail: s.invoice?.email ?? '',
+  districts: (s.districts ?? []).join('\n'),
+  states: (s.states ?? []).join('\n'),
+  declineReasons: (s.declineReasons ?? []).join('\n'),
+  withdrawalAmounts: (s.withdrawalAmounts ?? []).join(', '),
   refEnabled: s.referral.enabled,
   refType: s.referral.rewardType ?? '',
   refValue: s.referral.rewardValue == null ? '' : String(s.referral.rewardValue),
@@ -362,6 +366,12 @@ function settingsPatch(f, s) {
   num('minWithdrawal')
   num('challanFee')
   num('challanPayHours')
+  for (const k of ['districts', 'states', 'declineReasons']) {
+    const list = [...new Set(f[k].split('\n').map((x) => x.trim()).filter(Boolean))]
+    if (list.join('\n') !== (s[k] ?? []).join('\n')) p[k] = list
+  }
+  const amounts = [...new Set(f.withdrawalAmounts.split(/[\s,]+/).filter(Boolean).map(Number))].sort((a, b) => a - b)
+  if (amounts.join() !== (s.withdrawalAmounts ?? []).join()) p.withdrawalAmounts = amounts
   const inv = {}
   if (f.invLegalName.trim() !== (s.invoice?.legalName ?? '')) inv.legalName = f.invLegalName.trim()
   if (f.invGstin.trim() !== (s.invoice?.gstin ?? '')) inv.gstin = f.invGstin.trim()
@@ -439,6 +449,15 @@ export function SettingsPage() {
       <Section title="Advocate withdrawals">
         <div className="grid sm:grid-cols-2 gap-4">
           <Field label="Minimum withdrawal (₹)" type="number" min={0} step="0.01" disabled={ro} value={f.minWithdrawal} onChange={set('minWithdrawal')} hint="Leave empty for no minimum" />
+          <Field label="Quick amounts (₹)" disabled={ro} value={f.withdrawalAmounts} onChange={(e) => setF({ ...f, withdrawalAmounts: e.target.value.replace(/[^\d, ]/g, '') })} placeholder="1000, 5000, 10000" hint="Up to 6, separated by commas. Shown as buttons on the withdraw screen." />
+        </div>
+      </Section>
+
+      <Section title="Lists in the apps" sub="Shown on the website and in the app. One per line, in the order people see them.">
+        <div className="grid sm:grid-cols-3 gap-4">
+          <Field label="Cities / districts" as="textarea" rows={8} disabled={ro} value={f.districts} onChange={set('districts')} />
+          <Field label="States" as="textarea" rows={8} disabled={ro} value={f.states} onChange={set('states')} />
+          <Field label="Reasons an advocate can decline" as="textarea" rows={8} disabled={ro} value={f.declineReasons} onChange={set('declineReasons')} />
         </div>
       </Section>
 
@@ -530,10 +549,15 @@ export function Team() {
               </p>
               <p className="text-[12px] text-muted">{a.email}</p>
             </div>,
-            <select key="r" disabled={a.id === me.id} value={a.role} onChange={(e) => update(a, { role: e.target.value })} className="h-9 rounded-lg border border-line-strong bg-white px-2 text-[13px] disabled:opacity-60" aria-label={'Role of ' + a.name}>
-              <option value="super_admin">Super admin</option>
-              <option value="staff">Staff</option>
-            </select>,
+            <Dropdown
+              key="r"
+              disabled={a.id === me.id}
+              value={a.role}
+              onChange={(e) => update(a, { role: e.target.value })}
+              options={[{ value: 'super_admin', label: 'Super admin' }, { value: 'staff', label: 'Staff' }]}
+              aria-label={'Role of ' + a.name}
+              className="h-9 w-[140px] rounded-lg border border-line-strong bg-white px-2.5 text-[13px]"
+            />,
             a.status === 'active' ? <Pill tone="green">Active</Pill> : <Pill tone="red">Disabled</Pill>,
             a.lastLoginAt ? ago(new Date(a.lastLoginAt).getTime()) : 'Never',
             <div key="x" className="flex gap-2 justify-end">
@@ -592,7 +616,7 @@ function AddAdmin({ open, onClose, onAdded }) {
       <Field label="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
       <Field label="Email" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
       <Select label="Role" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })} options={[{ value: 'staff', label: 'Staff' }, { value: 'super_admin', label: 'Super admin' }]} />
-      <Field label="Temporary password" type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} hint="At least 10 characters. Ask them to change it after their first login." />
+      <PasswordField label="Temporary password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} hint="At least 10 characters. Ask them to change it after their first login." />
       {error ? <Note tone="orange">{error}</Note> : null}
     </Drawer>
   )
@@ -628,7 +652,7 @@ function ResetPassword({ admin, onClose, onDone }) {
           Set password
         </Button>
       }>
-      <Field label="New password" type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} hint="At least 10 characters. This logs them out everywhere." />
+      <PasswordField label="New password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} hint="At least 10 characters. This logs them out everywhere." />
       {error ? <Note tone="orange">{error}</Note> : null}
     </Modal>
   )
@@ -641,10 +665,48 @@ const ACTIONS = {
   'category.created': 'Added a category',
   'category.updated': 'Edited a category',
   'category.reordered': 'Reordered categories',
+  'plan.created': 'Added a plan',
+  'plan.updated': 'Edited a plan',
   'admin_user.created': 'Added an admin',
   'admin_user.updated': 'Changed an admin',
   'admin_user.password_reset': "Set an admin's password",
   'admin.password_changed': 'Changed own password',
+  'advocate.approved': 'Approved an advocate',
+  'advocate.reupload_requested': 'Sent documents back',
+  'advocate.rejected': 'Rejected an advocate',
+  'advocate.blocked': 'Blocked an advocate',
+  'advocate.unblocked': 'Unblocked an advocate',
+  'client.blocked': 'Blocked a client',
+  'client.unblocked': 'Unblocked a client',
+  'membership.granted': 'Granted membership',
+  'request.assigned': 'Assigned a request',
+  'request.reassigned': 'Reassigned a request',
+  'dispute.released': 'Released payment to advocate',
+  'dispute.refunded': 'Refunded dispute to client',
+  'payment.refunded': 'Refunded a payment',
+  'payment.refund_retried': 'Retried gateway refund',
+  'withdrawal.approved': 'Approved a withdrawal',
+  'withdrawal.paid': 'Marked withdrawal paid',
+  'withdrawal.rejected': 'Rejected a withdrawal',
+  'wallet.adjusted': 'Adjusted wallet balance',
+  'offer.created': 'Created an offer',
+  'offer.updated': 'Updated an offer',
+  'banner.created': 'Created a banner',
+  'banner.updated': 'Updated a banner',
+  'banner.deleted': 'Deleted a banner',
+  'content.faqs': 'Edited the FAQs',
+  'content.terms': 'Edited the terms',
+  'content.privacy': 'Edited the privacy policy',
+  'content.refund': 'Edited the refund policy',
+  'notification.broadcast': 'Sent a broadcast',
+  'challan.completed': 'Completed an e-Challan order',
+  'challan.refunded': 'Refunded an e-Challan order',
+  'support.closed': 'Closed support ticket',
+  'gst.in_review': 'Moved GST filing to review',
+  'gst.documents_needed': 'Requested GST documents',
+  'gst.filed': 'Marked GST filing filed',
+  'gst.closed': 'Closed GST filing',
+  'gst.refunded': 'Refunded GST filing fee',
 }
 
 export function AuditLogPage() {
@@ -663,7 +725,24 @@ export function AuditLogPage() {
           <Select
             value={entity}
             onChange={(e) => (setEntity(e.target.value), setPage(1))}
-            options={[{ value: '', label: 'Everything' }, { value: 'Settings', label: 'Settings' }, { value: 'Category', label: 'Categories' }, { value: 'AdminUser', label: 'Admin team' }]}
+            options={[
+              { value: '', label: 'Everything' },
+              { value: 'ServiceRequest', label: 'Requests' },
+              { value: 'Payment', label: 'Payments' },
+              { value: 'Withdrawal', label: 'Withdrawals' },
+              { value: 'User', label: 'Advocates and clients' },
+              { value: 'MembershipPlan', label: 'Plans' },
+              { value: 'ChallanOrder', label: 'e-Challans' },
+              { value: 'GstFiling', label: 'GST filings' },
+              { value: 'Offer', label: 'Offers' },
+              { value: 'Banner', label: 'Banners' },
+              { value: 'SupportTicket', label: 'Help desk' },
+              { value: 'Content', label: 'Content' },
+              { value: 'Notification', label: 'Broadcasts' },
+              { value: 'Settings', label: 'Settings' },
+              { value: 'Category', label: 'Categories' },
+              { value: 'AdminUser', label: 'Admin team' },
+            ]}
           />
         }
       />
@@ -746,9 +825,9 @@ export function Account() {
       <PageHead title="My account" sub={admin.email + ' · ' + (admin.role === 'super_admin' ? 'Super admin' : 'Staff')} />
       <Section title="Change password" sub="Changing it logs you out on every other device.">
         <form onSubmit={save} className="flex flex-col gap-4">
-          <Field label="Current password" type="password" autoComplete="current-password" value={f.currentPassword} onChange={(e) => setF({ ...f, currentPassword: e.target.value })} />
-          <Field label="New password" type="password" autoComplete="new-password" value={f.newPassword} onChange={(e) => setF({ ...f, newPassword: e.target.value })} hint="At least 10 characters" />
-          <Field label="Type the new password again" type="password" autoComplete="new-password" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} error={mismatch ? 'The passwords do not match' : undefined} />
+          <PasswordField label="Current password" autoComplete="current-password" value={f.currentPassword} onChange={(e) => setF({ ...f, currentPassword: e.target.value })} />
+          <PasswordField label="New password" autoComplete="new-password" value={f.newPassword} onChange={(e) => setF({ ...f, newPassword: e.target.value })} hint="At least 10 characters" />
+          <PasswordField label="Type the new password again" autoComplete="new-password" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} error={mismatch ? 'The passwords do not match' : undefined} />
           {error ? <Note tone="orange">{error}</Note> : null}
           <Button type="submit" loading={busy} disabled={!f.currentPassword || f.newPassword.length < 10 || f.newPassword !== f.confirm}>
             Change password

@@ -43,9 +43,9 @@ export function membershipTotal(price: number, rates: Rates = DEFAULT_RATES) {
 /** Indian-style rupees: ₹1,23,456 (paise only when present). */
 export function inr(n: number) {
   const neg = n < 0;
-  const v = Math.abs(n);
-  const whole = Math.floor(v);
-  const paise = Math.round((v - whole) * 100);
+  const totalPaise = Math.round(Math.abs(n) * 100);
+  const whole = Math.floor(totalPaise / 100);
+  const paise = totalPaise % 100;
   const s = whole.toString();
   const last3 = s.slice(-3);
   const rest = s.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',');

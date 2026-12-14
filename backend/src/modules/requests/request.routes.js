@@ -19,6 +19,7 @@ import { getSettings } from '../settings/settings.service.js'
 import { User } from '../users/user.model.js'
 import { Message, ServiceRequest } from './request.models.js'
 import { Payment } from '../payments/payment.models.js'
+import { cancelOpenForRequest } from '../payments/payment.service.js'
 import {
   CHAT_OPEN,
   advocateCard,
@@ -80,7 +81,7 @@ export function clientRequestRoutes() {
   /** Optional documents (SCOPE-OF-WORK 4.4), up to 5 images, until the request is completed. */
   r.post('/:number/attachments', validate({ params: numberParam }), singleImage('file'), async (req, res) => {
     const doc = await requestFor(req.valid.params.number, req.auth)
-    if (doc.status === 'completed') throw conflict('This request is closed')
+    if (['completed', 'refunded', 'cancelled'].includes(doc.status)) throw conflict('This request is closed')
     const saved = await savePrivate(req.file.buffer, req.auth.id)
     const upd = await ServiceRequest.findOneAndUpdate(
       { _id: doc._id, [`attachments.${MAX_ATTACHMENTS - 1}`]: { $exists: false } },
@@ -142,7 +143,21 @@ export function advocateCaseRoutes() {
             ? { $or: [{ advocate: me, status: { $in: ['completed', 'refunded'] } }, { assignments: { $elemMatch: { advocate: me, response: 'declined' } }, advocate: { $ne: me } }] }
             : { $or: [{ advocate: me }, { assignments: { $elemMatch: { advocate: me, response: 'declined' } } }] }
     const list = await ServiceRequest.find(filter).sort({ updatedAt: -1 }).limit(200)
-    ok(res, await Promise.all(list.map((d) => caseView(d, req.auth.id))))
+    const [newCount, activeCount, completedCount, ratedAgg] = await Promise.all([
+      ServiceRequest.countDocuments({ advocate: me, status: 'assigned' }),
+      ServiceRequest.countDocuments({ advocate: me, status: { $in: ['accepted', 'quoted', 'paid', 'done', 'disputed'] } }),
+      ServiceRequest.countDocuments({ $or: [{ advocate: me, status: { $in: ['completed', 'refunded'] } }, { assignments: { $elemMatch: { advocate: me, response: 'declined' } }, advocate: { $ne: me } }] }),
+      ServiceRequest.aggregate([
+        { $match: { advocate: me, status: 'completed', rating: { $gt: 0 } } },
+        { $group: { _id: null, avg: { $avg: '$rating' }, count: { $sum: 1 } } },
+      ]),
+    ])
+    const r0 = ratedAgg[0]
+    ok(res, await Promise.all(list.map((d) => caseView(d, req.auth.id))), {
+      counts: { new: newCount, active: activeCount, completed: completedCount },
+      rating: r0 ? Number(r0.avg.toFixed(1)) : null,
+      ratedCount: r0?.count ?? 0,
+    })
   })
 
   r.get('/:number', validate({ params: numberParam }), async (req, res) => ok(res, await caseView(await requestFor(req.valid.params.number, req.auth), req.auth.id)))
@@ -196,9 +211,13 @@ export function advocateCaseRoutes() {
       const settings = await getSettings()
       const now = new Date()
       const quote = { feePaise: toPaise(fee), scope, validTill: new Date(now.getTime() + settings.quoteValidityDays * 86400000), sentAt: now }
-      const doc = await ServiceRequest.findOneAndUpdate({ number: req.valid.params.number, advocate: req.auth.id, status: { $in: ['accepted', 'quoted'] } }, { $set: { status: 'quoted', quote } }, { new: true })
-      if (!doc) throw conflict('A quote can be sent after accepting and before the client pays', 'CANNOT_QUOTE')
-      const [m] = await Message.create([{ request: doc._id, from: 'advocate', sender: req.auth.id, kind: 'quote', quote: { feePaise: quote.feePaise, scope, validTill: quote.validTill } }])
+      const { doc, m } = await withTransaction(async (session) => {
+        const d = await ServiceRequest.findOneAndUpdate({ number: req.valid.params.number, advocate: req.auth.id, status: { $in: ['accepted', 'quoted'] } }, { $set: { status: 'quoted', quote } }, { new: true, session })
+        if (!d) throw conflict('A quote can be sent after accepting and before the client pays', 'CANNOT_QUOTE')
+        await cancelOpenForRequest(session, d._id, 'A new fee quote was sent')
+        const [msg] = await Message.create([{ request: d._id, from: 'advocate', sender: req.auth.id, kind: 'quote', quote: { feePaise: quote.feePaise, scope, validTill: quote.validTill } }], { session })
+        return { doc: d, m: msg }
+      })
       notifyChange(doc)
       notifyMessage(doc, m)
       notifyUser(doc.client, 'Fee quote received', '₹' + fee.toLocaleString('en-IN') + ' for request ' + doc.number + '. Review and pay in the app.', { kind: 'request', id: doc.number })
@@ -292,6 +311,7 @@ const ADMIN_TABS = {
   active: { status: { $in: ['accepted', 'quoted', 'paid', 'done'] } },
   disputed: { status: 'disputed' },
   completed: { status: 'completed' },
+  refunded: { status: 'refunded' },
   all: {},
 }
 

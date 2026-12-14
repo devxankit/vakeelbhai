@@ -1,4 +1,4 @@
-import { after, before, beforeEach, describe, test } from 'node:test'
+import { after, before, beforeEach, describe, test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { PNG, bearer, clearDb, createAdmin, loginAdmin, loginUser, startTestServer } from './helpers.js'
 
@@ -43,6 +43,9 @@ async function client(phone = '9876500100') {
 }
 
 /* ------------------------------------------------------------------ explore */
+
+const { checkMoney } = await import('../src/modules/payments/moneyCheck.js')
+afterEach(async () => assert.deepEqual((await checkMoney()).problems, []))
 
 describe('Explore advocates', () => {
   test('lists only verified advocates with an active membership, with photo, name and designation only', async () => {

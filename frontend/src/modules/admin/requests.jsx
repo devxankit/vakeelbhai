@@ -23,6 +23,7 @@ const TABS = [
   { key: 'active', label: 'Active' },
   { key: 'disputed', label: 'Disputed' },
   { key: 'completed', label: 'Completed' },
+  { key: 'refunded', label: 'Refunded' },
   { key: 'all', label: 'All' },
 ]
 const when = (d) => dateShort(new Date(d).getTime()) + ', ' + time(new Date(d).getTime())
@@ -53,7 +54,7 @@ export function Requests() {
         right={
           <label className="flex items-center gap-2 h-11 px-3 rounded-xl border border-line-strong bg-white w-full sm:w-64 focus-within:border-ink">
             <Search className="size-4 text-muted" />
-            <input value={q} onChange={(e) => (setQ(e.target.value), setPage(1))} placeholder="Request no. or district" className="flex-1 bg-transparent outline-none text-[14px]" aria-label="Search requests" />
+            <input value={q} maxLength={40} onChange={(e) => (setQ(e.target.value), setPage(1))} placeholder="Request no. or district" className="flex-1 bg-transparent outline-none text-[14px]" aria-label="Search requests" />
           </label>
         }
       />
@@ -199,6 +200,7 @@ export function RequestDetail() {
                 <Pill tone={r.payment.status === 'paid' ? 'green' : r.payment.status === 'refunded' ? 'orange' : 'neutral'}>{r.payment.status}</Pill>
               </div>
               <BillRow label="Advocate's fee" value={inr(r.payment.fee)} />
+              {r.payment.discount ? <BillRow label="Discount" value={'−' + inr(r.payment.discount)} tone="green" /> : null}
               <BillRow label="GST on the fee" value={inr(r.payment.gst)} />
               <BillRow label="Paid from wallet" value={inr(r.payment.wallet)} />
               <BillRow label={'Paid through ' + r.payment.provider} value={inr(r.payment.gateway)} />

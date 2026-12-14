@@ -4,7 +4,7 @@ import { validate } from '../../middleware/validate.js'
 import { requireAdmin } from '../../middleware/auth.js'
 import { notFound } from '../../utils/errors.js'
 import { created, ok } from '../../utils/http.js'
-import { toPaise, toRupees } from '../../utils/money.js'
+import { toPaise, toRupees, twoDp } from '../../utils/money.js'
 import { audit, diff } from '../audit/audit.service.js'
 import { MembershipPlan } from './plan.model.js'
 
@@ -16,7 +16,7 @@ const toAdmin = (p) => ({ id: p.id, name: p.name, durationMonths: p.durationMont
 const fields = {
   name: z.string().trim().min(2).max(40),
   durationMonths: z.number().int().min(1).max(60),
-  price: z.number().min(0).max(10_000_000).refine((n) => Math.round(n * 100) === n * 100, 'At most 2 decimal places').nullable(),
+  price: z.number().min(0).max(10_000_000).refine(twoDp, 'At most 2 decimal places').nullable(),
   benefits: z.array(z.string().trim().min(1).max(120)).max(10),
   note: z.string().trim().max(80),
   highlight: z.boolean(),

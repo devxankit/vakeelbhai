@@ -53,24 +53,28 @@ export function Explore({ meta }) {
   const [cat, setCat] = useState('')
   const [q, setQ] = useState('')
   const [typed, setTyped] = useState('')
+  const [page, setPage] = useState(1)
   useEffect(() => {
-    const t = setTimeout(() => setQ(typed.trim()), 300)
+    const t = setTimeout(() => {
+      setQ(typed.trim())
+      setPage(1)
+    }, 300)
     return () => clearTimeout(t)
   }, [typed])
-  const { data, error, loading, reload } = useApi('/client/advocates?limit=60' + (cat ? '&category=' + cat : '') + (q ? '&q=' + encodeURIComponent(q) : ''))
+  const { data, meta: pgMeta, error, loading, reload } = useApi('/client/advocates?limit=24&page=' + page + (cat ? '&category=' + cat : '') + (q ? '&q=' + encodeURIComponent(q) : ''))
   return (
     <div className="flex flex-col gap-5">
       <PageHead title="Explore advocates" sub="Verified advocates on Vakeel Bhai. Our team matches you with the right one for your problem." />
       <label className="flex items-center gap-2 h-12 rounded-xl bg-surface-2 px-3 max-w-xl">
         <Search className="size-[18px] text-muted" />
-        <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Search by name" aria-label="Search advocates by name" className="flex-1 bg-transparent outline-none text-[14.5px]" />
+        <input value={typed} maxLength={40} onChange={(e) => setTyped(e.target.value)} placeholder="Search by name" aria-label="Search advocates by name" className="flex-1 bg-transparent outline-none text-[14.5px]" />
       </label>
       <div className="flex gap-2 overflow-x-auto thin-scroll pb-1">
-        <Chip active={!cat} onClick={() => setCat('')}>
+        <Chip active={!cat} onClick={() => (setCat(''), setPage(1))}>
           All
         </Chip>
         {meta.categories.map((c) => (
-          <Chip key={c.key} active={cat === c.key} onClick={() => setCat(c.key)}>
+          <Chip key={c.key} active={cat === c.key} onClick={() => (setCat(c.key), setPage(1))}>
             {c.short ?? c.name}
           </Chip>
         ))}
@@ -82,21 +86,36 @@ export function Explore({ meta }) {
       ) : data.length === 0 ? (
         <EmptyState icon={UserRound} title="No advocates found" sub={q || cat ? 'Try another name or practice area.' : 'Verified advocates appear here once they join.'} />
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-          {data.map((a) => (
-            <div key={a.id} className="card p-4 flex flex-col items-center text-center gap-2">
-              {a.hasPhoto ? (
-                <SecureImage load={userFileUrl} path={'/client/advocates/' + a.id + '/photo'} alt="" className="size-[84px] rounded-full object-cover ring-2 ring-gold" />
-              ) : (
-                <span className="grid size-[84px] place-items-center rounded-full bg-surface-2">
-                  <UserRound className="size-9 text-muted" />
-                </span>
-              )}
-              <p className="font-bold text-[14.5px] leading-tight">{a.name}</p>
-              <p className="text-[12.5px] text-muted leading-tight">{a.designation}</p>
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+            {data.map((a) => (
+              <div key={a.id} className="card p-4 flex flex-col items-center text-center gap-2">
+                {a.hasPhoto ? (
+                  <SecureImage load={userFileUrl} path={'/client/advocates/' + a.id + '/photo'} alt="" className="size-[84px] rounded-full object-cover ring-2 ring-gold" />
+                ) : (
+                  <span className="grid size-[84px] place-items-center rounded-full bg-surface-2">
+                    <UserRound className="size-9 text-muted" />
+                  </span>
+                )}
+                <p className="font-bold text-[14.5px] leading-tight">{a.name}</p>
+                <p className="text-[12.5px] text-muted leading-tight">{a.designation}</p>
+              </div>
+            ))}
+          </div>
+          {pgMeta && pgMeta.pages > 1 ? (
+            <div className="flex items-center justify-end gap-2">
+              <span className="text-[13px] text-muted mr-2">
+                Page {pgMeta.page} of {pgMeta.pages} · {pgMeta.total} advocates
+              </span>
+              <Button size="sm" variant="line" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                Previous
+              </Button>
+              <Button size="sm" variant="line" disabled={page >= pgMeta.pages} onClick={() => setPage(page + 1)}>
+                Next
+              </Button>
             </div>
-          ))}
-        </div>
+          ) : null}
+        </>
       )}
       <Card className="p-4 flex flex-wrap items-center gap-3 bg-ink text-white border-ink">
         <ShieldCheck className="size-6 text-gold" />
@@ -137,10 +156,10 @@ const ORDER = {
   refunded: { label: 'Refunded', tone: 'red' },
 }
 
-function AddVehicle({ onAdded, onCancel }) {
+function AddVehicle({ onAdded, onCancel, initialPlate = '' }) {
   const toast = useToast()
   const [type, setType] = useState('')
-  const [plate, setPlate] = useState('')
+  const [plate, setPlate] = useState(initialPlate)
   const [busy, setBusy] = useState(false)
   const add = async (e) => {
     e.preventDefault()
@@ -195,11 +214,13 @@ function AddVehicle({ onAdded, onCancel }) {
 
 export function Challan({ meta }) {
   const nav = useNavigate()
+  const [sp, setSp] = useSearchParams()
+  const initialPlate = (sp.get('plate') || '').toUpperCase().slice(0, 15)
   const toast = useToast()
   const { pay, dialog } = useGatewayPay()
   const vehicles = useApi('/client/vehicles')
   const [vid, setVid] = useState(null)
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState(!!initialPlate)
   const [tab, setTab] = useState('pending')
   const list = vehicles.data ?? []
   const v = list.find((x) => x.id === vid) ?? list[0]
@@ -250,13 +271,15 @@ export function Challan({ meta }) {
       {!cfg.lookup ? <Note tone="orange">e-Challan lookup is not connected yet. It starts once the e-Challan provider is set up.</Note> : null}
       {list.length === 0 || adding ? (
         <AddVehicle
+          initialPlate={initialPlate}
           onAdded={(x) => {
             setAdding(false)
+            if (initialPlate) setSp({}, { replace: true })
             vehicles.reload()
             setVid(x.id)
             setTab('pending')
           }}
-          onCancel={list.length ? () => setAdding(false) : null}
+          onCancel={list.length ? () => (setAdding(false), initialPlate && setSp({}, { replace: true })) : null}
         />
       ) : (
         <>
@@ -293,7 +316,7 @@ export function Challan({ meta }) {
           {tab === 'pending' ? (
             challans.error ? (
               <Failed error={challans.error} onRetry={challans.reload} />
-            ) : challans.loading && !challans.data ? (
+            ) : challans.loading || !challans.data ? (
               <PageLoader />
             ) : challans.data.challans.length === 0 ? (
               <EmptyState icon={CircleCheck} title="No challans" sub="This vehicle has no pending challans." />
@@ -351,7 +374,7 @@ export function Challan({ meta }) {
                     ) : null}
                     <div className="flex items-center gap-4">
                       <div>
-                        <p className="text-[19px] font-extrabold">{inr(bill.total)}</p>
+                        <p className="text-[19px] font-extrabold">{cfg.fee == null ? '—' : inr(bill.total)}</p>
                         <p className="text-[12px] text-muted">
                           {chosen.length} of {due.length} selected
                         </p>
@@ -525,7 +548,7 @@ export function NewTicket({ base, role }) {
   const [params] = useSearchParams()
   const topics = TOPICS.filter((t) => role === 'client' || !['echallan', 'gst'].includes(t.value))
   const [f, setF] = useState({ topic: topics.some((t) => t.value === params.get('topic')) ? params.get('topic') : 'payments', subject: '', message: '' })
-  const ref = /^(VB|EC|PAY|WD)-[A-Z0-9]{3,20}$/.test(params.get('ref') ?? '') ? params.get('ref') : null
+  const ref = /^(VB|EC|HD|PAY|WD|GST)-[A-Z0-9]{3,20}$/.test(params.get('ref') ?? '') ? params.get('ref') : null
   const [busy, setBusy] = useState(false)
   const ok = f.subject.trim().length >= 3 && f.message.trim().length >= 5
   const submit = async (e) => {

@@ -73,9 +73,23 @@ export function Payments() {
 
 function PaymentList({ tab, page, setPage }) {
   const { isSuper } = useAdmin()
-  const q = tab === 'attention' ? '&attention=1&status=paid' : tab ? '&status=' + tab : ''
+  const toast = useToast()
+  const q = tab === 'attention' ? '&attention=1' : tab ? '&status=' + tab : ''
   const { data, meta, error, loading, reload } = useAdminData('/admin/payments?limit=25&page=' + page + q)
   const [refund, setRefund] = useState(null)
+  const [retrying, setRetrying] = useState('')
+  const retryRefund = async (p) => {
+    setRetrying(p.id)
+    try {
+      await adminApi('/admin/payments/' + p.id + '/retry-refund', { method: 'POST' })
+      toast('Refund retry sent', 'green')
+      reload()
+    } catch (e) {
+      toast(errText(e), 'red')
+    } finally {
+      setRetrying('')
+    }
+  }
   if (error) return <LoadError error={error} onRetry={reload} />
   if (loading && !data) return <PageLoader />
   return (
@@ -114,7 +128,7 @@ function PaymentList({ tab, page, setPage }) {
             p.purpose === 'service' ? inr(p.commission) : '—',
             <span key="s" className="flex flex-col gap-1">
               <Pill tone={PAY_TONE[p.status]}>{p.status}</Pill>
-              {p.refund ? <span className="text-[11.5px] text-muted">refund {p.refund.status}</span> : null}
+              {p.refund ? <span className="text-[11.5px] text-muted">refund {p.refund.status}{p.refund.error ? ': ' + p.refund.error : ''}</span> : null}
               {p.needsAttention ? <span className="text-[11.5px] text-red max-w-[200px] whitespace-normal">{p.needsAttention}</span> : null}
             </span>,
             <span key="x" className="flex gap-2 justify-end">
@@ -123,7 +137,12 @@ function PaymentList({ tab, page, setPage }) {
                   Invoice
                 </Button>
               ) : null}
-              {p.needsAttention && p.status === 'paid' && isSuper ? (
+              {p.status === 'refunded' && p.refund?.status === 'failed' && isSuper ? (
+                <Button size="sm" variant="line" loading={retrying === p.id} onClick={() => retryRefund(p)}>
+                  Retry refund
+                </Button>
+              ) : null}
+              {p.needsAttention && p.status !== 'refunded' && isSuper ? (
                 <Button size="sm" variant="danger" onClick={() => setRefund(p)}>
                   Refund
                 </Button>
@@ -136,7 +155,7 @@ function PaymentList({ tab, page, setPage }) {
       <ReasonModal
         open={!!refund}
         title={'Refund ' + (refund?.id ?? '')}
-        intro={refund ? inr(refund.total) + ' goes back to the original payment method' + (refund.wallet ? ' and ' + inr(refund.wallet) + ' to the wallet' : '') + '.' : ''}
+        intro={refund ? inr(refund.total) + ' goes back to the original payment method' + (refund.wallet ? (refund.status === 'paid' ? ' and ' + inr(refund.wallet) + ' to the wallet' : '. The ' + inr(refund.wallet) + ' wallet part was already returned') : '') + '.' : ''}
         action="Refund in full"
         danger
         onClose={() => setRefund(null)}

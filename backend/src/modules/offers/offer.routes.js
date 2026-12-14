@@ -5,7 +5,7 @@ import { requireAdmin, requireUser } from '../../middleware/auth.js'
 import { singleImage } from '../../middleware/upload.js'
 import { badRequest, conflict, notFound } from '../../utils/errors.js'
 import { created, ok } from '../../utils/http.js'
-import { percentToBp, toPaise, toRupees } from '../../utils/money.js'
+import { percentToBp, toPaise, toRupees, twoDp } from '../../utils/money.js'
 import { readPrivate, removePrivate, savePrivate } from '../../providers/storage/privateFiles.js'
 import { audit } from '../audit/audit.service.js'
 import { ClientProfile } from '../clients/clientProfile.model.js'
@@ -86,9 +86,9 @@ const offerBody = z
     kind: z.enum(['discount', 'cashback']).default('discount'),
     valueType: z.enum(['percent', 'flat']),
     /** Percent (e.g. 10) or rupees (e.g. 100). */
-    value: z.number().positive(),
-    max: z.number().positive().nullable().default(null),
-    minOrder: z.number().min(0).default(0),
+    value: z.number().positive().refine(twoDp, 'Use at most two decimal places'),
+    max: z.number().positive().refine(twoDp, 'Use at most two decimal places').nullable().default(null),
+    minOrder: z.number().min(0).refine(twoDp, 'Use at most two decimal places').default(0),
     scope: z.enum(['service', 'membership']).default('service'),
     categories: z.array(z.string().trim().max(40)).max(20).default([]),
     firstServiceOnly: z.boolean().default(false),
@@ -155,7 +155,7 @@ export function adminOfferRoutes() {
     const o = await Offer.findById(req.valid.params.id)
     if (!o) throw notFound('Offer')
     const d = toDoc(req.valid.body)
-    if (o.usedCount > 0 && (d.value !== o.value || d.valueType !== o.valueType || d.kind !== o.kind)) throw conflict('This offer has been used: its value cannot change. End it and create a new one.', 'OFFER_USED')
+    if (o.usedCount > 0 && (d.value !== o.value || d.valueType !== o.valueType || d.kind !== o.kind || d.maxPaise !== o.maxPaise)) throw conflict('This offer has been used: its value cannot change. End it and create a new one.', 'OFFER_USED')
     try {
       const upd = await Offer.findByIdAndUpdate(o._id, { $set: d, ...(d.code ? {} : { $unset: { code: 1 } }) }, { new: true })
       await audit(req, { action: 'offer.updated', entityType: 'Offer', entityId: String(o._id), after: req.valid.body })

@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { requireAdmin } from '../../middleware/auth.js'
 import { validate } from '../../middleware/validate.js'
-import { ok } from '../../utils/http.js'
+import { ok, istYmd } from '../../utils/http.js'
 import { toRupees } from '../../utils/money.js'
 import { Payment } from '../payments/payment.models.js'
 import { WalletTransaction } from '../wallet/wallet.models.js'
@@ -31,7 +31,7 @@ const sendCsv = (res, name, csv) => {
   res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="' + name + '"', 'Cache-Control': 'no-store' })
   res.end('﻿' + csv)
 }
-const ymd = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '')
+const ymd = istYmd
 
 export function reportRoutes() {
   const r = Router()
@@ -95,12 +95,13 @@ export function reportRoutes() {
   /** One row per paid (or refunded) payment: the GST register for the accountant. */
   r.get('/payments.csv', validate({ query: range }), async (req, res) => {
     const { from, to } = window(req.valid.query)
-    const list = await Payment.find({ status: { $in: ['paid', 'refunded'] }, paidAt: { $gte: from, $lt: to } }).sort({ paidAt: 1 }).populate('request', 'number category').populate('challanOrder', 'number').populate('gstFiling', 'number').lean()
+    const list = await Payment.find({ status: { $in: ['paid', 'refunded'] }, paidAt: { $gte: from, $lt: to } }).sort({ paidAt: 1 }).populate('request', 'number category').populate('challanOrder', 'number amounts').populate('gstFiling', 'number').lean()
     const users = new Map((await User.find({ _id: { $in: list.map((p) => p.user) } }).select('name phone role').lean()).map((u) => [String(u._id), u]))
     const rows = list.map((p) => {
       const u = users.get(String(p.user))
       const r2 = (x) => toRupees(x ?? 0).toFixed(2)
-      return [ymd(p.paidAt), p.invoiceNo ?? '', p.number, p.purpose, p.request?.number ?? p.challanOrder?.number ?? p.gstFiling?.number ?? p.planName ?? '', p.request?.category ?? '', u?.name ?? '', u?.phone ?? '', u?.role ?? '', r2(p.amounts.feePaise), r2(p.amounts.discountPaise), r2(p.amounts.basePaise), (p.rates?.gstBp ?? 0) / 100, r2(p.amounts.gstPaise), r2(p.amounts.walletPaise), r2(p.amounts.totalPaise), r2(p.payout?.commissionPaise), r2(p.payout?.gstOnCommissionPaise), r2(p.payout?.netPaise), p.offer?.code ?? p.offer?.title ?? '', p.status, p.refund?.status ?? '']
+      const taxablePaise = p.purpose === 'challan' ? (p.challanOrder?.amounts?.feePaise ?? 0) : p.amounts.basePaise
+      return [ymd(p.paidAt), p.invoiceNo ?? '', p.number, p.purpose, p.request?.number ?? p.challanOrder?.number ?? p.gstFiling?.number ?? p.planName ?? '', p.request?.category ?? '', u?.name ?? '', u?.phone ?? '', u?.role ?? '', r2(p.amounts.feePaise), r2(p.amounts.discountPaise), r2(taxablePaise), (p.rates?.gstBp ?? 0) / 100, r2(p.amounts.gstPaise), r2(p.amounts.walletPaise), r2(p.amounts.totalPaise), r2(p.payout?.commissionPaise), r2(p.payout?.gstOnCommissionPaise), r2(p.payout?.netPaise), p.offer?.code ?? p.offer?.title ?? '', p.status, p.refund?.status ?? '']
     })
     sendCsv(res, 'vakeel-bhai-payments-' + ymd(from) + '-to-' + ymd(new Date(to.getTime() - 86400000)) + '.csv', toCsv(['Date', 'Invoice no.', 'Payment', 'Type', 'For', 'Category', 'Customer', 'Phone', 'Role', 'Fee', 'Discount', 'Taxable value', 'GST %', 'GST', 'Wallet used', 'Paid online', 'Commission', 'GST on commission', 'Advocate net', 'Offer', 'Status', 'Refund'], rows))
   })
@@ -110,13 +111,14 @@ export function reportRoutes() {
     const { from, to } = window(req.valid.query)
     const rows = await Payment.aggregate([
       { $match: { status: 'paid', paidAt: { $gte: from, $lt: to } } },
-      { $group: { _id: { m: { $dateToString: { format: '%Y-%m', date: '$paidAt', timezone: 'Asia/Kolkata' } }, p: '$purpose' }, n: { $sum: 1 }, taxable: { $sum: '$amounts.basePaise' }, gst: { $sum: '$amounts.gstPaise' }, comm: { $sum: { $ifNull: ['$payout.commissionPaise', 0] } }, gstComm: { $sum: { $ifNull: ['$payout.gstOnCommissionPaise', 0] } }, taxFromGst: { $sum: { $cond: [{ $gt: ['$rates.gstBp', 0] }, { $round: [{ $divide: [{ $multiply: ['$amounts.gstPaise', 10000] }, '$rates.gstBp'] }, 0] }, 0] } } } },
+      { $lookup: { from: 'challanorders', localField: 'challanOrder', foreignField: '_id', as: 'co' } },
+      { $group: { _id: { m: { $dateToString: { format: '%Y-%m', date: '$paidAt', timezone: 'Asia/Kolkata' } }, p: '$purpose' }, n: { $sum: 1 }, taxable: { $sum: '$amounts.basePaise' }, challanFee: { $sum: { $ifNull: [{ $first: '$co.amounts.feePaise' }, 0] } }, gst: { $sum: '$amounts.gstPaise' }, comm: { $sum: { $ifNull: ['$payout.commissionPaise', 0] } }, gstComm: { $sum: { $ifNull: ['$payout.gstOnCommissionPaise', 0] } } } },
       { $sort: { '_id.m': 1, '_id.p': 1 } },
     ])
     const label = { service: 'Legal service fees', membership: 'Advocate memberships', challan: 'e-Challan service charges', gst: 'GST filing fees' }
     const out = []
     for (const x of rows) {
-      out.push([x._id.m, label[x._id.p] ?? x._id.p, x.n, toRupees(x._id.p === 'challan' ? x.taxFromGst : x.taxable).toFixed(2), toRupees(x.gst).toFixed(2)])
+      out.push([x._id.m, label[x._id.p] ?? x._id.p, x.n, toRupees(x._id.p === 'challan' ? x.challanFee : x.taxable).toFixed(2), toRupees(x.gst).toFixed(2)])
       if (x._id.p === 'service' && x.comm) out.push([x._id.m, 'Platform commission (from advocates)', x.n, toRupees(x.comm).toFixed(2), toRupees(x.gstComm).toFixed(2)])
     }
     sendCsv(res, 'vakeel-bhai-gst-' + ymd(from) + '-to-' + ymd(new Date(to.getTime() - 86400000)) + '.csv', toCsv(['Month', 'Type', 'Transactions', 'Taxable value', 'GST'], out))

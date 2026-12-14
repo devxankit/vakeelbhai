@@ -205,6 +205,7 @@ const hi: Table = {
   'On hold': 'रोका गया',
   Earnings: 'कमाई',
   Withdrawals: 'निकासी',
+  Adjustments: 'समायोजन',
   Fees: 'शुल्क',
   All: 'सभी',
   'Platform commission (20%)': 'प्लेटफ़ॉर्म कमीशन (20%)',

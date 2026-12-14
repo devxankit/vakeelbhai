@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowRight, BadgeCheck, Car, Check, ChevronDown, FileText, Lock, MessageCircle, Receipt, Scale, ShieldCheck, Wallet } from 'lucide-react'
-import { Button, CategoryArt, Field, Note, cx } from '@/components/ui'
-import { CATEGORIES, categoryOf, DISTRICTS, FAQS, IMG, PHOTOS } from '@/lib/catalog'
+import { Button, CategoryArt, Dropdown, Field, Note, cx } from '@/components/ui'
+import { CATEGORIES, categoryOf, DISTRICTS, FAQS, IMG, PHOTOS, withValue } from '@/lib/catalog'
 import { publicApi } from '@/lib/api'
 import { inr, advocatePayout } from '@/lib/money'
 import { useTitle } from '@/lib/format'
@@ -13,6 +13,8 @@ const H2 = ({ children, className }) => <h2 className={cx('font-serif font-bold 
 function Hero() {
   const t = useT()
   const nav = useNavigate()
+  const meta = usePublic('/meta')
+  const cats = meta?.categories?.length ? meta.categories : CATEGORIES
   const [cat, setCat] = useState('matrimonial')
   const [district, setDistrict] = useState('Indore')
   return (
@@ -30,24 +32,20 @@ function Hero() {
               nav('/app/new?category=' + cat + '&district=' + encodeURIComponent(district))
             }}
             className="flex flex-wrap gap-2.5 bg-ink-2 border border-ink-line rounded-2xl p-2 max-w-xl">
-            <label className="sr-only" htmlFor="h-cat">
-              {t('Legal service')}
-            </label>
-            <select id="h-cat" value={cat} onChange={(e) => setCat(e.target.value)} className="flex-[1_1_200px] h-12 rounded-[10px] bg-white text-text px-3 font-semibold">
-              {CATEGORIES.map((c) => (
-                <option key={c.key} value={c.key}>
-                  {t(c.name)}
-                </option>
-              ))}
-            </select>
-            <label className="sr-only" htmlFor="h-dist">
-              {t('District')}
-            </label>
-            <select id="h-dist" value={district} onChange={(e) => setDistrict(e.target.value)} className="flex-[1_1_140px] h-12 rounded-[10px] bg-white text-text px-3 font-semibold">
-              {DISTRICTS.map((d) => (
-                <option key={d}>{d}</option>
-              ))}
-            </select>
+            <Dropdown
+              aria-label={t('Legal service')}
+              value={cat}
+              onChange={(e) => setCat(e.target.value)}
+              options={cats.map((c) => ({ value: c.key, label: t(c.name) }))}
+              className="flex-[1.5_1_220px] min-w-0 h-12 rounded-[10px] bg-white text-text px-3.5 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+            />
+            <Dropdown
+              aria-label={t('District')}
+              value={district}
+              onChange={(e) => setDistrict(e.target.value)}
+              options={withValue(meta?.districts ?? DISTRICTS, district)}
+              className="flex-[1_1_130px] min-w-0 h-12 rounded-[10px] bg-white text-text px-3.5 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+            />
             <button className="flex-[1_1_180px] h-12 rounded-[10px] bg-gold text-ink font-bold hover:bg-gold-dark">{t('Request an advocate')}</button>
           </form>
           <div className="flex flex-wrap gap-x-6 gap-y-2 text-[13.5px] font-medium text-on-ink">
@@ -61,8 +59,8 @@ function Hero() {
           <div className="absolute left-4 bottom-4 bg-white rounded-2xl px-3.5 py-3 flex items-center gap-2.5 shadow-pop">
             <img src={PHOTOS.imran} alt="" className="size-10 rounded-full object-cover" />
             <div>
-              <p className="text-[14px] font-bold text-text">Adv. Imran Siddiqui</p>
-              <p className="text-[12px] font-medium text-green">{t('Verified · Consumer and civil')}</p>
+              <p className="text-[14px] font-bold text-text">{t('Bar Council-verified advocate')}</p>
+              <p className="text-[12px] font-medium text-green">{t('Assigned in your district · Private chat')}</p>
             </div>
           </div>
         </div>
@@ -73,9 +71,11 @@ function Hero() {
 
 function ServiceGrid() {
   const t = useT()
+  const meta = usePublic('/meta')
+  const cats = meta?.categories?.length ? meta.categories : CATEGORIES
   return (
     <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(230px,1fr))]">
-      {CATEGORIES.map((c) => (
+      {cats.map((c) => (
         <Link key={c.key} to={'/services/' + c.key} className="card p-2.5 pb-4 flex flex-col gap-2 hover:border-line-strong hover:shadow-card transition">
           <CategoryArt k={c.key} pad={0.14} className="w-full aspect-[16/10] rounded-xl" />
           <h3 className="px-2 text-[16px] font-bold">{t(c.name)}</h3>
@@ -239,7 +239,10 @@ export function Services() {
 export function ServiceDetail() {
   const t = useT()
   const { key } = useParams()
-  const c = categoryOf(key)
+  const meta = usePublic('/meta')
+  const base = categoryOf(key)
+  const live = meta?.categories?.find((x) => x.key === key)
+  const c = live ? { ...base, ...live, docs: live.docs?.length ? live.docs : base.docs } : base
   useTitle(c.name, c.long)
   return (
     <>
@@ -299,7 +302,7 @@ export function ChallanPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            nav('/app/challan')
+            nav('/app/challan?plate=' + encodeURIComponent(num.trim().toUpperCase()))
           }}
           className="flex flex-wrap gap-2.5">
           <Field label={t('Vehicle number')} className="flex-[1_1_240px]" value={num} onChange={(e) => setNum(e.target.value.toUpperCase())} placeholder="MP 09 AB 1234" />
@@ -327,6 +330,8 @@ export function ChallanPage() {
 
 export function GstPage() {
   const t = useT()
+  const meta = usePublic('/meta')
+  const returns = meta?.gstReturnTypes?.length ? meta.gstReturnTypes : ['GSTR-1', 'GSTR-3B', 'GSTR-9 (annual)', 'New GST registration']
   useTitle('GST filing service', 'Our team files your GST returns (GSTR-1, GSTR-3B, annual) and new registrations. Track every step online.')
   const steps = ['Share your GSTIN, period and documents', 'Our team reviews and asks for anything missing', 'We file the return and send you the acknowledgement']
   return (
@@ -347,7 +352,7 @@ export function GstPage() {
         </Link>
       </div>
       <div className="rounded-[20px] bg-gold-tint p-8 flex flex-col gap-4">
-        {['GSTR-1', 'GSTR-3B', 'GSTR-9 (annual)', 'New GST registration'].map((r) => (
+        {returns.map((r) => (
           <div key={r} className="bg-white rounded-xl px-4 py-3.5 flex items-center justify-between">
             <span className="font-bold">{t(r)}</span>
             <span className="text-[13px] text-muted">{t('Fee shown before we start')}</span>

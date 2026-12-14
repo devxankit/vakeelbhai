@@ -46,8 +46,9 @@ function expOf(jwt: string) {
     let part = jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
     part += '='.repeat((4 - (part.length % 4)) % 4);
     const decode: ((s: string) => string) | undefined = (globalThis as any).atob;
-    const json = JSON.parse(decode ? decode(part) : '{}');
-    return (json.exp ?? 0) * 1000;
+    if (!decode) return Date.now() + 10 * 60 * 1000;
+    const json = JSON.parse(decode(part));
+    return json.exp ? json.exp * 1000 : Date.now() + 10 * 60 * 1000;
   } catch {
     return Date.now() + 10 * 60 * 1000;
   }

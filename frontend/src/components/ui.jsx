@@ -1,6 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
-import { createContext, useCallback, useContext, useEffect, useState } from 'react'
-import { Check, Loader2, User, X } from 'lucide-react'
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { Check, ChevronDown, Eye, EyeOff, Loader2, Search, User, X } from 'lucide-react'
 import { CAT_ICON, CAT_TINT, IMG, PHOTOS } from '@/lib/catalog'
 
 const cx = (...a) => a.filter(Boolean).join(' ')
@@ -122,13 +123,206 @@ export function Field({ label, hint, error, prefix, as = 'input', className, chi
   )
 }
 
-export function Select({ label, options, className, ...rest }) {
+/** A password input with a show / hide button. Takes the same props as Field. */
+export function PasswordField({ label, hint, error, className, ...rest }) {
+  const [show, setShow] = useState(false)
   return (
-    <Field label={label} className={className}>
-      <select {...rest} className="flex-1 h-[46px] bg-transparent px-3 outline-none text-[15px]">
-        {options.map((o) => (typeof o === 'string' ? <option key={o}>{o}</option> : <option key={o.value} value={o.value}>{o.label}</option>))}
-      </select>
+    <Field label={label} hint={hint} error={error} className={className}>
+      <input {...rest} type={show ? 'text' : 'password'} className="flex-1 min-w-0 bg-transparent px-3.5 outline-none text-[15px] placeholder:text-faint h-[46px]" />
+      <button
+        type="button"
+        onClick={(e) => {
+          e.preventDefault()
+          setShow((v) => !v)
+        }}
+        aria-label={show ? 'Hide password' : 'Show password'}
+        aria-pressed={show}
+        className="grid w-11 shrink-0 place-items-center text-muted hover:text-ink"
+      >
+        {show ? <EyeOff className="size-[18px]" /> : <Eye className="size-[18px]" />}
+      </button>
     </Field>
+  )
+}
+
+/**
+ * A styled dropdown (never the browser's own list). Same API as a <select>:
+ * value, onChange(e) with e.target.value, options as strings or { value, label }, disabled.
+ * Long lists get a search box. The list is drawn above the page, so modals cannot clip it.
+ */
+export function Dropdown({ value, onChange, options, disabled, id, className, placeholder = 'Choose', searchable, labelledBy, 'aria-label': ariaLabel, menuClassName }) {
+  const items = options.map((o) => (typeof o === 'string' ? { value: o, label: o } : o))
+  const current = items.find((o) => String(o.value) === String(value ?? ''))
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  const [active, setActive] = useState(0)
+  const [pos, setPos] = useState(null)
+  const btn = useRef(null)
+  const menu = useRef(null)
+  const listId = useId()
+  const withSearch = searchable ?? items.length > 10
+  const shown = q ? items.filter((o) => String(o.label).toLowerCase().includes(q.toLowerCase())) : items
+
+  const place = useCallback(() => {
+    const r = btn.current?.getBoundingClientRect()
+    if (!r) return
+    const want = Math.min(320, 52 + items.length * 44)
+    const below = window.innerHeight - r.bottom - 8
+    const up = below < Math.min(want, 220) && r.top > below
+    setPos({ left: r.left, width: Math.max(r.width, 200), ...(up ? { bottom: window.innerHeight - r.top + 6, maxHeight: Math.min(320, r.top - 16) } : { top: r.bottom + 6, maxHeight: Math.min(320, below) }) })
+  }, [items.length])
+
+  const show = () => {
+    if (disabled) return
+    setQ('')
+    setActive(Math.max(0, items.findIndex((o) => o === current)))
+    place()
+    setOpen(true)
+  }
+  const close = (focus = true) => {
+    setOpen(false)
+    if (focus) btn.current?.focus()
+  }
+  const pick = (o) => {
+    if (String(o.value) !== String(value ?? '')) onChange?.({ target: { value: o.value } })
+    close()
+  }
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const onDown = (e) => !menu.current?.contains(e.target) && !btn.current?.contains(e.target) && close(false)
+    const onMove = (e) => !menu.current?.contains(e.target) && place()
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', onMove, true)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', onMove, true)
+    }
+  }, [open, place])
+
+  useEffect(() => {
+    if (!open) return
+    menu.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [open, active])
+
+  const onKey = (e) => {
+    if (!open) {
+      if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) {
+        e.preventDefault()
+        show()
+      }
+      return
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      close()
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setActive((a) => Math.min(shown.length - 1, a + 1))
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setActive((a) => Math.max(0, a - 1))
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      if (shown[active]) pick(shown[active])
+    } else if (e.key === 'Tab') {
+      close(false)
+    }
+  }
+
+  return (
+    <>
+      <button
+        ref={btn}
+        type="button"
+        id={id}
+        disabled={disabled}
+        onClick={() => (open ? close() : show())}
+        onKeyDown={onKey}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        aria-labelledby={labelledBy}
+        aria-label={ariaLabel}
+        className={cx('flex items-center gap-2 text-left disabled:opacity-60 disabled:cursor-not-allowed', className)}>
+        <span className={cx('flex-1 min-w-0 truncate', !current && 'text-faint font-normal')}>{current ? current.label : placeholder}</span>
+        <ChevronDown className={cx('size-[18px] shrink-0 text-muted transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && pos
+        ? createPortal(
+            <div
+              ref={menu}
+              onKeyDown={onKey}
+              style={{ position: 'fixed', left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxHeight }}
+              className={cx('z-[70] flex flex-col rounded-xl border border-line bg-white text-text shadow-pop overflow-hidden', menuClassName)}>
+              {withSearch ? (
+                <div className="flex items-center gap-2 border-b border-line px-3 h-11 shrink-0">
+                  <Search className="size-4 text-muted" />
+                  <input
+                    autoFocus
+                    value={q}
+                    onChange={(e) => {
+                      setQ(e.target.value)
+                      setActive(0)
+                    }}
+                    placeholder="Search"
+                    aria-label="Search"
+                    aria-controls={listId}
+                    className="flex-1 min-w-0 bg-transparent outline-none text-[14px] placeholder:text-faint"
+                  />
+                </div>
+              ) : null}
+              <ul id={listId} role="listbox" aria-labelledby={labelledBy} aria-label={ariaLabel} className="flex-1 overflow-y-auto thin-scroll py-1">
+                {shown.length === 0 ? <li className="px-4 py-3 text-[14px] text-muted">No matches</li> : null}
+                {shown.map((o, i) => {
+                  const sel = o === current
+                  return (
+                    <li
+                      key={String(o.value)}
+                      role="option"
+                      aria-selected={sel}
+                      data-active={i === active}
+                      onMouseEnter={() => setActive(i)}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => pick(o)}
+                      className={cx('mx-1 flex items-center gap-2 rounded-lg px-3 min-h-10 py-2 cursor-pointer text-[15px]', sel ? 'bg-gold-tint font-semibold' : '', i === active && !sel ? 'bg-page' : '')}>
+                      <span className="flex-1 min-w-0">{o.label}</span>
+                      {sel ? <Check className="size-4 shrink-0 text-ink" strokeWidth={2.6} /> : null}
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
+  )
+}
+
+export function Select({ label, options, className, value, onChange, disabled, hint, ...rest }) {
+  const labelId = useId()
+  // Not a <label> around it: clicks inside the list would re-open it through the label.
+  return (
+    <div className={cx('flex flex-col gap-1.5', className)}>
+      {label ? (
+        <span id={labelId} className="text-[13px] font-semibold text-text-2">
+          {label}
+        </span>
+      ) : null}
+      <Dropdown
+        {...rest}
+        value={value}
+        onChange={onChange}
+        options={options}
+        disabled={disabled}
+        labelledBy={label ? labelId : undefined}
+        className="h-[46px] w-full rounded-xl border border-line-strong bg-white px-3.5 text-[15px] focus:outline-none focus-visible:border-ink focus-visible:ring-1 focus-visible:ring-ink"
+      />
+      {hint ? <span className="text-[12px] text-muted">{hint}</span> : null}
+    </div>
   )
 }
 
@@ -325,8 +519,25 @@ export function Drawer({ open, onClose, title, children, footer }) {
 }
 
 const ToastCtx = createContext(() => {})
+const ConfirmCtx = createContext(async () => false)
 export function ToastProvider({ children }) {
   const [items, setItems] = useState([])
+  // In-page yes/no dialog (never window.confirm): const ok = await confirm({ title, body, ok, danger })
+  const [ask, setAsk] = useState(null)
+  const confirm = useCallback(
+    (req) =>
+      new Promise((resolve) =>
+        setAsk((prev) => {
+          prev?.resolve(false)
+          return { ...req, resolve }
+        }),
+      ),
+    [],
+  )
+  const answer = (v) => {
+    ask?.resolve(v)
+    setAsk(null)
+  }
   const toast = useCallback((text, tone = 'ink') => {
     const id = Math.random()
     setItems((x) => [...x, { id, text, tone }])
@@ -334,7 +545,24 @@ export function ToastProvider({ children }) {
   }, [])
   return (
     <ToastCtx.Provider value={toast}>
+      <ConfirmCtx.Provider value={confirm}>
       {children}
+      <Modal
+        open={!!ask}
+        onClose={() => answer(false)}
+        title={ask?.title ?? ''}
+        footer={
+          <>
+            <Button variant="line" onClick={() => answer(false)}>
+              Cancel
+            </Button>
+            <Button variant={ask?.danger ? 'danger' : 'gold'} onClick={() => answer(true)}>
+              {ask?.ok ?? 'OK'}
+            </Button>
+          </>
+        }>
+        {ask?.body ? <p className="text-[14px] text-text-2">{ask.body}</p> : null}
+      </Modal>
       <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] flex flex-col gap-2 items-center pointer-events-none" aria-live="polite">
         {items.map((t) => (
           <div key={t.id} className={cx('rounded-xl px-4 py-2.5 text-[14px] font-semibold shadow-pop', t.tone === 'green' ? 'bg-green text-white' : t.tone === 'red' ? 'bg-red text-white' : 'bg-ink text-white')}>
@@ -342,10 +570,12 @@ export function ToastProvider({ children }) {
           </div>
         ))}
       </div>
+      </ConfirmCtx.Provider>
     </ToastCtx.Provider>
   )
 }
 export const useToast = () => useContext(ToastCtx)
+export const useConfirm = () => useContext(ConfirmCtx)
 
 export function PageLoader() {
   return (

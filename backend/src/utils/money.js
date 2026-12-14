@@ -10,6 +10,9 @@
 export const toPaise = (rupees) => Math.round(Number(rupees) * 100)
 export const toRupees = (paise) => paise / 100
 
+/** At most two decimal places. Tolerant of binary fractions (19.99 * 100 is 1998.9999999999998). */
+export const twoDp = (n) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-6
+
 /** Percent (e.g. 20 or 18.5) to basis points (2000, 1850). Two decimals at most. */
 export const percentToBp = (p) => Math.round(Number(p) * 100)
 export const bpToPercent = (bp) => bp / 100

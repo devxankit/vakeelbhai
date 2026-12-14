@@ -74,10 +74,13 @@ export async function refundChallanOrder(number, { adminId, reason }) {
   if (o.status !== 'processing') throw conflict('Only paid orders that are not yet completed can be refunded', 'BAD_STATE')
   const p = await Payment.findById(o.payment)
   if (!p) throw notFound('Payment')
-  await refundPayment(p, { adminId, reason })
-  await withTransaction(async (session) => {
-    await ChallanOrder.updateOne({ _id: o._id, status: 'processing' }, { $set: { status: 'refunded', note: reason, handledBy: adminId } }, { session })
-    await ChallanLock.deleteMany({ order: o._id }, { session })
+  await refundPayment(p, {
+    adminId,
+    reason,
+    onBeforeGateway: async (session) => {
+      await ChallanOrder.updateOne({ _id: o._id, status: 'processing' }, { $set: { status: 'refunded', note: reason, handledBy: adminId } }, { session })
+      await ChallanLock.deleteMany({ order: o._id }, { session })
+    },
   })
   const after = await ChallanOrder.findById(o._id)
   notify(after)

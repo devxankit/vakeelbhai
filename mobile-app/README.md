@@ -95,7 +95,8 @@ Output: `android/app/build/outputs/apk/release/app-release.apk`, copied to `rele
 - Upload key: `android/app/vakeelbhai-upload.keystore` (alias `vakeelbhai-upload`)
 - Passwords: `android/keystore.properties` (git-ignored)
 - A release build **fails on purpose** if `keystore.properties` is missing, so it never falls back to the debug key.
-- **Back up the keystore file and keystore.properties somewhere safe, outside this folder.** Every future Play Store update must be signed with this same key.
+- **Backup copy (24 Nov 2026):** `C:\Users\AnkitAhirwar\Downloads\apk sectorate\vakeel bhai\` holds `vakeelbhai-upload.keystore`, `keystore.properties` and a `README.txt`. On a new machine, copy them back to `android/app/` and `android/` respectively. Certificate SHA-256: `717694cd01d5ca68c4ff2601e4098b03fc69ef60c811f7549fea9437c6e4d95a`.
+- Keep a second copy off this computer too (password manager or private cloud). Every future Play Store update must be signed with this same key.
 
 ## Notes
 

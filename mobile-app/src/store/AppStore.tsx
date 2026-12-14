@@ -1,8 +1,13 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, clearTokens, loadTokens, onSignedOut, refresh, verifyOtp } from '../api/client';
 import { loadApiUrl } from '../api/config';
 import { closeLive, useLive } from '../api/live';
+import { setAlwaysRefresh } from '../api/refresh';
+import { showNotice } from '../components/NoticeBanner';
+import { getSavedMobileFcmToken, registerMobileFcmToken, subscribeMobilePush, unregisterMobileFcmToken } from '../services/pushNotificationService';
+import { navigateToNoticeLink } from '../navigation/navRef';
 import { CategoryKey, DocKey } from '../data/catalog';
 import { LangCode, setLang as setI18nLang } from '../i18n';
 
@@ -19,7 +24,7 @@ export type Role = 'client' | 'advocate';
 
 /* ---------- API shapes used by the screens ---------- */
 
-export type PublicUser = { id: string; phone: string; role: Role; status: string; name: string; email: string };
+export type PublicUser = { id: string; phone: string; role: Role; status: string; name: string; email: string; waEnabled?: boolean };
 
 export type ClientMe = { kind: 'client'; user: PublicUser; city: string; state: string; complete: boolean };
 
@@ -44,7 +49,7 @@ export type AdvocateMe = {
 
 export type Me = ClientMe | AdvocateMe;
 
-export type MetaCategory = { key: string; name: string; short: string; covers: string; gstOnService?: boolean };
+export type MetaCategory = { key: string; name: string; short: string; covers: string; gstOnService?: boolean; commission?: number | null };
 export type Plan = { id: string; name: string; note: string; months: number; price: number | null; best: boolean; benefits: string[] };
 export type Meta = {
   categories: MetaCategory[];
@@ -52,6 +57,12 @@ export type Meta = {
   rates: { commission: number; gst: number };
   autoConfirmDays: number;
   quoteValidityDays: number;
+  minWithdrawal?: number | null;
+  /** Lists the admin edits in Settings. */
+  districts?: string[];
+  states?: string[];
+  declineReasons?: string[];
+  withdrawalAmounts?: number[];
   supportWhatsApp: string;
   referralOn: boolean;
   challan: { fee: number | null; payWithinHours: number; lookup: boolean; vehicleTypes: string[] };
@@ -67,9 +78,9 @@ export type CaseStatus = 'new' | 'accepted' | 'quoted' | 'paid' | 'done' | 'comp
 
 export type Msg = { id: string; from: 'client' | 'advocate' | 'system'; kind: 'text' | 'image' | 'quote'; text: string | null; hasFile: boolean; quote: { fee: number; scope: string; validTill: string } | null; at: string };
 
-type Prefs = { v: 2; lang: LangCode; langChosen: boolean; introSeen: boolean; role: Role | null };
+type Prefs = { v: 2; lang: LangCode; langChosen: boolean; introSeen: boolean; role: Role | null; pushEnabled?: boolean; waEnabled?: boolean };
 const PREFS_KEY = 'vakeelbhai.prefs.v2';
-const initialPrefs: Prefs = { v: 2, lang: 'en', langChosen: false, introSeen: false, role: null };
+const initialPrefs: Prefs = { v: 2, lang: 'en', langChosen: false, introSeen: false, role: null, pushEnabled: true, waEnabled: true };
 
 type Ctx = {
   prefs: Prefs;
@@ -81,6 +92,8 @@ type Ctx = {
   chooseLang: (l: LangCode) => void;
   seeIntro: () => void;
   chooseRole: (r: Role) => void;
+  setPushEnabled: (on: boolean) => Promise<void>;
+  setWaEnabled: (on: boolean) => void;
   /** After the OTP is verified: loads the profile. */
   login: (phone: string, otp: string) => Promise<{ isNew: boolean }>;
   logout: () => Promise<void>;
@@ -128,13 +141,19 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     setUnread(0);
   }, []);
 
+  // Stable across profile reloads (which replace `user`), so effects that depend on it do not
+  // re-run on every reload: push registration, listeners, the 30 s status check.
+  const roleRef = useRef<Role | null>(null);
+  roleRef.current = user?.role ?? null;
   const reloadMe = useCallback(async () => {
-    if (!user) return null;
-    const m = await fetchMe(user.role);
+    const role = roleRef.current;
+    if (!role) return null;
+    const m = await fetchMe(role);
+    if (roleRef.current !== role) return null; // signed out or switched meanwhile
     setMe(m);
     setUser(m.user);
     return m;
-  }, [user]);
+  }, []);
 
   const loadUnread = useCallback(async () => {
     try {
@@ -174,7 +193,65 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     })();
   }, [reloadMeta, signOutLocal, loadUnread]);
 
-  useLive({ notification: () => setUnread(n => n + 1) }, !!user);
+  // A new notification usually means the profile changed too (verified, membership...): reload it,
+  // so screens like "Verification in progress" move on without reopening the app.
+  const reloadMeQuiet = useCallback(() => {
+    reloadMe().catch(() => {});
+  }, [reloadMe]);
+  useLive(
+    {
+      notification: (n: { title: string; body: string; link: { kind: string; id: string | null } | null }) => {
+        setUnread(c => c + 1);
+        reloadMeQuiet();
+        showNotice(n);
+      },
+      // The live connection was down for a while: catch up.
+      reconnect: () => {
+        reloadMeQuiet();
+        loadUnread();
+      },
+    },
+    !!user,
+  );
+
+  // Back in the app after a while (or after tapping a notification): fresh status, meta and count.
+  const signedIn = !!user;
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', s => {
+      if (s !== 'active') return;
+      reloadMeta();
+      if (signedIn) {
+        reloadMeQuiet();
+        loadUnread();
+      }
+    });
+    return () => sub.remove();
+  }, [signedIn, reloadMeta, reloadMeQuiet, loadUnread]);
+
+  // Pull-to-refresh on any screen also reloads metadata, profile and unread count.
+  useEffect(() => {
+    setAlwaysRefresh(signedIn ? () => Promise.all([reloadMeta(), reloadMe().catch(() => null), loadUnread()]) : null);
+    return () => setAlwaysRefresh(null);
+  }, [signedIn, reloadMeta, reloadMe, loadUnread]);
+
+  const userId = user?.id;
+  const userRole = user?.role;
+  const pushEnabled = prefs.pushEnabled !== false;
+  useEffect(() => {
+    if (!userId) return;
+    if (pushEnabled) registerMobileFcmToken().catch(() => {});
+    return subscribeMobilePush({
+      onForegroundMessage: msg => {
+        loadUnread();
+        reloadMeQuiet();
+        // Android shows nothing while the app is open: show the in-app banner.
+        if (msg.title) showNotice({ title: msg.title, body: msg.body ?? '', link: msg.data.type ? { kind: msg.data.type, id: msg.data.id ?? null } : null });
+      },
+      onNotificationOpen: (data) => {
+        setTimeout(() => navigateToNoticeLink(data, userRole), 250);
+      },
+    });
+  }, [userId, userRole, pushEnabled, loadUnread, reloadMeQuiet]);
 
   const value = useMemo<Ctx>(
     () => ({
@@ -190,6 +267,18 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       },
       seeIntro: () => savePrefs(p => ({ ...p, introSeen: true })),
       chooseRole: r => savePrefs(p => ({ ...p, role: r })),
+      setPushEnabled: async on => {
+        savePrefs(p => ({ ...p, pushEnabled: on }));
+        if (!userId) return;
+        if (on) await registerMobileFcmToken().catch(() => {});
+        else await unregisterMobileFcmToken().catch(() => {});
+      },
+      setWaEnabled: on => {
+        savePrefs(p => ({ ...p, waEnabled: on }));
+        setUser(u => (u ? { ...u, waEnabled: on } : u));
+        if (!userId) return;
+        api('/auth/preferences', { method: 'PATCH', body: { waEnabled: on } }).catch(() => {});
+      },
       login: async (phone, otp) => {
         const role = prefs.role ?? 'client';
         const d = await verifyOtp(phone, role, otp);
@@ -200,13 +289,16 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         return { isNew: d.isNew };
       },
       logout: async () => {
-        await api('/auth/logout', { method: 'POST' }).catch(() => {});
+        const fcmToken = (await unregisterMobileFcmToken().catch(() => null)) || (await getSavedMobileFcmToken());
+        await api('/auth/logout', { method: 'POST', body: fcmToken ? { fcmToken, platform: 'mobile' } : {} }).catch(() => {});
         await clearTokens();
         signOutLocal();
         savePrefs(p => ({ ...p, role: null }));
       },
       deleteAccount: async () => {
         await api('/auth/account', { method: 'DELETE' });
+        // Backend already clears FCM tokens on deletion; clean up local device state only after success.
+        await unregisterMobileFcmToken().catch(() => {});
         await clearTokens();
         signOutLocal();
         savePrefs(p => ({ ...p, role: null }));
@@ -215,7 +307,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       reloadMeta,
       setUnread,
     }),
-    [prefs, ready, user, me, meta, unread, savePrefs, signOutLocal, reloadMe, reloadMeta, loadUnread],
+    [prefs, ready, user, userId, me, meta, unread, savePrefs, signOutLocal, reloadMe, reloadMeta, loadUnread],
   );
 
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;

@@ -7,8 +7,8 @@ import { withTransaction } from '../../config/db.js'
 import { validate } from '../../middleware/validate.js'
 import { requireAdmin, requireUser } from '../../middleware/auth.js'
 import { badRequest, conflict, forbidden, notFound } from '../../utils/errors.js'
-import { created, escapeRegex, ok, pageArgs, pageMeta } from '../../utils/http.js'
-import { toPaise, toRupees } from '../../utils/money.js'
+import { created, escapeRegex, istMonthStart, ok, pageArgs, pageMeta } from '../../utils/http.js'
+import { toPaise, toRupees, twoDp } from '../../utils/money.js'
 import { logger } from '../../utils/logger.js'
 import { gateway } from '../../providers/payments/index.js'
 import { sandbox } from '../../providers/payments/sandbox.js'
@@ -23,7 +23,8 @@ import { Wallet, WalletTransaction } from '../wallet/wallet.models.js'
 import { getWallet, post, txView, walletView } from '../wallet/wallet.service.js'
 import { Payment, PayoutAccount, WebhookEvent, Withdrawal } from './payment.models.js'
 import { notifyUser } from '../notifications/notifications.js'
-import { completeRequest, finalizePaid, markFailed, paymentView, previewServiceBill, refundPayment, startMembershipCheckout, startServiceCheckout, verifyFromClient } from './payment.service.js'
+import { toAdmins } from '../../realtime/io.js'
+import { completeRequest, executeGatewayRefund, finalizePaid, markFailed, nextInvoiceNo, paymentView, previewServiceBill, refundPayment, startMembershipCheckout, startServiceCheckout, verifyFromClient } from './payment.service.js'
 
 const numberParam = z.object({ number: z.string().regex(/^VB-\d{4,9}$/, 'Invalid request number') })
 const payParam = z.object({ pay: z.string().regex(/^PAY-[A-Z0-9]{6,20}$/, 'Invalid payment') })
@@ -121,7 +122,7 @@ export function advocatePaymentRoutes() {
 
   r.get('/wallet', async (req, res) => {
     const [w, tx] = await Promise.all([getWallet(req.auth.id, 'advocate'), WalletTransaction.find({ user: req.auth.id }).sort({ createdAt: -1 }).limit(100)])
-    const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1)
+    const monthStart = istMonthStart()
     const month = await WalletTransaction.aggregate([{ $match: { user: new mongoose.Types.ObjectId(req.auth.id), type: 'earn', createdAt: { $gte: monthStart } } }, { $group: { _id: null, net: { $sum: '$amountPaise' }, n: { $sum: 1 } } }])
     const acct = await PayoutAccount.findOne({ user: req.auth.id }).lean()
     ok(res, { ...walletView(w), month: { earned: toRupees(month[0]?.net ?? 0), cases: month[0]?.n ?? 0 }, account: accountView(acct), tx: tx.map(txView) })
@@ -139,13 +140,18 @@ export function advocatePaymentRoutes() {
           ifsc: z.string().trim().toUpperCase().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, 'Enter a valid IFSC').optional().or(z.literal('')),
           upi: z.string().trim().toLowerCase().regex(/^[a-z0-9.\-_]{2,256}@[a-z]{2,64}$/, 'Enter a valid UPI ID').optional().or(z.literal('')),
         })
-        .refine((b) => b.upi || (b.account && b.ifsc), 'Add a UPI ID, or a bank account number with its IFSC'),
+        .refine((b) => !b.account || b.ifsc, 'Enter the IFSC of the bank account'),
     }),
     async (req, res) => {
       const b = req.valid.body
-      const set = { holder: b.holder, upi: b.upi || '', ifsc: b.ifsc || '' }
-      if (b.account) Object.assign(set, { accountEnc: encrypt(b.account), accountLast4: b.account.slice(-4) })
-      else Object.assign(set, { accountEnc: null, accountLast4: '' })
+      const set = { holder: b.holder, upi: b.upi || '' }
+      if (b.account) Object.assign(set, { accountEnc: encrypt(b.account), accountLast4: b.account.slice(-4), ifsc: b.ifsc })
+      else {
+        // The saved account number is never sent to the app, so leaving it out means "keep it".
+        const saved = await PayoutAccount.findOne({ user: req.auth.id }).select('accountLast4').lean()
+        if (!saved?.accountLast4 && !b.upi) throw badRequest('Add a UPI ID, or a bank account number with its IFSC')
+        if (saved?.accountLast4 && b.ifsc) set.ifsc = b.ifsc
+      }
       ok(res, accountView(await PayoutAccount.findOneAndUpdate({ user: req.auth.id }, { $set: set }, { upsert: true, new: true })))
     },
   )
@@ -156,7 +162,7 @@ export function advocatePaymentRoutes() {
   })
 
   /** Withdraw from the balance. The amount is reserved now; the admin approves and pays it. */
-  r.post('/withdrawals', validate({ body: z.object({ amount: z.number().positive().refine((n) => Math.round(n * 100) === n * 100, 'At most 2 decimal places') }) }), async (req, res) => {
+  r.post('/withdrawals', validate({ body: z.object({ amount: z.number().positive().refine(twoDp, 'At most 2 decimal places') }) }), async (req, res) => {
     const amountPaise = toPaise(req.valid.body.amount)
     const [settings, acct, profile] = await Promise.all([getSettings(), PayoutAccount.findOne({ user: req.auth.id }).lean(), AdvocateProfile.findOne({ user: req.auth.id }).lean()])
     if (profile?.verification?.status !== 'approved') throw forbidden('Your profile is not verified', 'NOT_VERIFIED')
@@ -249,6 +255,28 @@ export function webhookRoutes() {
           if (c.ok) await finalizePaid(p._id, { gatewayPaymentId: ev.paymentId, method: c.method })
           else logger.warn({ payment: p.number, reason: c.reason }, 'Webhook payment not confirmed')
         } else if (ev.kind === 'failed') await markFailed(p._id, ev.reason || 'Payment failed')
+      } else if (p && ['failed', 'expired', 'cancelled'].includes(p.status) && ev.kind === 'paid') {
+        const c = await provider.confirm({ paymentId: ev.paymentId, orderId: ev.orderId, amountPaise: p.amounts.totalPaise })
+        if (c.ok) {
+          const prevStatus = p.status
+          await withTransaction(async (session) => {
+            if (p.amounts.walletPaise === 0) {
+              await Payment.updateOne(
+                { _id: p._id, status: prevStatus },
+                { $set: { status: 'paid', paidAt: new Date(), invoiceNo: await nextInvoiceNo(session), gatewayPaymentId: ev.paymentId, method: c.method, needsAttention: 'Paid at gateway after checkout ' + prevStatus } },
+                { session },
+              )
+            } else {
+              await Payment.updateOne(
+                { _id: p._id, status: prevStatus },
+                { $set: { gatewayPaymentId: ev.paymentId, method: c.method, needsAttention: 'Gateway captured payment after wallet release (checkout ' + prevStatus + ')' } },
+                { session },
+              )
+            }
+          })
+          toAdmins('queue:update', { payment: p.number })
+          logger.warn({ payment: p.number, prevStatus }, 'Late paid webhook captured')
+        }
       }
     }
     res.json({ success: true, data: { received: true } })
@@ -270,13 +298,26 @@ export function adminMoneyRoutes() {
       const pg = pageArgs(q)
       const f = {}
       if (q.status) f.status = q.status
+      else if (q.attention) f.status = { $ne: 'refunded' }
       if (q.purpose) f.purpose = q.purpose
       if (q.attention) f.needsAttention = { $ne: null }
       if (q.q) f.number = new RegExp(escapeRegex(q.q), 'i')
       const [items, total] = await Promise.all([Payment.find(f).sort({ createdAt: -1 }).skip(pg.skip).limit(pg.limit).populate('user', 'name phone role').populate('request', 'number').populate('challanOrder', 'number').populate('gstFiling', 'number').lean(), Payment.countDocuments(f)])
       ok(
         res,
-        items.map((p) => ({ ...paymentView(p), who: p.user?.name || '+91 ' + p.user?.phone, role: p.user?.role, request: p.request?.number ?? p.challanOrder?.number ?? p.gstFiling?.number ?? null, plan: p.planName ?? null, provider: p.provider, needsAttention: p.needsAttention, commission: toRupees(p.payout?.commissionPaise ?? 0), gstOnCommission: toRupees(p.payout?.gstOnCommissionPaise ?? 0), at: p.createdAt })),
+        items.map((p) => ({
+          ...paymentView(p),
+          refund: p.refund?.status ? { status: p.refund.status, at: p.refund.at, error: p.refund.error ?? null } : null,
+          who: p.user?.name || '+91 ' + p.user?.phone,
+          role: p.user?.role,
+          request: p.request?.number ?? p.challanOrder?.number ?? p.gstFiling?.number ?? null,
+          plan: p.planName ?? null,
+          provider: p.provider,
+          needsAttention: p.needsAttention,
+          commission: toRupees(p.payout?.commissionPaise ?? 0),
+          gstOnCommission: toRupees(p.payout?.gstOnCommissionPaise ?? 0),
+          at: p.createdAt,
+        })),
         pageMeta(pg, total),
       )
     },
@@ -287,9 +328,23 @@ export function adminMoneyRoutes() {
     const p = await Payment.findOne({ number: req.valid.params.pay })
     if (!p) throw notFound('Payment')
     if (!p.needsAttention) throw conflict('Refund service payments by resolving the dispute on the request', 'USE_DISPUTE')
+    // A late capture on a closed checkout: its wallet part was already returned when it closed.
+    const walletPaise = p.status === 'paid' ? p.amounts.walletPaise : 0
     const out = await refundPayment(p, { adminId: req.auth.id, reason: req.valid.body.reason })
-    await audit(req, { action: 'payment.refunded', entityType: 'Payment', entityId: p.number, after: { amount: toRupees(p.amounts.totalPaise + p.amounts.walletPaise), reason: req.valid.body.reason } })
+    await audit(req, { action: 'payment.refunded', entityType: 'Payment', entityId: p.number, after: { amount: toRupees(p.amounts.totalPaise + walletPaise), reason: req.valid.body.reason } })
     ok(res, paymentView(out))
+  })
+
+  /** Retry a failed gateway refund on an already-refunded payment record. */
+  r.post('/payments/:pay/retry-refund', requireAdmin('super_admin'), validate({ params: payParam }), async (req, res) => {
+    const p = await Payment.findOne({ number: req.valid.params.pay })
+    if (!p) throw notFound('Payment')
+    if (p.status !== 'refunded' || p.refund?.status !== 'failed' || !p.refund?.gatewayPaise) {
+      throw conflict('Only failed gateway refunds can be retried', 'CANNOT_RETRY')
+    }
+    const out = await executeGatewayRefund(p)
+    await audit(req, { action: 'payment.refund_retried', entityType: 'Payment', entityId: p.number, after: { status: out.refund?.status, error: out.refund?.error ?? null } })
+    ok(res, { ...paymentView(out), refund: out.refund?.status ? { status: out.refund.status, at: out.refund.at, error: out.refund.error ?? null } : null })
   })
 
   /** Disputes: release the payment to the advocate, or refund the client in full. */
@@ -298,7 +353,11 @@ export function adminMoneyRoutes() {
     if (!doc || doc.status !== 'disputed') throw conflict('Only disputed requests can be resolved here', 'NOT_DISPUTED')
     const { outcome, note } = req.valid.body
     if (outcome === 'release') await completeRequest(doc.number, { by: 'admin', fromStatuses: ['disputed'], adminId: req.auth.id, note })
-    else await refundPayment(await Payment.findById(doc.payment), { adminId: req.auth.id, reason: note, requestNumber: doc.number })
+    else {
+      const pay = await Payment.findById(doc.payment)
+      if (!pay) throw notFound('Payment')
+      await refundPayment(pay, { adminId: req.auth.id, reason: note, requestNumber: doc.number })
+    }
     await audit(req, { action: 'dispute.' + (outcome === 'release' ? 'released' : 'refunded'), entityType: 'ServiceRequest', entityId: doc.number, after: { outcome, note } })
     ok(res, { status: outcome === 'release' ? 'completed' : 'refunded' })
   })
@@ -353,7 +412,7 @@ export function adminMoneyRoutes() {
   r.post(
     '/wallets/:id/adjust',
     requireAdmin('super_admin'),
-    validate({ params: z.object({ id: z.string().regex(/^[a-f0-9]{24}$/) }), body: z.object({ amount: z.number().refine((n) => n !== 0 && Math.round(n * 100) === n * 100, 'A non-zero amount with at most 2 decimals'), reason: z.string().trim().min(5).max(300) }) }),
+    validate({ params: z.object({ id: z.string().regex(/^[a-f0-9]{24}$/) }), body: z.object({ amount: z.number().refine((n) => n !== 0 && twoDp(n), 'A non-zero amount with at most 2 decimals'), reason: z.string().trim().min(5).max(300) }) }),
     async (req, res) => {
       const u = await User.findById(req.valid.params.id)
       if (!u) throw notFound('User')
@@ -372,7 +431,7 @@ export function adminMoneyRoutes() {
 
 /** Money figures for the admin dashboard (SOW 15.1: total earnings, commission and GST reports). */
 export async function moneyStats() {
-  const since = new Date(new Date().getFullYear(), new Date().getMonth(), 1)
+  const since = istMonthStart()
   const agg = (match) =>
     Payment.aggregate([
       { $match: match },
@@ -382,7 +441,7 @@ export async function moneyStats() {
     agg({ status: 'paid' }),
     agg({ status: 'paid', paidAt: { $gte: since } }),
     Withdrawal.aggregate([{ $match: { status: { $in: ['requested', 'approved'] } } }, { $group: { _id: null, n: { $sum: 1 }, amount: { $sum: '$amountPaise' } } }]),
-    Payment.countDocuments({ needsAttention: { $ne: null }, status: 'paid' }),
+    Payment.countDocuments({ needsAttention: { $ne: null }, status: { $ne: 'refunded' } }),
     ServiceRequest.countDocuments({ status: 'disputed' }),
   ])
   const sum = (rows) => {

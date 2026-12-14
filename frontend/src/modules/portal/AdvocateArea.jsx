@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { ArrowDownLeft, ArrowUpRight, Briefcase, ChevronRight, Clock, FileCheck, IdCard, Landmark, LayoutDashboard, LogOut, MessageCircle, ShieldCheck, User, Wallet, Headset } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Briefcase, ChevronRight, Clock, FileCheck, FileText, IdCard, Landmark, LayoutDashboard, LogOut, MessageCircle, ShieldCheck, User, Wallet, Headset } from 'lucide-react'
 import { BillRow, Button, Card, CASE_STATUS, Chip, EmptyState, Field, Modal, Note, PageLoader, Pill, SectionTitle, Stat, Timeline, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { categoryOf, DECLINE_REASONS, IMG } from '@/lib/catalog'
@@ -11,6 +11,7 @@ import { ago, dateShort } from '@/lib/format'
 import { PageHead, PortalShell } from './common'
 import LiveChat from './LiveChat'
 import { HelpDesk, NewTicket, Ticket } from './services'
+import { Invoices } from './growth'
 import { Plans } from './AdvocatePortal'
 
 /**
@@ -36,7 +37,7 @@ const STATUS = { ...CASE_STATUS, new: { label: 'New request', tone: 'gold' }, de
 const ratesFor = (meta, category) => ({ commission: meta.categories.find((c) => c.key === category)?.commission ?? meta.rates.commission, gst: meta.rates.gst })
 const pct = (f) => Math.round(f * 10000) / 100 + '%'
 
-export default function AdvocateArea({ me, meta, onLogout, onRefresh }) {
+export default function AdvocateArea({ me, meta, onLogout, onDeleteAccount, onRefresh }) {
   const loc = useLocation()
   const title = NAV.find((n) => (n.end ? loc.pathname === n.to : loc.pathname.startsWith(n.to)))?.label ?? 'Advocate'
   const cases = useCases()
@@ -50,10 +51,11 @@ export default function AdvocateArea({ me, meta, onLogout, onRefresh }) {
         <Route path="cases/:id/quote" element={<SendQuote meta={meta} onChanged={cases.reload} />} />
         <Route path="membership" element={<MembershipCardPage me={me} />} />
         <Route path="wallet" element={<WalletPage />} />
-        <Route path="wallet/withdraw" element={<Withdraw />} />
+        <Route path="wallet/withdraw" element={<Withdraw meta={meta} />} />
         <Route path="wallet/bank" element={<Bank me={me} />} />
         <Route path="membership/plans" element={<Plans me={me} meta={meta} renew onBack={() => window.history.back()} onPaid={onRefresh} />} />
-        <Route path="profile" element={<Profile me={me} meta={meta} onLogout={onLogout} />} />
+        <Route path="invoices" element={<Invoices back="/advocate/profile" />} />
+        <Route path="profile" element={<Profile me={me} meta={meta} onLogout={onLogout} onDeleteAccount={onDeleteAccount} />} />
         <Route path="help" element={<HelpDesk base="/advocate/help" wa={meta.supportWhatsApp} />} />
         <Route path="help/new" element={<NewTicket base="/advocate/help" role="advocate" />} />
         <Route path="help/:id" element={<Ticket base="/advocate/help" />} />
@@ -66,10 +68,13 @@ export default function AdvocateArea({ me, meta, onLogout, onRefresh }) {
 /** All my cases, refreshed live when the admin assigns one or a case changes. */
 function useCases() {
   const [list, setList] = useState(null)
+  const [stats, setStats] = useState(null)
   const [error, setError] = useState('')
   const reload = useCallback(async () => {
     try {
-      setList((await userApi('/advocate/cases?tab=all')).data)
+      const r = await userApi('/advocate/cases?tab=all')
+      setList(r.data)
+      setStats(r.meta ?? null)
       setError('')
     } catch (e) {
       setError(errText(e))
@@ -81,9 +86,9 @@ function useCases() {
   useLive('user', { 'case:new': reload, 'request:update': reload, reconnect: reload })
   const groups = useMemo(() => {
     const l = list ?? []
-    return { new: l.filter((c) => c.status === 'new'), active: l.filter((c) => ACTIVE.includes(c.status)), done: l.filter((c) => ['completed', 'declined'].includes(c.status)) }
+    return { new: l.filter((c) => c.status === 'new'), active: l.filter((c) => ACTIVE.includes(c.status)), done: l.filter((c) => ['completed', 'declined', 'refunded'].includes(c.status)) }
   }, [list])
-  return { list, groups, error, reload }
+  return { list, groups, stats, error, reload }
 }
 
 function ClientAvatar({ size = 38 }) {
@@ -126,7 +131,10 @@ function Dashboard({ me, meta, cases }) {
   const toast = useToast()
   const { w } = useAdvWallet()
   const m = me.membership
-  const { groups } = cases
+  const { groups, stats } = cases
+  const rated = (cases.list ?? []).filter((c) => c.rating)
+  const avgRating = stats?.rating ?? (rated.length ? Number((rated.reduce((s, c) => s + c.rating, 0) / rated.length).toFixed(1)) : null)
+  const ratedCount = stats?.ratedCount ?? rated.length
   const accept = async (id) => {
     try {
       await userApi('/advocate/cases/' + id + '/accept', { method: 'POST' })
@@ -161,8 +169,8 @@ function Dashboard({ me, meta, cases }) {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
         <Stat label="Wallet balance" value={w ? inr(w.balance) : '—'} sub={w?.hold ? inr(w.hold) + ' on hold' : undefined} onClick={() => nav('/advocate/wallet')} />
         <Stat label="Earned this month" value={w ? inr(w.month.earned) : '—'} sub={w ? w.month.cases + ' completed case' + (w.month.cases === 1 ? '' : 's') : undefined} />
-        <Stat label="Active cases" value={String(groups.active.length)} onClick={() => nav('/advocate/cases')} />
-        <Stat label="Rating" value="—" sub="After your first completed case" />
+        <Stat label="Active cases" value={String(stats?.counts?.active ?? groups.active.length)} onClick={() => nav('/advocate/cases')} />
+        <Stat label="Rating" value={avgRating ? avgRating + ' ★' : '—'} sub={ratedCount ? 'From ' + ratedCount + ' rating' + (ratedCount === 1 ? '' : 's') : 'After your first completed case'} />
       </div>
 
       <section className="flex flex-col gap-2.5">
@@ -307,9 +315,8 @@ function CaseDetail({ meta, onChanged }) {
   // Once paid, the payout fixed at payment time; before that, a preview at today's rates.
   const pay = c.payout ? { base: c.payout.net + c.payout.commission + c.payout.gstOnCommission, ...c.payout } : c.quote ? advocatePayout(c.quote.fee, ratesFor(meta, c.category)) : null
   const r = c.payout ? { commission: c.payout.commissionPercent / 100, gst: c.payout.gstPercent / 100 } : ratesFor(meta, c.category)
-  const order = ['new', 'accepted', 'quoted', 'paid', 'done', 'completed']
-  const at = order.indexOf(c.status)
-  const step = (i) => (c.status === 'completed' || i <= at ? 'done' : i === at + 1 ? 'now' : 'todo')
+  const doneTo = { new: 0, accepted: 1, quoted: 2, paid: 3, done: 4, disputed: 3, refunded: 4, completed: 5 }[c.status] ?? 0
+  const step = (i) => (i <= doneTo ? 'done' : i === doneTo + 1 && c.status !== 'refunded' ? 'now' : 'todo')
 
   const act = async (path, body, msg) => {
     setBusy(true)
@@ -376,7 +383,7 @@ function CaseDetail({ meta, onChanged }) {
                   { title: 'Accepted', state: step(1) },
                   { title: 'Quote sent', sub: c.quote ? inr(c.quote.fee) : undefined, state: step(2) },
                   { title: 'Client paid', sub: c.status === 'quoted' ? 'Waiting for the client' : undefined, state: step(3) },
-                  { title: 'Work done', sub: c.status === 'done' ? 'Waiting for the client to confirm' : undefined, state: step(4) },
+                  { title: c.status === 'disputed' ? 'Disputed' : c.status === 'refunded' ? 'Refunded' : 'Work done', sub: c.status === 'done' ? 'Waiting for the client to confirm' : c.status === 'disputed' ? 'Our team is reviewing' : undefined, state: step(4) },
                   { title: 'Paid to wallet', state: step(5) },
                 ]}
               />
@@ -406,7 +413,7 @@ function CaseDetail({ meta, onChanged }) {
             <Card className="p-4 flex flex-col gap-2.5">
               <p className="text-[14px] font-bold">Why are you declining?</p>
               <div className="flex flex-wrap gap-2">
-                {DECLINE_REASONS.map((x) => (
+                {(meta?.declineReasons?.length ? meta.declineReasons : DECLINE_REASONS).map((x) => (
                   <Chip key={x} onClick={() => !busy && act('/decline', { reason: x }, 'Declined. It went back to our team.')}>
                     {x}
                   </Chip>
@@ -601,8 +608,11 @@ function useAdvWallet() {
 
 const TX_FILTERS = [
   ['all', 'All', null],
-  ['earn', 'Earnings', ['earn', 'hold', 'hold_release']],
-  ['withdraw', 'Withdrawals', ['withdraw', 'withdraw_reversal']],
+  ['earn', 'Earnings', (t) => t.type === 'earn'],
+  // A hold row stays in the ledger after it ends; only the ones still held count here.
+  ['hold', 'On hold', (t) => t.type === 'hold' && (!t.status || t.status === 'On hold')],
+  ['withdraw', 'Withdrawals', (t) => ['withdraw', 'withdraw_reversal'].includes(t.type)],
+  ['adjustment', 'Adjustments', (t) => t.type === 'adjustment'],
 ]
 
 /* ---------------- wallet (app: AdvWallet) ---------------- */
@@ -623,8 +633,8 @@ function WalletPage() {
       </Card>
     )
   if (!w) return <PageLoader />
-  const types = TX_FILTERS.find((x) => x[0] === f)[2]
-  const rows = w.tx.filter((t) => !types || types.includes(t.type))
+  const match = TX_FILTERS.find((x) => x[0] === f)[2]
+  const rows = match ? w.tx.filter(match) : w.tx
   const dest = w.account ? w.account.upi || 'Bank ••' + w.account.accountLast4 : null
   return (
     <div className="flex flex-col gap-4 max-w-2xl">
@@ -655,7 +665,7 @@ function WalletPage() {
         </div>
         <Button disabled={!!dest && w.balance <= 0} onClick={() => nav(dest ? '/advocate/wallet/withdraw' : '/advocate/wallet/bank')}>{dest ? 'Withdraw to ' + dest : 'Add bank to withdraw'}</Button>
       </div>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         {TX_FILTERS.map(([k, l]) => (
           <Chip key={k} active={f === k} onClick={() => setF(k)}>
             {l}
@@ -700,7 +710,7 @@ function WalletPage() {
 
 /* ---------------- withdraw (app: Withdraw) ---------------- */
 
-function Withdraw() {
+function Withdraw({ meta }) {
   const nav = useNavigate()
   const toast = useToast()
   const { w } = useAdvWallet()
@@ -708,9 +718,10 @@ function Withdraw() {
   const [busy, setBusy] = useState(false)
   if (!w) return <PageLoader />
   if (!w.account) return <Navigate to="/advocate/wallet/bank" replace />
-  const value = amt ?? String(Math.floor(w.balance))
+  const minW = meta?.minWithdrawal ?? null
+  const value = amt ?? String(w.balance)
   const n = Number(value) || 0
-  const ok = n > 0 && n <= w.balance
+  const ok = n > 0 && n <= w.balance && (!minW || n >= minW)
   const submit = async () => {
     setBusy(true)
     try {
@@ -725,16 +736,26 @@ function Withdraw() {
   return (
     <div className="flex flex-col gap-4 max-w-xl">
       <PageHead title="Withdraw" back />
-      <Field label="Amount (₹)" prefix="₹" inputMode="numeric" value={value} onChange={(e) => setAmt(e.target.value.replace(/\D/g, '').slice(0, 7))} hint={'Available: ' + inr(w.balance)} />
+      <Field
+        label="Amount (₹)"
+        prefix="₹"
+        inputMode="decimal"
+        value={value}
+        onChange={(e) => {
+          const v = e.target.value
+          if (v === '' || /^\d{0,7}(\.\d{0,2})?$/.test(v)) setAmt(v)
+        }}
+        hint={'Available: ' + inr(w.balance) + (minW ? ' · minimum ' + inr(minW) : '')}
+      />
       <div className="flex flex-wrap gap-2">
-        {[1000, 5000, 10000]
-          .filter((v) => v <= w.balance)
+        {(meta?.withdrawalAmounts ?? [])
+          .filter((v) => v <= w.balance && (!minW || v >= minW))
           .map((v) => (
             <Chip key={v} onClick={() => setAmt(String(v))}>
               {inr(v)}
             </Chip>
           ))}
-        <Chip onClick={() => setAmt(String(Math.floor(w.balance)))}>All</Chip>
+        <Chip onClick={() => setAmt(String(w.balance))}>All</Chip>
       </div>
       <Link to="/advocate/wallet/bank" className="card flex items-center gap-3 px-4 py-3.5">
         <Landmark className="size-5 text-muted" />
@@ -769,13 +790,16 @@ function Bank({ me }) {
       .catch(() => setCur(null))
   }, [me.user.name])
   if (cur === undefined) return <PageLoader />
-  const bankOk = f.account.length >= 9 && /^[A-Z]{4}0[A-Z0-9]{6}$/.test(f.ifsc)
-  const upiOk = /^[\w.-]+@[\w]+$/.test(f.upi)
+  const saved = !!cur?.accountLast4
+  // The account number is never sent back to the browser: left empty, the saved one is kept.
+  const bankOk = (f.account ? f.account.length >= 9 : saved) && /^[A-Z]{4}0[A-Z0-9]{6}$/.test(f.ifsc)
+  const bankEmpty = !f.account && !f.ifsc
+  const upiOk = /^[a-z0-9.\-_]{2,256}@[a-z]{2,64}$/.test(f.upi)
+  const ok = f.holder.trim().length >= 2 && (bankOk || upiOk) && (bankOk || bankEmpty) && (upiOk || !f.upi)
   const save = async () => {
     setBusy(true)
     try {
-      // The saved account number is never sent back to the browser, so changing details means entering it again.
-      await userApi('/advocate/payout-account', { method: 'PUT', body: { holder: f.holder.trim(), upi: upiOk ? f.upi : '', ifsc: bankOk ? f.ifsc : '', account: bankOk ? f.account : '' } })
+      await userApi('/advocate/payout-account', { method: 'PUT', body: { holder: f.holder.trim(), upi: f.upi, ifsc: f.ifsc, account: f.account } })
       toast('Saved', 'green')
       nav(-1)
     } catch (e) {
@@ -787,20 +811,33 @@ function Bank({ me }) {
     <div className="flex flex-col gap-4 max-w-xl">
       <PageHead title="Bank and UPI" back />
       <Field label="Account holder name" value={f.holder} onChange={(e) => setF({ ...f, holder: e.target.value })} maxLength={80} />
-      <Field label="Account number" inputMode="numeric" value={f.account} onChange={(e) => setF({ ...f, account: e.target.value.replace(/\D/g, '').slice(0, 18) })} placeholder={cur?.accountLast4 ? 'Saved ••' + cur.accountLast4 + ' · enter again to keep or change' : ''} />
+      <Field label="Account number" inputMode="numeric" value={f.account} onChange={(e) => setF({ ...f, account: e.target.value.replace(/\D/g, '').slice(0, 18) })} placeholder={cur?.accountLast4 ? 'Saved ••' + cur.accountLast4 + ' · leave empty to keep it' : ''} />
       <Field label="IFSC" value={f.ifsc} onChange={(e) => setF({ ...f, ifsc: e.target.value.toUpperCase().slice(0, 11) })} placeholder="e.g. HDFC0001234" />
       <p className="text-center text-[13px] font-bold text-muted">or</p>
       <Field label="UPI ID" value={f.upi} onChange={(e) => setF({ ...f, upi: e.target.value.trim().toLowerCase() })} placeholder="name@bank" />
       <Note icon={ShieldCheck}>The account must be in your name. Our team checks it before the first payout. The account number is stored encrypted.</Note>
-      <Button size="lg" loading={busy} disabled={!f.holder.trim() || !(bankOk || upiOk)} onClick={save}>
+      <Button size="lg" loading={busy} disabled={!ok} onClick={save}>
         Save
       </Button>
     </div>
   )
 }
 
-function Profile({ me, meta, onLogout }) {
+function Profile({ me, meta, onLogout, onDeleteAccount }) {
   const nav = useNavigate()
+  const toast = useToast()
+  const [showPractice, setShowPractice] = useState(false)
+  const [confirmDel, setConfirmDel] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const removeAccount = async () => {
+    setDeleting(true)
+    try {
+      await onDeleteAccount()
+    } catch (e) {
+      toast(errText(e), 'red')
+      setDeleting(false)
+    }
+  }
   const row = (Icon, title, sub, onClick) => (
     <button onClick={onClick} className="w-full flex items-center gap-3 px-4 py-3.5 border-t border-line-soft first:border-0 text-left hover:bg-page">
       <Icon className="size-5 text-muted" />
@@ -827,31 +864,63 @@ function Profile({ me, meta, onLogout }) {
       </Card>
       <Card className="overflow-hidden">
         {row(IdCard, 'Membership card', me.membership.planName + ' · ' + me.membership.memberId, () => nav('/advocate/membership'))}
-        {row(FileCheck, 'My documents', 'All approved', () => nav('/advocate/profile?docs=1'))}
-        {row(Briefcase, 'Practice details', me.practice.map((k) => catOf(meta, k).short).join(', '), () => nav('/advocate/profile?docs=1'))}
-        {row(MessageCircle, 'Help and support', undefined, () => nav('/help'))}
+        {row(FileText, 'My invoices', 'GST invoices for memberships', () => nav('/advocate/invoices'))}
+        {row(FileCheck, 'My documents', me.documents.every((d) => d.status === 'approved') ? 'All approved' : 'View verification status', () => document.getElementById('adv-docs')?.scrollIntoView({ behavior: 'smooth' }))}
+        {row(Briefcase, 'Practice details', me.practice.map((k) => catOf(meta, k).short).join(', '), () => setShowPractice((v) => !v))}
+        {row(MessageCircle, 'Help and support', 'Write to the Vakeel Bhai team', () => nav('/advocate/help'))}
       </Card>
+      {showPractice ? (
+        <Card className="p-4 flex flex-col gap-2">
+          <p className="text-[14px] font-bold">Practice details</p>
+          <BillRow label="Practice areas" value={me.practice.map((k) => catOf(meta, k).short).join(', ')} />
+          <BillRow label="Experience" value={me.experienceYears != null ? me.experienceYears + ' years' : '—'} />
+          <BillRow label="Courts" value={me.courts || '—'} />
+          <BillRow label="District" value={me.district || '—'} />
+          <BillRow label="Enrolment no." value={me.enrolmentNumber || '—'} />
+        </Card>
+      ) : null}
       <DocsList me={me} />
-      <Button variant="danger" icon={LogOut} onClick={onLogout}>
-        Log out
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="line" onClick={() => setConfirmDel(true)}>
+          Delete account
+        </Button>
+        <Button variant="danger" icon={LogOut} onClick={onLogout}>
+          Log out
+        </Button>
+      </div>
+      <Modal
+        open={confirmDel}
+        onClose={() => !deleting && setConfirmDel(false)}
+        title="Delete your account?"
+        footer={
+          <Button variant="danger" loading={deleting} onClick={removeAccount}>
+            Delete my account
+          </Button>
+        }>
+        <p className="text-[14px] text-text-2">This erases your name and email and logs you out everywhere. Payment and case records are kept as the law requires. It cannot be undone.</p>
+      </Modal>
     </div>
   )
 }
 
+const DOC_TONE = { approved: ['Approved', 'green'], rejected: ['Needs re-upload', 'red'], uploaded: ['Under review', 'blue'], missing: ['Missing', 'neutral'] }
+
 function DocsList({ me }) {
   return (
-    <Card className="px-4 py-1">
+    <Card id="adv-docs" className="px-4 py-1">
       <p className="py-2.5 text-[14px] font-bold">My documents</p>
-      {me.documents.map((d) => (
-        <div key={d.key} className="flex items-center gap-3 py-2.5 border-t border-line-soft">
-          <SecureImage load={userFileUrl} path={'/advocate/documents/' + d.key + '/file'} version={d.version} alt="" className="size-10 rounded-lg object-cover bg-surface-2" />
-          <span className="flex-1 text-[13px] font-semibold">{d.title}</span>
-          <Pill tone="green" dot={false}>
-            Approved
-          </Pill>
-        </div>
-      ))}
+      {me.documents.map((d) => {
+        const [label, tone] = DOC_TONE[d.status] ?? [d.status || 'Uploaded', 'neutral']
+        return (
+          <div key={d.key} className="flex items-center gap-3 py-2.5 border-t border-line-soft">
+            <SecureImage load={userFileUrl} path={'/advocate/documents/' + d.key + '/file'} version={d.version} alt="" className="size-10 rounded-lg object-cover bg-surface-2" />
+            <span className="flex-1 text-[13px] font-semibold">{d.title}</span>
+            <Pill tone={tone} dot={false}>
+              {label}
+            </Pill>
+          </div>
+        )
+      })}
     </Card>
   )
 }

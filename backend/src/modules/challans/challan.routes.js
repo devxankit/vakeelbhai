@@ -59,8 +59,8 @@ export function clientChallanRoutes() {
   })
 
   r.get('/challans/orders', async (req, res) => {
-    const list = await ChallanOrder.find({ user: req.auth.id, status: { $ne: 'cancelled' } }).sort({ createdAt: -1 }).limit(100).lean()
-    ok(res, list.filter((o) => o.status !== 'awaiting_payment').map(orderView))
+    const list = await ChallanOrder.find({ user: req.auth.id, status: { $nin: ['cancelled', 'awaiting_payment'] } }).sort({ createdAt: -1 }).limit(100).lean()
+    ok(res, list.map(orderView))
   })
 
   r.get('/challans/orders/:number', validate({ params: orderParam }), async (req, res) => {
@@ -86,8 +86,9 @@ export function adminChallanRoutes() {
       const pg = pageArgs({ ...q, limit: 25 })
       const f = q.status === 'all' ? { status: { $in: ['processing', 'completed', 'refunded'] } } : { status: q.status }
       if (q.q) {
-        const re = new RegExp(escapeRegex(normalisePlate(q.q)), 'i')
-        f.$or = [{ number: new RegExp(escapeRegex(q.q), 'i') }, { 'vehicle.plate': re }, { 'items.challanNo': re }]
+        const rawRe = new RegExp(escapeRegex(q.q), 'i')
+        const plateRe = new RegExp(escapeRegex(normalisePlate(q.q)), 'i')
+        f.$or = [{ number: rawRe }, { 'vehicle.plate': plateRe }, { 'items.challanNo': rawRe }]
       }
       // Waiting orders: the closest deadline first.
       const sort = q.status === 'processing' ? { dueBy: 1 } : { updatedAt: -1 }

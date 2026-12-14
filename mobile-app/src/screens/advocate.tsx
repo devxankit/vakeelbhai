@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { Alert, Image, ScrollView, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Image, ScrollView, View } from 'react-native';
+import { toast, confirm } from '../components/feedback';
 import {
   ArrowLeft,
   ArrowDownLeft,
@@ -25,6 +26,7 @@ import {
   ShieldCheck,
   TriangleAlert,
   User,
+  X,
 } from 'lucide-react-native';
 import T from '../components/T';
 import { AppBar, BillRow, Body, BottomBar, Button, Card, Chip, Select, Divider, EmptyState, Field, IconBtn, InkHeader, ListRow, Note, Pill, Radio, SectionHeader, Tap, Timeline, useBarStyle } from '../components/ui';
@@ -32,13 +34,14 @@ import { CASE_STATUS, Emblem, MembershipCard } from '../components/brand';
 import { CategoryArt } from '../components/art';
 import { LoadError, Loading, SecureImage, usePay } from '../components/data';
 import { colors, categoryTone } from '../theme';
-import { categoryOf, DISTRICTS, DOC_STEPS, STATES } from '../data/catalog';
+import { categoryOf, DISTRICTS, DOC_STEPS, STATES, withValue } from '../data/catalog';
 import { AdvocateMe, CaseStatus, useAdvocateMe, useApp } from '../store/AppStore';
 import { advocateRoute } from '../navigation/routes';
 import { api, errText, photoForm } from '../api/client';
 import { useApi } from '../api/hooks';
 import { useLive } from '../api/live';
 import { advocatePayout, inr } from '../utils/money';
+import { APP_VERSION } from '../utils/version';
 import { ago, dateShort, greeting, phonePretty } from '../utils/format';
 import { choosePhoto, openWhatsApp, takePhoto } from '../utils/media';
 import { resetTo } from './auth';
@@ -115,7 +118,7 @@ function goNext(navigation: any, me: AdvocateMe | null) {
 /* ---------- 1. personal details ---------- */
 
 export function AdvDetails({ navigation }: P) {
-  const { reloadMe } = useApp();
+  const { reloadMe, meta } = useApp();
   const a = useAdvocateMe();
   const [name, setName] = useState(a?.user.name ?? '');
   const [email, setEmail] = useState(a?.user.email ?? '');
@@ -127,7 +130,7 @@ export function AdvDetails({ navigation }: P) {
   const [busy, setBusy] = useState(false);
   const locked = a?.verification.status !== 'draft';
   const hasPhoto = !!a?.hasPhoto || !!photo;
-  const ok = name.trim().length >= 3 && /\S+@\S+\.\S+/.test(email) && address.trim().length >= 5 && hasPhoto;
+  const ok = name.trim().replace(/^adv\.?\s*/i, '').length >= 2 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) && address.trim().length >= 5 && hasPhoto;
 
   const upload = async (u: string | null) => {
     if (!u) return;
@@ -138,7 +141,7 @@ export function AdvDetails({ navigation }: P) {
       await reloadMe();
     } catch (e) {
       setPhoto(null);
-      Alert.alert(tr('Photo not saved'), errText(e));
+      toast.error(tr('Photo not saved'), errText(e));
     }
   };
 
@@ -150,7 +153,7 @@ export function AdvDetails({ navigation }: P) {
       if (me && !me.practice.length) navigation.navigate('AdvPractice');
       else goNext(navigation, me);
     } catch (e) {
-      Alert.alert(tr('Could not save'), errText(e));
+      toast.error(tr('Could not save'), errText(e));
     } finally {
       setBusy(false);
     }
@@ -190,8 +193,8 @@ export function AdvDetails({ navigation }: P) {
         <Field label="Full name" value={name} onChangeText={setName} placeholder="e.g. Rohan Malhotra" />
         <Field label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" placeholder="name@example.com" />
         <Field label="Address" value={address} onChangeText={setAddress} placeholder="Chamber or office address" />
-        <Select label="State" value={state} options={STATES.includes(state) ? STATES : [state, ...STATES]} onChange={setState} placeholder="Choose your state" />
-        <Select label="District" value={district} options={DISTRICTS.includes(district) ? DISTRICTS : [district, ...DISTRICTS]} onChange={setDistrict} placeholder="Choose your district" />
+        <Select label="State" value={state} options={withValue(meta?.states ?? STATES, state)} onChange={setState} placeholder="Choose your state" />
+        <Select label="District" value={district} options={withValue(meta?.districts ?? DISTRICTS, district)} onChange={setDistrict} placeholder="Choose your district" />
         <T size={12} color={colors.muted} raw>
           {tr('Mobile') + ': +91 ' + phonePretty(a?.user.phone ?? '')}
         </T>
@@ -226,14 +229,18 @@ export function AdvPractice({ navigation }: P) {
       await api('/advocate/profile', { method: 'PATCH', body: { practice, experienceYears: Number(years), courts: courts.trim(), enrolmentNumber: enrol.trim() } });
       goNext(navigation, (await reloadMe()) as AdvocateMe | null);
     } catch (e) {
-      Alert.alert(tr('Could not save'), errText(e));
+      toast.error(tr('Could not save'), errText(e));
     } finally {
       setBusy(false);
     }
   };
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <StepHeader step={2} title="Your practice" sub="We send you requests from these areas only" onBack={navigation.canGoBack() ? () => navigation.goBack() : () => navigation.replace('AdvDetails')} />
+      {a?.verification.status === 'approved' ? (
+        <AppBar title="Practice details" onBack={() => navigation.goBack()} />
+      ) : (
+        <StepHeader step={2} title="Your practice" sub="We send you requests from these areas only" onBack={navigation.canGoBack() ? () => navigation.goBack() : () => navigation.replace('AdvDetails')} />
+      )}
       <Body>
         {locked ? <Note tone="neutral">Your practice details are with our verification team. To change them, contact support.</Note> : null}
         <T w="semibold" size={13} color={colors.text2}>
@@ -295,7 +302,7 @@ export function AdvDoc({ navigation, route }: P) {
       else if (i < DOC_STEPS.length - 1) navigation.push('AdvDoc', { i: i + 1 });
       else navigation.navigate('AdvReview');
     } catch (e) {
-      Alert.alert(tr('Document not saved'), errText(e));
+      toast.error(tr('Document not saved'), errText(e));
     } finally {
       setBusy(false);
     }
@@ -307,7 +314,16 @@ export function AdvDoc({ navigation, route }: P) {
       <Body>
         <View style={{ height: 280, borderRadius: 16, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
           {uri ? (
-            <Image source={{ uri }} style={{ width: '100%', height: '100%' }} resizeMode="contain" />
+            <>
+              <Image source={{ uri }} style={{ width: '100%', height: '100%' }} resizeMode="contain" />
+              <Tap
+                onPress={() => setUri(null)}
+                accessibilityLabel={tr('Remove this photo')}
+                hitSlop={8}
+                style={{ position: 'absolute', top: 10, right: 10, width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.65)', alignItems: 'center', justifyContent: 'center' }}>
+                <X size={19} color={colors.white} />
+              </Tap>
+            </>
           ) : has ? (
             <SecureImage path={docPath(d.key)} version={server?.version} fallback="image" resizeMode="contain" style={{ width: '100%', height: '100%' }} />
           ) : (
@@ -351,7 +367,13 @@ export function AdvDoc({ navigation, route }: P) {
         {has ? (
           <>
             <Button title={retake ? 'Send this photo' : i < DOC_STEPS.length - 1 ? 'Use this photo' : 'Review and submit'} loading={busy} onPress={next} />
-            <Button title="Retake" variant="line" icon={RotateCcw} onPress={async () => { const u = await takePhoto(); if (u) setUri(u); }} />
+            {/* Change the photo: camera or gallery. Locked once the team is verifying. */}
+            {uri || a?.verification.status === 'draft' ? (
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <Button title="Retake" variant="line" icon={RotateCcw} style={{ flex: 1 }} onPress={async () => { const u = await takePhoto(); if (u) setUri(u); }} />
+                <Button title="Gallery" variant="line" icon={ImageIcon} style={{ flex: 1 }} onPress={async () => { const u = await choosePhoto(); if (u) setUri(u); }} />
+              </View>
+            ) : null}
           </>
         ) : (
           <>
@@ -380,7 +402,7 @@ export function AdvReview({ navigation }: P) {
       resetTo(navigation, { name: 'AdvStatus' });
     } catch (e) {
       setBusy(false);
-      Alert.alert(tr('Could not submit'), errText(e));
+      toast.error(tr('Could not submit'), errText(e));
     }
   };
   return (
@@ -434,6 +456,10 @@ export function AdvReview({ navigation }: P) {
           <T size={12} color={colors.muted} center raw>
             {tr('{n} documents still missing', { n: missing.length })}
           </T>
+        ) : a.missing.length ? (
+          <T size={12} color={colors.muted} center raw>
+            {tr('Complete your profile details first')}
+          </T>
         ) : null}
       </BottomBar>
     </View>
@@ -452,6 +478,15 @@ export function AdvStatus({ navigation }: P) {
     // Once, on open; notifications refresh it after that.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // While the team is reviewing, also check every 30 s: the decision shows even if the live
+  // connection dropped (the screen can also be pulled down to refresh).
+  const waiting = a?.verification.status === 'pending';
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setInterval(() => reloadMe().catch(() => {}), 30000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting]);
   if (!a) return null;
   const v = a.verification.status;
   const re = v === 'reupload';
@@ -566,7 +601,7 @@ export function Plans({ navigation, route }: P) {
       if (renewing) navigation.goBack();
       else goNext(navigation, me);
     } catch (e: any) {
-      if (e?.code !== 'CANCELLED') Alert.alert(tr('Payment not completed'), errText(e));
+      if (e?.code !== 'CANCELLED') toast.error(tr('Payment not completed'), errText(e));
     } finally {
       setPaying(false);
     }
@@ -708,14 +743,21 @@ export function AdvDashboard({ navigation }: P) {
   useLang();
   const cases = useApi<Case[]>('/advocate/cases?tab=all');
   const wallet = useApi<WalletView>('/advocate/wallet');
-  useLive({ 'case:new': cases.reload, 'request:update': () => { cases.reload(); wallet.reload(); }, reconnect: cases.reload });
+  useLive({
+    'case:new': cases.reload,
+    'request:update': () => { cases.reload(); wallet.reload(); },
+    notification: (n: any) => n?.link?.kind === 'wallet' && wallet.reload(),
+    reconnect: () => { cases.reload(); wallet.reload(); },
+  });
   const [accepting, setAccepting] = useState('');
   if (!a) return null;
   const all = cases.data ?? [];
   const fresh = all.filter(c => c.status === 'new');
   const active = all.filter(c => ['accepted', 'quoted', 'paid', 'done', 'disputed'].includes(c.status));
   const rated = all.filter(c => c.rating);
-  const rating = rated.length ? rated.reduce((x, c) => x + (c.rating ?? 0), 0) / rated.length : 0;
+  const localRating = rated.length ? rated.reduce((x, c) => x + (c.rating ?? 0), 0) / rated.length : 0;
+  const avgRating: number | null = cases.meta?.rating ?? (localRating || null);
+  const activeCount = cases.meta?.counts?.active ?? active.length;
   const m = a.membership;
   const accept = async (id: string) => {
     setAccepting(id);
@@ -724,7 +766,7 @@ export function AdvDashboard({ navigation }: P) {
       navigation.navigate('CaseDetail', { id });
       cases.reload();
     } catch (e) {
-      Alert.alert(tr('Could not accept'), errText(e));
+      toast.error(tr('Could not accept'), errText(e));
     } finally {
       setAccepting('');
     }
@@ -764,8 +806,8 @@ export function AdvDashboard({ navigation }: P) {
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
             <Stat label="Wallet balance" value={wallet.data ? inr(wallet.data.balance) : '…'} onPress={() => navigation.navigate('AdvWallet')} />
             <Stat label="Earned this month" value={wallet.data ? inr(wallet.data.month.earned) : '…'} />
-            <Stat label="Active cases" value={cases.data ? String(active.length) : '…'} onPress={() => navigation.navigate('Cases')} />
-            <Stat label="Rating" value={rating ? rating.toFixed(1) : '—'} />
+            <Stat label="Active cases" value={cases.data ? String(activeCount) : '…'} onPress={() => navigation.navigate('Cases')} />
+            <Stat label="Rating" value={avgRating ? avgRating.toFixed(1) : '—'} />
           </View>
 
           <View style={{ gap: 10 }}>
@@ -909,7 +951,7 @@ export function CaseDetail({ navigation, route }: P) {
       await api('/advocate/cases/' + id + path, { method: 'POST', body: body ?? {} });
       reload();
     } catch (e) {
-      Alert.alert(tr('Could not update'), errText(e));
+      toast.error(tr('Could not update'), errText(e));
     } finally {
       setBusy(false);
     }
@@ -930,11 +972,13 @@ export function CaseDetail({ navigation, route }: P) {
     );
   const st = CASE_STATUS[c.status];
   const cat = categoryOf(c.category, meta);
-  const rates = meta?.rates;
+  const rates = {
+    commission: meta?.categories.find(x => x.key === c.category)?.commission ?? meta?.rates.commission ?? 0.2,
+    gst: meta?.rates.gst ?? 0.18,
+  };
   const est = c.quote ? advocatePayout(c.quote.fee, rates) : null;
-  const order = ['new', 'accepted', 'quoted', 'paid', 'done', 'completed'];
-  const at = c.status === 'disputed' ? 4 : order.indexOf(c.status);
-  const step = (i: number) => (c.status === 'completed' || i <= at ? 'done' : i === at + 1 ? 'now' : 'todo') as 'done' | 'now' | 'todo';
+  const doneTo = ({ new: 0, accepted: 1, quoted: 2, paid: 3, done: 4, disputed: 3, completed: 5 } as Record<string, number>)[c.status] ?? 0;
+  const step = (i: number) => (i <= doneTo ? 'done' : i === doneTo + 1 ? 'now' : 'todo') as 'done' | 'now' | 'todo';
   const chat = () => navigation.navigate('Chat', { id: c.id, side: 'advocate' });
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -996,6 +1040,7 @@ export function CaseDetail({ navigation, route }: P) {
             </T>
             {c.payout ? (
               <>
+                <BillRow label="Fee quoted" value={inr(c.payout.net + c.payout.commission + c.payout.gstOnCommission)} />
                 <BillRow label={tr('Platform commission') + ' (' + c.payout.commissionPercent + '%)'} value={'−' + inr(c.payout.commission)} raw />
                 <BillRow label={tr('GST on commission') + ' (' + c.payout.gstPercent + '%)'} value={'−' + inr(c.payout.gstOnCommission)} raw />
                 <Divider />
@@ -1004,8 +1049,8 @@ export function CaseDetail({ navigation, route }: P) {
             ) : est ? (
               <>
                 <BillRow label="Fee quoted" value={inr(est.base)} />
-                <BillRow label="Platform commission" value={'−' + inr(est.commission)} />
-                <BillRow label="GST on commission" value={'−' + inr(est.gstOnCommission)} />
+                <BillRow label={tr('Platform commission') + ' (' + Math.round(rates.commission * 10000) / 100 + '%)'} value={'−' + inr(est.commission)} raw />
+                <BillRow label={tr('GST on commission') + ' (' + Math.round(rates.gst * 10000) / 100 + '%)'} value={'−' + inr(est.gstOnCommission)} raw />
                 <Divider />
                 <BillRow label="You will receive (estimate)" value={inr(est.net)} strong />
               </>
@@ -1019,7 +1064,7 @@ export function CaseDetail({ navigation, route }: P) {
               Why are you declining?
             </T>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {DECLINE.map(r => (
+              {(meta?.declineReasons?.length ? meta.declineReasons : DECLINE).map(r => (
                 <Chip
                   key={r}
                   label={r}
@@ -1039,9 +1084,9 @@ export function CaseDetail({ navigation, route }: P) {
             <Button title="Accept request" style={{ flex: 1 }} loading={busy} onPress={() => act('/accept')} />
             <Button title="Decline" variant="line" onPress={() => setDeclining(!declining)} />
           </View>
-        ) : c.status === 'accepted' ? (
+        ) : c.status === 'accepted' || c.status === 'quoted' ? (
           <View style={{ flexDirection: 'row', gap: 10 }}>
-            <Button title="Send quote" style={{ flex: 1 }} onPress={() => navigation.navigate('SendQuote', { id: c.id })} />
+            <Button title={c.status === 'quoted' ? 'Send new quote' : 'Send quote'} style={{ flex: 1 }} onPress={() => navigation.navigate('SendQuote', { id: c.id })} />
             <Button title="Chat" variant="line" icon={MessageCircle} onPress={chat} />
           </View>
         ) : c.status === 'paid' ? (
@@ -1051,10 +1096,9 @@ export function CaseDetail({ navigation, route }: P) {
               style={{ flex: 1 }}
               loading={busy}
               onPress={() =>
-                Alert.alert(tr('Mark as done?'), tr('The client will be asked to confirm. Payment is released after they confirm.'), [
-                  { text: tr('Cancel'), style: 'cancel' },
-                  { text: tr('Mark as done'), onPress: () => act('/done') },
-                ])
+                confirm({ title: tr('Mark as done?'), body: tr('The client will be asked to confirm. Payment is released after they confirm.'), ok: tr('Mark as done') }).then(yes => {
+                  if (yes) act('/done');
+                })
               }
             />
             <Button title="Chat" variant="line" icon={MessageCircle} onPress={chat} />
@@ -1083,7 +1127,11 @@ export function SendQuote({ navigation, route }: P) {
     }
   }, [c?.quote]);
   const n = Number(fee) || 0;
-  const pay = advocatePayout(n, meta?.rates);
+  const rates = {
+    commission: (c && meta?.categories.find(x => x.key === c.category)?.commission) ?? meta?.rates.commission ?? 0.2,
+    gst: meta?.rates.gst ?? 0.18,
+  };
+  const pay = advocatePayout(n, rates);
   const send = async () => {
     setBusy(true);
     try {
@@ -1091,7 +1139,7 @@ export function SendQuote({ navigation, route }: P) {
       navigation.replace('Chat', { id, side: 'advocate' });
     } catch (e) {
       setBusy(false);
-      Alert.alert(tr('Quote not sent'), errText(e));
+      toast.error(tr('Quote not sent'), errText(e));
     }
   };
   return (
@@ -1105,12 +1153,12 @@ export function SendQuote({ navigation, route }: P) {
             What you will receive
           </T>
           <BillRow label="Client pays (before GST)" value={inr(pay.base)} />
-          <BillRow label={tr('Platform commission') + ' (' + Math.round((meta?.rates.commission ?? 0.2) * 100) + '%)'} value={'−' + inr(pay.commission)} raw />
-          <BillRow label={tr('GST on commission') + ' (' + Math.round((meta?.rates.gst ?? 0.18) * 100) + '%)'} value={'−' + inr(pay.gstOnCommission)} raw />
+          <BillRow label={tr('Platform commission') + ' (' + Math.round(rates.commission * 10000) / 100 + '%)'} value={'−' + inr(pay.commission)} raw />
+          <BillRow label={tr('GST on commission') + ' (' + Math.round(rates.gst * 10000) / 100 + '%)'} value={'−' + inr(pay.gstOnCommission)} raw />
           <Divider />
           <BillRow label="You receive" value={inr(pay.net)} strong />
         </Card>
-        <Note tone="neutral">The quote is valid for {String(meta?.quoteValidityDays ?? 7)} days. Some practice areas have their own commission rate; the exact amount is fixed when the client pays.</Note>
+        <Note tone="neutral">The quote is valid for {String(meta?.quoteValidityDays ?? 7)} days. Exact commission and GST are fixed when the client pays.</Note>
       </Body>
       <BottomBar>
         <Button title="Send quote in chat" disabled={n < 100 || scope.trim().length < 10} loading={busy} onPress={send} />
@@ -1124,7 +1172,7 @@ export function SendQuote({ navigation, route }: P) {
 export function AdvWallet({ navigation }: P) {
   useLang();
   const w = useApi<WalletView>('/advocate/wallet');
-  const [f, setF] = useState<'all' | 'earn' | 'hold' | 'withdraw'>('all');
+  const [f, setF] = useState<'all' | 'earn' | 'hold' | 'withdraw' | 'adjustment'>('all');
   const [open, setOpen] = useState<string | null>(null);
   // Withdrawal paid / returned and admin adjustments arrive as a wallet notification.
   useLive({ 'request:update': w.reload, notification: n => n?.link?.kind === 'wallet' && w.reload(), reconnect: w.reload });
@@ -1174,20 +1222,29 @@ export function AdvWallet({ navigation }: P) {
             </View>
             <Button title={acct ? tr('Withdraw to') + ' ' + dest : 'Add bank to withdraw'} disabled={!!acct && w.data.balance <= 0} onPress={() => navigation.navigate(acct ? 'Withdraw' : 'Bank')} />
           </View>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {(
               [
                 ['all', 'All'],
                 ['earn', 'Earnings'],
                 ['hold', 'On hold'],
                 ['withdraw', 'Withdrawals'],
+                ['adjustment', 'Adjustments'],
               ] as const
             ).map(([k, l]) => (
               <Chip key={k} label={l} active={f === k} onPress={() => setF(k)} />
             ))}
           </View>
           {(() => {
-            const rows = w.data.tx.filter(t => f === 'all' || t.type === f || (f === 'withdraw' && t.type === 'withdraw_reversal') || (f === 'hold' && t.type === 'hold_release'));
+            const rows = w.data.tx.filter(t => {
+              if (f === 'all') return true;
+              if (f === 'earn') return t.type === 'earn';
+              // A hold row stays in the ledger after it ends; only the ones still held count here.
+              if (f === 'hold') return t.type === 'hold' && (!t.status || t.status === 'On hold');
+              if (f === 'adjustment') return t.type === 'adjustment';
+              if (f === 'withdraw') return t.type === 'withdraw' || t.type === 'withdraw_reversal';
+              return false;
+            });
             if (!rows.length) return <EmptyState title="Nothing here yet" />;
             return rows.map(t => {
               const inc = t.amount > 0;
@@ -1235,25 +1292,31 @@ export function AdvWallet({ navigation }: P) {
 }
 
 export function Withdraw({ navigation }: P) {
+  const { meta } = useApp();
   const w = useApi<WalletView>('/advocate/wallet');
   const [amt, setAmt] = useState('');
+  const init = useRef(false);
   const [busy, setBusy] = useState(false);
   const bal = w.data?.balance ?? 0;
+  const minW = meta?.minWithdrawal ?? 1;
   useEffect(() => {
-    if (w.data) setAmt(String(Math.floor(w.data.balance)));
+    if (w.data && !init.current) {
+      init.current = true;
+      setAmt(String(w.data.balance));
+    }
   }, [w.data]);
   const n = Number(amt) || 0;
-  const ok = n >= 1 && n <= bal;
+  const ok = n >= minW && n <= bal;
   const acct = w.data?.account;
   const go = async () => {
     setBusy(true);
     try {
       await api('/advocate/withdrawals', { method: 'POST', body: { amount: n } });
-      Alert.alert(tr('Withdrawal requested'), tr('{x} will reach your account after our team approves it.', { x: inr(n) }));
+      toast.success(tr('Withdrawal requested'), tr('{x} will reach your account after our team approves it.', { x: inr(n) }));
       navigation.goBack();
     } catch (e) {
       setBusy(false);
-      Alert.alert(tr('Could not withdraw'), errText(e));
+      toast.error(tr('Could not withdraw'), errText(e));
     }
   };
   return (
@@ -1263,12 +1326,22 @@ export function Withdraw({ navigation }: P) {
         w.error ? <LoadError error={w.error} onRetry={w.reload} /> : <Loading />
       ) : (
         <Body>
-          <Field label="Amount (₹)" value={amt} onChangeText={t => setAmt(t.replace(/\D/g, '').slice(0, 7))} keyboardType="number-pad" prefix="₹" big hint={tr('Available') + ': ' + inr(bal)} />
+          <Field
+            label="Amount (₹)"
+            value={amt}
+            onChangeText={t => {
+              if (t === '' || /^\d{0,7}(\.\d{0,2})?$/.test(t)) setAmt(t);
+            }}
+            keyboardType="decimal-pad"
+            prefix="₹"
+            big
+            hint={tr('Available') + ': ' + inr(bal) + (meta?.minWithdrawal ? ' · ' + tr('min') + ' ' + inr(meta.minWithdrawal) : '')}
+          />
           <View style={{ flexDirection: 'row', gap: 8 }}>
-            {[1000, 5000, 10000].filter(v => v <= bal).map(v => (
+            {(meta?.withdrawalAmounts ?? []).filter(v => v <= bal && v >= minW).map(v => (
               <Chip key={v} label={inr(v)} raw onPress={() => setAmt(String(v))} />
             ))}
-            <Chip label="All" onPress={() => setAmt(String(Math.floor(bal)))} />
+            <Chip label="All" onPress={() => setAmt(String(bal))} />
           </View>
           {acct ? (
             <Card style={{ padding: 0 }}>
@@ -1299,23 +1372,27 @@ export function Bank({ navigation }: P) {
     setIfsc(b?.ifsc ?? '');
     setUpi(b?.upi ?? '');
   }, [cur.data, a?.user.name]);
-  const bankOk = account.length >= 9 && /^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc);
+  const saved = !!cur.data?.accountLast4;
+  // The account number is never sent back to the app: left empty, the saved one is kept.
+  const bankOk = (account ? account.length >= 9 : saved) && /^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc);
+  const bankEmpty = !account && !ifsc;
   const upiOk = /^[a-z0-9.\-_]{2,256}@[a-z]{2,64}$/.test(upi);
+  const ok = !cur.loading && holder.trim().length >= 2 && (bankOk || upiOk) && (bankOk || bankEmpty) && (upiOk || !upi);
   const save = async () => {
     setBusy(true);
     try {
-      await api('/advocate/payout-account', { method: 'PUT', body: { holder: holder.trim(), account: bankOk ? account : '', ifsc: bankOk ? ifsc : '', upi: upiOk ? upi : '' } });
+      await api('/advocate/payout-account', { method: 'PUT', body: { holder: holder.trim(), account, ifsc, upi } });
       navigation.goBack();
     } catch (e) {
       setBusy(false);
-      Alert.alert(tr('Could not save'), errText(e));
+      toast.error(tr('Could not save'), errText(e));
     }
   };
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Bank and UPI" onBack={() => navigation.goBack()} />
       <Body>
-        {cur.data?.accountLast4 ? <Note tone="neutral">{tr('Saved account ending {n}. To keep it, enter the account number again.', { n: cur.data.accountLast4 })}</Note> : null}
+        {cur.data?.accountLast4 ? <Note tone="neutral">{tr('Saved account ending {n}. Leave the account number empty to keep it.', { n: cur.data.accountLast4 })}</Note> : null}
         <Field label="Account holder name" value={holder} onChangeText={setHolder} />
         <Field label="Account number" value={account} onChangeText={t => setAccount(t.replace(/\D/g, '').slice(0, 18))} keyboardType="number-pad" />
         <Field label="IFSC" value={ifsc} onChangeText={t => setIfsc(t.toUpperCase().slice(0, 11))} placeholder="e.g. HDFC0001234" />
@@ -1326,7 +1403,7 @@ export function Bank({ navigation }: P) {
         <Note icon={ShieldCheck}>The account must be in your name. It is stored encrypted; only the last 4 digits are ever shown.</Note>
       </Body>
       <BottomBar>
-        <Button title="Save" disabled={holder.trim().length < 2 || !(bankOk || upiOk)} loading={busy} onPress={save} />
+        <Button title="Save" disabled={!ok} loading={busy} onPress={save} />
       </BottomBar>
     </View>
   );
@@ -1382,20 +1459,29 @@ export function AdvProfile({ navigation }: P) {
             title="Log out"
             danger
             onPress={() =>
-              Alert.alert(tr('Log out?'), tr('You can log in again with your mobile number.'), [
-                { text: tr('Cancel'), style: 'cancel' },
-                { text: tr('Log out'), style: 'destructive', onPress: async () => { await logout(); resetTo(navigation, { name: 'Role' }); } },
-              ])
+              confirm({ title: tr('Log out?'), body: tr('You can log in again with your mobile number.'), ok: tr('Log out'), destructive: true }).then(async yes => {
+                if (!yes) return;
+                await logout();
+                resetTo(navigation, { name: 'Role' });
+              })
             }
           />
         </Card>
         <T size={12} color={colors.faint} center raw>
-          Vakeelbhai 1.0.0
+          {'Vakeelbhai ' + APP_VERSION}
         </T>
       </Body>
     </View>
   );
 }
+
+const ADV_DOC_PILL: Record<string, { label: string; tone: 'green' | 'orange' | 'red' | 'neutral' }> = {
+  approved: { label: 'Approved', tone: 'green' },
+  reupload: { label: 'Retake', tone: 'orange' },
+  rejected: { label: 'Rejected', tone: 'red' },
+  uploaded: { label: 'In review', tone: 'neutral' },
+  missing: { label: 'Missing', tone: 'neutral' },
+};
 
 export function AdvDocuments({ navigation }: P) {
   const a = useAdvocateMe();
@@ -1406,6 +1492,7 @@ export function AdvDocuments({ navigation }: P) {
       <Body gap={10}>
         {DOC_STEPS.map(d => {
           const doc = a.documents.find(x => x.key === d.key);
+          const pill = ADV_DOC_PILL[doc?.status ?? 'missing'] ?? ADV_DOC_PILL.uploaded;
           return (
             <Card key={d.key} style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
               <SecureImage path={doc && doc.status !== 'missing' ? docPath(d.key) : null} version={doc?.version} fallback="image" style={{ width: 64, height: 64, borderRadius: 10 }} />
@@ -1413,7 +1500,7 @@ export function AdvDocuments({ navigation }: P) {
                 <T w="semibold" size={14}>
                   {d.title}
                 </T>
-                <Pill label={doc?.status === 'approved' ? 'Approved' : doc?.status === 'reupload' ? 'Retake' : 'In review'} tone={doc?.status === 'approved' ? 'green' : 'orange'} dot={false} />
+                <Pill label={pill.label} tone={pill.tone} dot={false} />
               </View>
             </Card>
           );

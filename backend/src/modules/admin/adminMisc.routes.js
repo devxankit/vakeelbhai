@@ -22,7 +22,13 @@ export function adminDashboardRoutes() {
       User.aggregate([{ $match: { status: { $ne: 'deleted' } } }, { $group: { _id: { role: '$role', status: '$status' }, n: { $sum: 1 } } }]),
       User.aggregate([{ $match: { createdAt: { $gte: since }, status: { $ne: 'deleted' } } }, { $group: { _id: '$role', n: { $sum: 1 } } }]),
       Category.countDocuments({ active: true }),
-      AdvocateProfile.aggregate([{ $group: { _id: '$verification.status', n: { $sum: 1 } } }]),
+      AdvocateProfile.aggregate([
+        { $lookup: { from: 'users', localField: 'user', foreignField: '_id', as: 'u' } },
+        { $unwind: '$u' },
+        // Same rule as the Advocates list: blocked advocates are counted under "blocked" only.
+        { $match: { 'u.status': 'active' } },
+        { $group: { _id: '$verification.status', n: { $sum: 1 } } },
+      ]),
     ])
     const reqs = await ServiceRequest.aggregate([{ $group: { _id: '$status', n: { $sum: 1 } } }])
     const v = (s) => verif.find((x) => x._id === s)?.n ?? 0
@@ -32,7 +38,7 @@ export function adminDashboardRoutes() {
       advocates: { total: count('advocate'), blocked: count('advocate', 'blocked'), last30Days: newByRole.find((x) => x._id === 'advocate')?.n ?? 0 },
       activeCategories: categories,
       verification: { pending: v('pending'), reupload: v('reupload'), approved: v('approved'), rejected: v('rejected') },
-      requests: { unassigned: reqs.find((x) => x._id === 'submitted')?.n ?? 0, waiting: reqs.find((x) => x._id === 'assigned')?.n ?? 0, active: reqs.filter((x) => ['accepted', 'quoted', 'paid', 'done'].includes(x._id)).reduce((a, x) => a + x.n, 0), disputed: reqs.find((x) => x._id === 'disputed')?.n ?? 0, completed: reqs.find((x) => x._id === 'completed')?.n ?? 0 },
+      requests: { unassigned: reqs.find((x) => x._id === 'submitted')?.n ?? 0, waiting: reqs.find((x) => x._id === 'assigned')?.n ?? 0, active: reqs.filter((x) => ['accepted', 'quoted', 'paid', 'done'].includes(x._id)).reduce((a, x) => a + x.n, 0), disputed: reqs.find((x) => x._id === 'disputed')?.n ?? 0, completed: reqs.find((x) => x._id === 'completed')?.n ?? 0, refunded: reqs.find((x) => x._id === 'refunded')?.n ?? 0 },
       money: await moneyStats(),
       support: { open: await openTicketCount() },
       gstFilings: { open: await GstFiling.countDocuments({ status: { $in: ['requested', 'in_review', 'documents_needed'] } }) },
