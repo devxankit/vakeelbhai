@@ -13,6 +13,8 @@ import { conflict } from '../../utils/errors.js'
 import { ServiceRequest } from '../requests/request.models.js'
 import { ChallanOrder } from '../challans/challan.models.js'
 import { Wallet } from '../wallet/wallet.models.js'
+import { Withdrawal } from '../payments/payment.models.js'
+import { disconnectUser } from '../../realtime/io.js'
 import { AdvocateDocument, AdvocateProfile } from '../advocates/advocate.models.js'
 import { ClientProfile } from '../clients/clientProfile.model.js'
 import { Membership } from '../membership/membership.model.js'
@@ -131,13 +133,15 @@ export function authRoutes() {
     const u = req.auth.user
     const id = u._id
     const field = u.role === 'client' ? 'client' : 'advocate'
-    const [busy, challans, wallet] = await Promise.all([
+    const [busy, challans, wallet, pendingWithdraw] = await Promise.all([
       ServiceRequest.exists({ [field]: id, status: { $in: ['assigned', 'accepted', 'quoted', 'paid', 'done', 'disputed'] } }),
       ChallanOrder.exists({ user: id, status: 'processing' }),
       Wallet.findOne({ user: id }).lean(),
+      u.role === 'advocate' ? Withdrawal.exists({ user: id, status: { $in: ['requested', 'approved'] } }) : Promise.resolve(null),
     ])
     if (busy) throw conflict(u.role === 'client' ? 'Finish or close your active requests first' : 'Finish your active cases first', 'ACTIVE_WORK')
     if (challans) throw conflict('An e-Challan payment is still being processed', 'ACTIVE_WORK')
+    if (pendingWithdraw) throw conflict('Wait for your pending withdrawal to finish first', 'ACTIVE_WORK')
     if (u.role === 'advocate' && wallet && (wallet.balancePaise > 0 || wallet.holdPaise > 0)) throw conflict('Withdraw your wallet balance first', 'WALLET_NOT_EMPTY')
     if (u.role === 'client') {
       await ServiceRequest.updateMany({ client: id, status: 'submitted' }, { $set: { status: 'cancelled', completedAt: new Date() } })
@@ -159,6 +163,8 @@ export function authRoutes() {
     u.fcmTokenMobile = []
     await u.save()
     await revokeAllFor(id, 'account_deleted')
+    disconnectUser(id)
+    if (isWeb(req)) res.clearCookie(COOKIE, cookieOpts())
     ok(res, { deleted: true })
   })
 

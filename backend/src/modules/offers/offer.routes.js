@@ -4,7 +4,7 @@ import { validate } from '../../middleware/validate.js'
 import { requireAdmin, requireUser } from '../../middleware/auth.js'
 import { singleImage } from '../../middleware/upload.js'
 import { badRequest, conflict, notFound } from '../../utils/errors.js'
-import { created, ok } from '../../utils/http.js'
+import { created, ok, pageArgs, pageMeta } from '../../utils/http.js'
 import { percentToBp, toPaise, toRupees, twoDp } from '../../utils/money.js'
 import { readPrivate, removePrivate, savePrivate } from '../../providers/storage/privateFiles.js'
 import { audit } from '../audit/audit.service.js'
@@ -101,6 +101,8 @@ const offerBody = z
   .refine((b) => b.endAt > b.startAt, { message: 'The end date must be after the start date', path: ['endAt'] })
   .refine((b) => b.valueType !== 'percent' || b.value <= 100, { message: 'A percentage cannot be more than 100', path: ['value'] })
   .refine((b) => b.code || b.autoApply, { message: 'Give a coupon code, or make it apply automatically', path: ['code'] })
+  .refine((b) => b.scope !== 'membership' || b.kind !== 'cashback', { message: 'Cashback is only available for legal service requests', path: ['kind'] })
+  .refine((b) => b.scope !== 'membership' || !b.firstServiceOnly, { message: 'First-service restriction does not apply to memberships', path: ['firstServiceOnly'] })
 
 const toDoc = (b) => ({
   title: b.title,
@@ -126,8 +128,9 @@ export function adminOfferRoutes() {
   const r = Router()
   r.use(requireAdmin())
 
-  r.get('/offers', async (_req, res) => {
-    const list = await Offer.find().sort({ createdAt: -1 }).lean()
+  r.get('/offers', validate({ query: z.object({ page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }), async (req, res) => {
+    const pg = pageArgs({ limit: 100, ...req.valid.query })
+    const [list, total] = await Promise.all([Offer.find().sort({ createdAt: -1 }).skip(pg.skip).limit(pg.limit).lean(), Offer.countDocuments()])
     const stats = await OfferRedemption.aggregate([{ $match: { status: { $in: ['used', 'credited'] } } }, { $group: { _id: '$offer', n: { $sum: 1 }, discount: { $sum: '$discountPaise' }, cashback: { $sum: '$cashbackPaise' } } }])
     const by = new Map(stats.map((s) => [String(s._id), s]))
     const t = now()
@@ -137,6 +140,7 @@ export function adminOfferRoutes() {
         const s = by.get(String(o._id))
         return { ...offerView(o), label: offerLabel(o), active: o.active, usageLimit: o.usageLimit, perUserLimit: o.perUserLimit, usedCount: o.usedCount, live: o.active && o.startAt <= t && o.endAt > t, redeemed: s?.n ?? 0, totalDiscount: toRupees(s?.discount ?? 0), totalCashback: toRupees(s?.cashback ?? 0) }
       }),
+      pageMeta(pg, total),
     )
   })
 
@@ -167,7 +171,11 @@ export function adminOfferRoutes() {
   })
 
   /* banners */
-  r.get('/banners', async (_req, res) => ok(res, (await Banner.find().sort({ order: 1, createdAt: -1 }).lean()).map((b) => ({ ...bannerView(b), active: b.active, order: b.order, startAt: b.startAt, endAt: b.endAt }))))
+  r.get('/banners', validate({ query: z.object({ page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }), async (req, res) => {
+    const pg = pageArgs({ limit: 50, ...req.valid.query })
+    const [list, total] = await Promise.all([Banner.find().sort({ order: 1, createdAt: -1 }).skip(pg.skip).limit(pg.limit).lean(), Banner.countDocuments()])
+    ok(res, list.map((b) => ({ ...bannerView(b), active: b.active, order: b.order, startAt: b.startAt, endAt: b.endAt })), pageMeta(pg, total))
+  })
 
   const bannerBody = z.object({
     title: z.string().trim().min(3).max(70),
@@ -200,7 +208,12 @@ export function adminOfferRoutes() {
     const saved = await savePrivate(req.file.buffer, String(b._id))
     const old = b.image?.path
     b.image = { ...saved, mime: req.file.mime, uploadedAt: new Date() }
-    await b.save()
+    try {
+      await b.save()
+    } catch (e) {
+      await removePrivate(saved.path)
+      throw e
+    }
     await removePrivate(old)
     ok(res, bannerView(b))
   })
@@ -214,17 +227,34 @@ export function adminOfferRoutes() {
   })
 
   /* referrals (admin: who referred whom, rewards paid) */
-  r.get('/referrals', async (_req, res) => {
-    const list = await ClientProfile.find({ referredBy: { $ne: null } }).sort({ referredAt: -1 }).limit(300).lean()
+  r.get('/referrals', validate({ query: z.object({ page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }), async (req, res) => {
+    const pg = pageArgs({ limit: 50, ...req.valid.query })
+    const filter = { referredBy: { $ne: null } }
+    const [list, total] = await Promise.all([
+      ClientProfile.find(filter).sort({ referredAt: -1 }).skip(pg.skip).limit(pg.limit).lean(),
+      ClientProfile.countDocuments(filter),
+    ])
     const ids = [...new Set(list.flatMap((p) => [String(p.user), String(p.referredBy)]))]
-    const users = new Map((await User.find({ _id: { $in: ids } }).select('name phone').lean()).map((u) => [String(u._id), u]))
-    const paid = new Map((await WalletTransaction.find({ type: 'referral' }).lean()).map((t) => [t.ref?.id, t]))
+    const friendIds = list.map((p) => String(p.user))
+    const [userRows, paidRows] = list.length
+      ? await Promise.all([
+          User.find({ _id: { $in: ids } }).select('name phone').lean(),
+          WalletTransaction.find({ type: 'referral', 'ref.id': { $in: friendIds } }).lean(),
+        ])
+      : [[], []]
+    const users = new Map(userRows.map((u) => [String(u._id), u]))
+    const paid = new Map(paidRows.map((t) => [t.ref?.id, t]))
+    const labelFor = (id) => {
+      const u = users.get(String(id))
+      return u?.name || (u?.phone ? '+91 ' + u.phone : '—')
+    }
     ok(
       res,
       list.map((p) => {
         const t = paid.get(String(p.user))
-        return { referrer: users.get(String(p.referredBy))?.name || '—', friend: users.get(String(p.user))?.name || '—', at: p.referredAt, rewarded: !!t, reward: t ? toRupees(t.amountPaise) : null }
+        return { referrer: labelFor(p.referredBy), friend: labelFor(p.user), at: p.referredAt, rewarded: !!t, reward: t ? toRupees(t.amountPaise) : null }
       }),
+      pageMeta(pg, total),
     )
   })
 

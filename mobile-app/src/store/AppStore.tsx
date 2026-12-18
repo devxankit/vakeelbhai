@@ -6,8 +6,8 @@ import { loadApiUrl } from '../api/config';
 import { closeLive, useLive } from '../api/live';
 import { setAlwaysRefresh } from '../api/refresh';
 import { showNotice } from '../components/NoticeBanner';
-import { getSavedMobileFcmToken, registerMobileFcmToken, subscribeMobilePush, unregisterMobileFcmToken } from '../services/pushNotificationService';
-import { navigateToNoticeLink } from '../navigation/navRef';
+import { clearLocalMobileFcmToken, getSavedMobileFcmToken, registerMobileFcmToken, subscribeMobilePush, unregisterMobileFcmToken } from '../services/pushNotificationService';
+import { navigateToNoticeLink, navigationRef } from '../navigation/navRef';
 import { CategoryKey, DocKey } from '../data/catalog';
 import { LangCode, setLang as setI18nLang } from '../i18n';
 
@@ -101,6 +101,7 @@ type Ctx = {
   reloadMe: () => Promise<Me | null>;
   reloadMeta: () => Promise<void>;
   setUnread: (n: number) => void;
+  flushPendingNotice: () => void;
 };
 
 const AppCtx = createContext<Ctx | null>(null);
@@ -134,11 +135,26 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const pendingNoticeRef = useRef<{ data: Record<string, string | undefined>; role?: string | null } | null>(null);
+
+  const flushPendingNotice = useCallback(() => {
+    const p = pendingNoticeRef.current;
+    if (!p) return;
+    pendingNoticeRef.current = null;
+    setTimeout(() => navigateToNoticeLink(p.data, p.role), 50);
+  }, []);
+
   const signOutLocal = useCallback(() => {
     closeLive();
+    pendingNoticeRef.current = null;
     setUser(null);
     setMe(null);
     setUnread(0);
+    const cur = navigationRef.getCurrentRoute()?.name ?? '';
+    const authScreens = new Set(['Splash', 'Language', 'Intro', 'Role', 'Login', 'Otp']);
+    if (navigationRef.isReady() && !authScreens.has(cur)) {
+      navigationRef.reset({ index: 0, routes: [{ name: 'Role' }] });
+    }
   }, []);
 
   // Stable across profile reloads (which replace `user`), so effects that depend on it do not
@@ -241,17 +257,26 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     if (!userId) return;
     if (pushEnabled) registerMobileFcmToken().catch(() => {});
     return subscribeMobilePush({
+      syncOnRefresh: pushEnabled,
       onForegroundMessage: msg => {
         loadUnread();
         reloadMeQuiet();
         // Android shows nothing while the app is open: show the in-app banner.
         if (msg.title) showNotice({ title: msg.title, body: msg.body ?? '', link: msg.data.type ? { kind: msg.data.type, id: msg.data.id ?? null } : null });
       },
-      onNotificationOpen: (data) => {
-        setTimeout(() => navigateToNoticeLink(data, userRole), 250);
+      onNotificationOpen: data => {
+        reloadMe()
+          .catch(() => {})
+          .finally(() => {
+            if (navigationRef.isReady() && navigationRef.getCurrentRoute()?.name === 'Splash') {
+              pendingNoticeRef.current = { data, role: userRole };
+            } else {
+              setTimeout(() => navigateToNoticeLink(data, userRole), 150);
+            }
+          });
       },
     });
-  }, [userId, userRole, pushEnabled, loadUnread, reloadMeQuiet]);
+  }, [userId, userRole, pushEnabled, loadUnread, reloadMeQuiet, reloadMe]);
 
   const value = useMemo<Ctx>(
     () => ({
@@ -297,8 +322,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       },
       deleteAccount: async () => {
         await api('/auth/account', { method: 'DELETE' });
-        // Backend already clears FCM tokens on deletion; clean up local device state only after success.
-        await unregisterMobileFcmToken().catch(() => {});
+        await clearLocalMobileFcmToken().catch(() => {});
         await clearTokens();
         signOutLocal();
         savePrefs(p => ({ ...p, role: null }));
@@ -306,8 +330,9 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       reloadMe,
       reloadMeta,
       setUnread,
+      flushPendingNotice,
     }),
-    [prefs, ready, user, userId, me, meta, unread, savePrefs, signOutLocal, reloadMe, reloadMeta, loadUnread],
+    [prefs, ready, user, userId, me, meta, unread, savePrefs, signOutLocal, reloadMe, reloadMeta, loadUnread, flushPendingNotice],
   );
 
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;

@@ -60,6 +60,10 @@ export async function cancelOpenForRequest(session, requestId, why) {
   await cancelOpen(session, { request: requestId }, why)
 }
 
+export async function cancelOpenForGst(session, gstFilingId, why) {
+  await cancelOpen(session, { gstFiling: gstFilingId }, why)
+}
+
 async function closeUnpaid(session, p, status, reason) {
   const u = await Payment.updateOne({ _id: p._id, status: 'created' }, { $set: { status, failureReason: reason } }, { session })
   if (!u.modifiedCount) return false
@@ -279,8 +283,17 @@ export async function finalizePaid(paymentId, { gatewayPaymentId, method }) {
     await Payment.updateOne({ _id: p._id }, { $set: { invoiceNo: await nextInvoiceNo(session) } }, { session })
     if (p.offer?.id) await markOfferUsed(session, p._id)
     if (p.purpose === 'gst') {
-      const g = await GstFiling.findOneAndUpdate({ _id: p.gstFiling, paidAt: null }, { $set: { paidAt: new Date(), payment: p._id }, $push: { events: { status: 'paid', at: new Date(), note: 'Service fee paid' } } }, { new: true, session })
-      if (g) after = { gst: { user: p.user, number: g.number } }
+      const g = await GstFiling.findOneAndUpdate(
+        { _id: p.gstFiling, paidAt: null, status: { $ne: 'closed' } },
+        { $set: { paidAt: new Date(), payment: p._id }, $push: { events: { status: 'paid', at: new Date(), note: 'Service fee paid' } } },
+        { new: true, session },
+      )
+      if (!g) {
+        await Payment.updateOne({ _id: p._id }, { $set: { needsAttention: 'GST filing request was closed or already paid' } }, { session })
+        logger.error({ payment: p.number }, 'Payment for a closed or already-paid GST filing')
+        return
+      }
+      after = { gst: { user: p.user, number: g.number } }
       return
     }
     if (p.purpose === 'membership') {
@@ -352,7 +365,13 @@ export async function markFailed(paymentId, reason) {
 /** Close checkouts nobody completed, returning wallet amounts (runs on a timer). */
 export async function expireCheckouts() {
   const stale = await Payment.find({ status: 'created', expiresAt: { $lt: new Date() } }).limit(200)
-  for (const p of stale) await withTransaction((session) => closeUnpaid(session, p, 'expired', 'Checkout expired'))
+  for (const p of stale) {
+    try {
+      await withTransaction((session) => closeUnpaid(session, p, 'expired', 'Checkout expired'))
+    } catch (err) {
+      logger.error({ err, payment: p.number }, 'Failed to expire checkout')
+    }
+  }
   return stale.length
 }
 

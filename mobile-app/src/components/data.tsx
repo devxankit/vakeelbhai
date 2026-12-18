@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, ImageStyle, Modal, StyleProp, View } from 'react-native';
-import { CloudOff, FlaskConical, ImageOff, User } from 'lucide-react-native';
+import { ActivityIndicator, Image, ImageStyle, Modal, Pressable, StyleProp, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CloudOff, FlaskConical, ImageOff, User, X } from 'lucide-react-native';
 import T from './T';
 import { Button, Note } from './ui';
 import { colors } from '../theme';
-import { api, ApiError, errText, fileSource } from '../api/client';
+import { api, ApiError, errText, fileSource, refresh } from '../api/client';
 import { inr } from '../utils/money';
 import { tr } from '../i18n';
 
@@ -53,27 +54,63 @@ export function LoadError({ error, onRetry }: { error: string; onRetry?: () => v
  * A private image from the API (advocate photo, documents, chat photos). The request
  * carries the login token, so these files are never public links.
  */
-export function SecureImage({ path, style, version, fallback = 'photo', resizeMode }: { path: string | null; style: StyleProp<ImageStyle>; version?: number | string; fallback?: 'photo' | 'image'; resizeMode?: 'cover' | 'contain' }) {
+export function SecureImage({ path, style, version, fallback = 'photo', resizeMode, previewable }: { path: string | null; style: StyleProp<ImageStyle>; version?: number | string; fallback?: 'photo' | 'image'; resizeMode?: 'cover' | 'contain'; previewable?: boolean }) {
+  const insets = useSafeAreaInsets();
   const [src, setSrc] = useState<{ uri: string; headers: Record<string, string> } | null>(null);
   const [failed, setFailed] = useState(false);
+  const [preview, setPreview] = useState(false);
+  const retried = useRef(false);
+  const liveRef = useRef(true);
   useEffect(() => {
-    let live = true;
+    liveRef.current = true;
+    retried.current = false;
     setFailed(false);
+    setSrc(null);
     if (!path) return;
     fileSource(path)
-      .then(s => live && setSrc({ ...s, uri: s.uri + (version ? (s.uri.includes('?') ? '&' : '?') + 'v=' + version : '') }))
-      .catch(() => live && setFailed(true));
+      .then(s => liveRef.current && setSrc({ ...s, uri: s.uri + (version ? (s.uri.includes('?') ? '&' : '?') + 'v=' + version : '') }))
+      .catch(() => liveRef.current && setFailed(true));
     return () => {
-      live = false;
+      liveRef.current = false;
     };
   }, [path, version]);
+  const retry = () => {
+    if (!path || retried.current) {
+      setFailed(true);
+      return;
+    }
+    retried.current = true;
+    refresh()
+      .then(() => fileSource(path))
+      .then(s => liveRef.current && setSrc({ ...s, uri: s.uri + (version ? (s.uri.includes('?') ? '&' : '?') + 'v=' + version : '') }))
+      .catch(() => liveRef.current && setFailed(true));
+  };
   const flat = (style ?? {}) as any;
   if (!path || failed) {
     const size = typeof flat.width === 'number' ? flat.width * 0.45 : 20;
     return <View style={[style as any, { backgroundColor: colors.surface2, alignItems: 'center', justifyContent: 'center' }]}>{fallback === 'photo' ? <User size={size} color={colors.muted} /> : <ImageOff size={size} color={colors.muted} />}</View>;
   }
   if (!src) return <View style={[style as any, { backgroundColor: colors.surface2 }]} />;
-  return <Image source={src} style={style} resizeMode={resizeMode} onError={() => setFailed(true)} />;
+  if (!previewable) return <Image source={src} style={style} resizeMode={resizeMode} onError={retry} />;
+  return (
+    <>
+      <Pressable onPress={() => setPreview(true)} accessibilityRole="button" accessibilityLabel={tr('View image')}>
+        <Image source={src} style={style} resizeMode={resizeMode} onError={retry} />
+      </Pressable>
+      <Modal visible={preview} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setPreview(false)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', justifyContent: 'center', alignItems: 'center', padding: 16 }}>
+          <Pressable
+            onPress={() => setPreview(false)}
+            accessibilityLabel={tr('Close')}
+            hitSlop={12}
+            style={{ position: 'absolute', top: Math.max(insets.top, 20) + 12, right: 20, zIndex: 2, width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' }}>
+            <X size={22} color="#FFFFFF" />
+          </Pressable>
+          <Image source={src} resizeMode="contain" style={{ width: '100%', height: '82%' }} />
+        </View>
+      </Modal>
+    </>
+  );
 }
 
 /* ---------- payments ---------- */
@@ -97,6 +134,10 @@ export function usePay() {
   const pay = useCallback(async (co: Checkout) => {
     if (!co.gateway) return co.payment; // fully paid from the wallet
     if (co.gateway.provider === 'sandbox') {
+      if (pending.current) {
+        pending.current.reject(Object.assign(new Error('Payment superseded'), { code: 'CANCELLED' }));
+        pending.current = null;
+      }
       return new Promise((resolve, reject) => {
         pending.current = { resolve, reject };
         setOpen(co);
@@ -105,8 +146,9 @@ export function usePay() {
     if (co.gateway.provider === 'razorpay' && co.gateway.keyId) {
       const rzp = loadRazorpay();
       if (rzp?.open) {
+        let r: any;
         try {
-          const r = await rzp.open({
+          r = await rzp.open({
             key: co.gateway.keyId,
             order_id: co.gateway.orderId,
             amount: co.gateway.amount,
@@ -115,12 +157,6 @@ export function usePay() {
             description: 'Vakeel Bhai payment',
             theme: { color: '#0E0E0E' },
           });
-          return (
-            await api('/payments/' + co.payment.id + '/verify', {
-              method: 'POST',
-              body: { orderId: r.razorpay_order_id, paymentId: r.razorpay_payment_id, signature: r.razorpay_signature },
-            })
-          ).data;
         } catch (e: any) {
           await api('/payments/' + co.payment.id + '/cancel', { method: 'POST' }).catch(() => {});
           const desc = String(e?.description || e?.message || '');
@@ -129,6 +165,12 @@ export function usePay() {
           }
           throw new ApiError(502, { error: { code: 'PAYMENT_FAILED', message: desc || tr('Payment could not be completed.') } });
         }
+        return (
+          await api('/payments/' + co.payment.id + '/verify', {
+            method: 'POST',
+            body: { orderId: r.razorpay_order_id, paymentId: r.razorpay_payment_id, signature: r.razorpay_signature },
+          })
+        ).data;
       }
     }
     await api('/payments/' + co.payment.id + '/cancel', { method: 'POST' }).catch(() => {});
@@ -136,30 +178,32 @@ export function usePay() {
   }, []);
 
   const finish = (outcome: 'paid' | 'cancel', value?: any) => {
+    if (outcome === 'cancel' && busy) return;
     const p = pending.current;
     const co = open;
     pending.current = null;
     setOpen(null);
     if (outcome === 'cancel') {
-      if (co) api('/payments/' + co.payment.id + '/cancel', { method: 'POST' }).catch(() => {});
+      if (co?.payment?.id) api('/payments/' + co.payment.id + '/cancel', { method: 'POST' }).catch(() => {});
       p?.reject(Object.assign(new Error('Payment cancelled'), { code: 'CANCELLED' }));
     } else p?.resolve(value);
   };
 
   const sandboxPay = async () => {
-    if (!open) return;
+    if (!open || busy) return;
+    const co = open;
     setBusy(true);
     try {
-      const g = (await api('/payments/' + open.payment.id + '/sandbox-pay', { method: 'POST' })).data;
-      const paid = (await api('/payments/' + open.payment.id + '/verify', { method: 'POST', body: g })).data;
+      const g = (await api('/payments/' + co.payment.id + '/sandbox-pay', { method: 'POST' })).data;
+      const paid = (await api('/payments/' + co.payment.id + '/verify', { method: 'POST', body: g })).data;
+      setBusy(false);
       finish('paid', paid);
     } catch (e) {
       const p = pending.current;
       pending.current = null;
       setOpen(null);
-      p?.reject(new Error(errText(e)));
-    } finally {
       setBusy(false);
+      p?.reject(new Error(errText(e)));
     }
   };
 

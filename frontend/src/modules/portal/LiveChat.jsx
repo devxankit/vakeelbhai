@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { FileText, Lock, Paperclip, Send } from 'lucide-react'
-import { Button, cx, useToast } from '@/components/ui'
+import { Button, Modal, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { errText, uploadForm, userApi, userFileUrl } from '@/lib/api'
 import { useLive } from '@/lib/live'
@@ -22,8 +22,16 @@ export default function LiveChat({ number, side, status, onPay, onQuote, headerS
   const [error, setError] = useState('')
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
+  const [preview, setPreview] = useState(null)
   const end = useRef(null)
   const base = '/requests/' + number + '/messages'
+
+  useEffect(() => {
+    setMsgs(null)
+    setError('')
+    setText('')
+    setPreview(null)
+  }, [base])
 
   const load = useCallback(async () => {
     try {
@@ -41,14 +49,14 @@ export default function LiveChat({ number, side, status, onPay, onQuote, headerS
   useLive('user', {
     message: (p) => {
       if (p.number !== number) return
-      setMsgs((list) => (list && !list.some((m) => m.id === p.message.id) ? [...list, p.message] : list))
+      setMsgs((list) => (!list ? [p.message] : list.some((m) => m.id === p.message.id) ? list : [...list, p.message]))
     },
     reconnect: load,
   })
 
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [msgs?.length])
 
-  const add = (m) => setMsgs((list) => (list.some((x) => x.id === m.id) ? list : [...list, m]))
+  const add = (m) => setMsgs((list) => (!list ? [m] : list.some((x) => x.id === m.id) ? list : [...list, m]))
   const send = async () => {
     const t = text.trim()
     if (!t || sending) return
@@ -77,7 +85,18 @@ export default function LiveChat({ number, side, status, onPay, onQuote, headerS
     }
   }
 
-  const quoteNote = side === 'advocate' ? (status === 'quoted' ? 'Waiting for the client to pay' : 'Paid by the client') : PAID.includes(status) ? 'Paid' : 'GST and offers shown at checkout'
+  const list = msgs ?? []
+  const lastQuoteIdx = list.reduce((acc, m, idx) => (m.kind === 'quote' ? idx : acc), -1)
+  const quoteNote = (isLatest, expired) => {
+    if (!isLatest && !PAID.includes(status)) return 'Superseded by a newer quote'
+    if (status === 'refunded') return 'Refunded'
+    if (side === 'advocate') {
+      if (status === 'quoted') return expired ? 'Quote expired — send a new one' : 'Waiting for the client to pay'
+      return PAID.includes(status) ? 'Paid by the client' : 'Quote sent'
+    }
+    if (PAID.includes(status)) return 'Paid'
+    return expired ? 'Quote expired' : 'GST and offers shown at checkout'
+  }
 
   return (
     <div className="card overflow-hidden flex flex-col h-[600px] max-h-[78vh]">
@@ -88,7 +107,7 @@ export default function LiveChat({ number, side, status, onPay, onQuote, headerS
         </p>
         {error ? <p className="self-center text-[13px] text-muted py-6">{error}</p> : null}
         {msgs === null && !error ? <p className="self-center text-[13px] text-muted py-6">Loading…</p> : null}
-        {(msgs ?? []).map((m) => {
+        {list.map((m, idx) => {
           if (m.from === 'system')
             return (
               <p key={m.id} className="self-center text-center max-w-[92%] rounded-full bg-[#E9E5DC] px-3 py-1.5 text-[12px] font-semibold text-[#5F5B53]">
@@ -96,31 +115,39 @@ export default function LiveChat({ number, side, status, onPay, onQuote, headerS
               </p>
             )
           const mine = m.from === side
-          if (m.kind === 'quote')
+          if (m.kind === 'quote') {
+            const isLatest = idx === lastQuoteIdx
+            const expired = m.quote.validTill ? new Date(m.quote.validTill).getTime() < Date.now() : false
             return (
               <div key={m.id} className={cx('w-[290px] max-w-full rounded-2xl border-[1.5px] border-ink bg-white overflow-hidden', mine ? 'self-end' : 'self-start')}>
                 <div className="bg-ink px-3.5 py-2.5 flex justify-between">
                   <span className="text-[13px] font-bold text-gold">Fee quote</span>
-                  <span className="text-[11px] text-on-ink-muted">Valid till {dateShort(new Date(m.quote.validTill).getTime())}</span>
+                  <span className={cx('text-[11px]', expired && isLatest && status === 'quoted' ? 'text-orange font-semibold' : 'text-on-ink-muted')}>{expired ? 'Expired ' : 'Valid till '}{dateShort(new Date(m.quote.validTill).getTime())}</span>
                 </div>
                 <div className="p-3.5 flex flex-col gap-2.5">
                   <p className="text-[26px] font-extrabold">{inr(m.quote.fee)}</p>
                   <p className="text-[13px] leading-relaxed text-text-2">{m.quote.scope}</p>
                   <span className="h-px bg-line" />
-                  {side === 'client' && status === 'quoted' && onPay ? (
+                  {side === 'client' && status === 'quoted' && isLatest && !expired && onPay ? (
                     <Button size="sm" onClick={onPay}>
                       Accept and pay
                     </Button>
                   ) : (
-                    <p className="text-[12px] font-semibold text-muted">{quoteNote}</p>
+                    <p className="text-[12px] font-semibold text-muted">{quoteNote(isLatest, expired)}</p>
                   )}
                 </div>
               </div>
             )
+          }
+          const imgPath = '/requests/' + number + '/messages/' + m.id + '/file'
           return (
             <div key={m.id} className={cx('max-w-[80%]', mine ? 'self-end' : 'self-start')}>
               <div className={cx('text-[14px] leading-relaxed', m.kind === 'image' ? 'p-1' : 'px-3 py-2', mine ? 'bg-ink text-white rounded-2xl rounded-tr-md' : 'bg-white border border-line rounded-2xl rounded-tl-md')}>
-                {m.kind === 'image' ? <SecureImage load={userFileUrl} path={'/requests/' + number + '/messages/' + m.id + '/file'} alt="Shared photo" className="size-[200px] rounded-[11px] object-cover" /> : null}
+                {m.kind === 'image' ? (
+                  <button type="button" onClick={() => setPreview(imgPath)} className="block rounded-[11px] overflow-hidden text-left hover:opacity-90" aria-label="View photo">
+                    <SecureImage load={userFileUrl} path={imgPath} alt="Shared photo" className="size-[200px] rounded-[11px] object-cover" />
+                  </button>
+                ) : null}
                 {m.text}
               </div>
               <p className={cx('text-[10.5px] text-[#8A857A] mt-0.5', mine && 'text-right')}>{time(new Date(m.at).getTime()) + (mine ? ' · Sent' : '')}</p>
@@ -167,6 +194,9 @@ export default function LiveChat({ number, side, status, onPay, onQuote, headerS
           </button>
         </form>
       )}
+      <Modal open={!!preview} onClose={() => setPreview(null)} title="Photo">
+        {preview ? <SecureImage load={userFileUrl} path={preview} alt="Shared photo preview" className="w-full max-h-[75vh] object-contain rounded-lg" /> : null}
+      </Modal>
     </div>
   )
 }

@@ -19,7 +19,13 @@ function loadRazorpay() {
   rzpScript ??= new Promise((resolve, reject) => {
     const s = document.createElement('script')
     s.src = 'https://checkout.razorpay.com/v1/checkout.js'
-    s.onload = () => resolve(window.Razorpay)
+    s.onload = () => {
+      if (window.Razorpay) resolve(window.Razorpay)
+      else {
+        rzpScript = null
+        reject(new Error('Could not load the payment window. Check your connection.'))
+      }
+    }
     s.onerror = () => {
       rzpScript = null
       reject(new Error('Could not load the payment window. Check your connection.'))
@@ -42,12 +48,15 @@ export function useGatewayPay() {
     if (!gateway) return payment // fully paid from the wallet
     if (gateway.provider === 'sandbox') {
       return new Promise((resolve, reject) => {
+        pending.current?.reject(Object.assign(new Error('Payment cancelled'), { code: 'CANCELLED' }))
         pending.current = { resolve, reject }
         setSandbox(checkout)
       })
     }
     const Razorpay = await loadRazorpay()
     return new Promise((resolve, reject) => {
+      let settled = false
+      let lastError = ''
       const rzp = new Razorpay({
         key: gateway.keyId,
         order_id: gateway.orderId,
@@ -56,21 +65,35 @@ export function useGatewayPay() {
         name,
         description,
         theme: { color: '#0E0E0E' },
-        handler: (r) => verify(payment.id, { orderId: r.razorpay_order_id, paymentId: r.razorpay_payment_id, signature: r.razorpay_signature }).then(resolve, reject),
-        modal: { ondismiss: () => (cancel(payment.id), reject(Object.assign(new Error('Payment cancelled'), { code: 'CANCELLED' }))) },
+        handler: (r) => {
+          if (settled) return
+          settled = true
+          verify(payment.id, { orderId: r.razorpay_order_id, paymentId: r.razorpay_payment_id, signature: r.razorpay_signature }).then(resolve, reject)
+        },
+        modal: {
+          ondismiss: () => {
+            if (settled) return
+            settled = true
+            cancel(payment.id)
+            reject(lastError ? new Error(lastError) : Object.assign(new Error('Payment cancelled'), { code: 'CANCELLED' }))
+          },
+        },
       })
-      rzp.on('payment.failed', (r) => reject(new Error(r?.error?.description || 'Payment failed')))
+      rzp.on('payment.failed', (r) => {
+        lastError = r?.error?.description || 'Payment failed'
+      })
       rzp.open()
     })
   }, [])
 
   const close = (outcome) => {
+    if (busy) return
     const p = pending.current
     const co = sandbox
     pending.current = null
     setSandbox(null)
     if (outcome === 'cancel') {
-      cancel(co.payment.id)
+      if (co?.payment?.id) cancel(co.payment.id)
       p?.reject(Object.assign(new Error('Payment cancelled'), { code: 'CANCELLED' }))
     }
   }
@@ -97,7 +120,7 @@ export function useGatewayPay() {
   const dialog = sandbox ? (
     <Modal
       open
-      onClose={() => close('cancel')}
+      onClose={() => !busy && close('cancel')}
       title="Test payment (development)"
       footer={
         <>

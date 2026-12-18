@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, Lock, Search, UserCheck } from 'lucide-react'
-import { ADMIN_REQ_STATUS, BillRow, Button, Card, CategoryArt, Chip, Drawer, Note, PageLoader, Pill, Table, cx, useToast } from '@/components/ui'
+import { ADMIN_REQ_STATUS, BillRow, Button, Card, CategoryArt, Chip, Drawer, Modal, Note, PageLoader, Pill, Select, Table, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { adminApi, adminFileUrl, errText } from '@/lib/api'
 import { useLive } from '@/lib/live'
@@ -32,9 +32,22 @@ const RESPONSE = { pending: ['blue', 'Waiting'], accepted: ['green', 'Accepted']
 export function Requests() {
   const nav = useNavigate()
   const [tab, setTab] = useState('unassigned')
+  const [category, setCategory] = useState('')
+  const [search, setSearch] = useState('')
   const [q, setQ] = useState('')
   const [page, setPage] = useState(1)
-  const { data, meta, error, loading, reload } = useAdminData('/admin/requests?limit=25&tab=' + tab + '&page=' + page + (q ? '&q=' + encodeURIComponent(q) : ''))
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (search !== q) {
+        setQ(search)
+        setPage(1)
+      }
+    }, 300)
+    return () => clearTimeout(t)
+  }, [search, q])
+  const { data: cats } = useAdminData('/admin/categories')
+  const catName = (key) => cats?.find((c) => c.key === key)?.name || categoryOf(key).short
+  const { data, meta, error, loading, reload } = useAdminData('/admin/requests?limit=25&tab=' + tab + '&page=' + page + (category ? '&category=' + encodeURIComponent(category) : '') + (q ? '&q=' + encodeURIComponent(q) : ''))
   useLive('admin', { 'queue:update': reload, reconnect: reload })
   if (error)
     return (
@@ -52,10 +65,20 @@ export function Requests() {
         title="Request queue"
         sub="Oldest first. Open a request to assign a verified advocate."
         right={
-          <label className="flex items-center gap-2 h-11 px-3 rounded-xl border border-line-strong bg-white w-full sm:w-64 focus-within:border-ink">
-            <Search className="size-4 text-muted" />
-            <input value={q} maxLength={40} onChange={(e) => (setQ(e.target.value), setPage(1))} placeholder="Request no. or district" className="flex-1 bg-transparent outline-none text-[14px]" aria-label="Search requests" />
-          </label>
+          <div className="flex flex-wrap gap-2 items-center w-full sm:w-auto">
+            {cats?.length ? (
+              <Select
+                value={category}
+                onChange={(e) => (setCategory(e.target.value), setPage(1))}
+                aria-label="Filter by category"
+                options={[{ value: '', label: 'All categories' }, ...cats.map((c) => ({ value: c.key, label: c.name }))]}
+              />
+            ) : null}
+            <label className="flex items-center gap-2 h-11 px-3 rounded-xl border border-line-strong bg-white w-full sm:w-64 focus-within:border-ink">
+              <Search className="size-4 text-muted" />
+              <input value={search} maxLength={40} onChange={(e) => setSearch(e.target.value)} placeholder="Request, district, client" className="flex-1 bg-transparent outline-none text-[14px]" aria-label="Search requests" />
+            </label>
+          </div>
         }
       />
       <div className="flex flex-wrap gap-2">
@@ -80,7 +103,7 @@ export function Requests() {
                 <span key="n" className="font-bold">
                   {r.id}
                 </span>,
-                categoryOf(r.category).short,
+                catName(r.category),
                 r.district,
                 r.client,
                 r.advocate ? 'Adv. ' + r.advocate : r.declines ? <span className="text-[12.5px] text-orange">{r.declines} declined</span> : '—',
@@ -113,7 +136,9 @@ export function Requests() {
 export function RequestDetail() {
   const { id } = useParams()
   const { data: r, error, loading, reload } = useAdminData('/admin/requests/' + id)
+  const { data: cats } = useAdminData('/admin/categories')
   const [assigning, setAssigning] = useState(false)
+  const [previewPath, setPreviewPath] = useState(null)
   useLive('admin', { 'queue:update': (p) => p.number === id && reload(), reconnect: reload })
   if (loading && !r) return <PageLoader />
   if (error)
@@ -126,7 +151,8 @@ export function RequestDetail() {
         </Button>
       </Card>
     )
-  const c = categoryOf(r.category)
+  const liveCat = cats?.find((x) => x.key === r.category)
+  const c = { ...categoryOf(r.category), ...(liveCat ? { name: liveCat.name, short: liveCat.short || liveCat.name } : {}) }
   const st = ADMIN_REQ_STATUS[r.status] ?? { label: r.status, tone: 'neutral' }
   const canAssign = ['submitted', 'assigned'].includes(r.status)
   return (
@@ -161,7 +187,9 @@ export function RequestDetail() {
             {r.docs.length ? (
               <div className="flex flex-wrap gap-2 mt-1">
                 {r.docs.map((d) => (
-                  <SecureImage key={d.id} load={adminFileUrl} path={'/admin/requests/' + r.id + '/attachments/' + d.id} alt="Document" className="size-20 rounded-lg object-cover" />
+                  <button key={d.id} type="button" onClick={() => setPreviewPath('/admin/requests/' + r.id + '/attachments/' + d.id)} className="rounded-lg overflow-hidden border border-line hover:border-ink">
+                    <SecureImage load={adminFileUrl} path={'/admin/requests/' + r.id + '/attachments/' + d.id} alt="Document" className="size-20 object-cover" />
+                  </button>
                 ))}
               </div>
             ) : null}
@@ -227,8 +255,8 @@ export function RequestDetail() {
                 {r.assignments.map((a, i) => (
                   <li key={i} className="flex flex-wrap items-center gap-2 text-[13.5px]">
                     <span className="font-semibold">Adv. {a.advocate}</span>
-                    <Pill tone={RESPONSE[a.response][0]} dot={false}>
-                      {RESPONSE[a.response][1]}
+                    <Pill tone={RESPONSE[a.response]?.[0] ?? 'neutral'} dot={false}>
+                      {RESPONSE[a.response]?.[1] ?? a.response}
                     </Pill>
                     <span className="text-muted">assigned {when(a.assignedAt)}</span>
                     {a.reason ? <span className="w-full text-text-2">Reason: {a.reason}</span> : null}
@@ -254,7 +282,11 @@ export function RequestDetail() {
                   <p className="text-[10.5px] font-semibold text-muted mb-0.5">{m.from === 'advocate' ? 'Advocate' : 'Client'}</p>
                   <div className={cx('rounded-2xl px-3 py-2 text-[14px]', m.from === 'advocate' ? 'bg-ink text-white' : 'bg-white border border-line')}>
                     {m.kind === 'quote' ? 'Fee quote: ' + inr(m.quote.fee) + ' · ' + m.quote.scope : null}
-                    {m.kind === 'image' ? <SecureImage load={adminFileUrl} path={'/admin/requests/' + r.id + '/messages/' + m.id + '/file'} alt="Shared photo" className="size-40 rounded-lg object-cover" /> : null}
+                    {m.kind === 'image' ? (
+                      <button type="button" onClick={() => setPreviewPath('/admin/requests/' + r.id + '/messages/' + m.id + '/file')} className="rounded-lg overflow-hidden block">
+                        <SecureImage load={adminFileUrl} path={'/admin/requests/' + r.id + '/messages/' + m.id + '/file'} alt="Shared photo" className="size-40 object-cover" />
+                      </button>
+                    ) : null}
                     {m.kind === 'text' ? m.text : null}
                   </div>
                   <p className="text-[10.5px] text-[#8A857A] mt-0.5">{when(m.at)}</p>
@@ -264,7 +296,10 @@ export function RequestDetail() {
           </div>
         </Card>
       </div>
-      {assigning ? <AssignDrawer r={r} onClose={() => setAssigning(false)} onDone={() => (setAssigning(false), reload())} /> : null}
+      {assigning ? <AssignDrawer r={r} catLabel={c.short} onClose={() => setAssigning(false)} onDone={() => (setAssigning(false), reload())} /> : null}
+      <Modal open={!!previewPath} wide onClose={() => setPreviewPath(null)} title="Image">
+        {previewPath ? <SecureImage load={adminFileUrl} path={previewPath} alt="Attachment" className="max-h-[75vh] w-auto mx-auto rounded-lg object-contain" /> : null}
+      </Modal>
     </div>
   )
 }
@@ -312,7 +347,7 @@ function DisputeBox({ r, onDone }) {
   )
 }
 
-function AssignDrawer({ r, onClose, onDone }) {
+function AssignDrawer({ r, catLabel, onClose, onDone }) {
   const toast = useToast()
   const { data, error, loading } = useAdminData('/admin/requests/' + r.id + '/eligible')
   const [busy, setBusy] = useState(null)
@@ -329,9 +364,9 @@ function AssignDrawer({ r, onClose, onDone }) {
     }
   }
   return (
-    <Drawer open onClose={onClose} title={'Assign ' + r.id}>
+    <Drawer open onClose={() => !busy && onClose()} title={'Assign ' + r.id}>
       <p className="text-[13.5px] text-text-2">
-        Verified advocates practising <b>{categoryOf(r.category).short}</b> with an active membership. Same district ({r.district}) first, then the fewest active cases. Advocates who declined this request are left out.
+        Verified advocates practising <b>{catLabel || categoryOf(r.category).short}</b> with an active membership. Same district ({r.district}) first, then the fewest active cases. Advocates who declined this request are left out.
       </p>
       {loading && !data ? <PageLoader /> : null}
       {error ? <Note tone="orange">{error}</Note> : null}

@@ -7,7 +7,7 @@ import { requireAdmin, requireUser } from '../../middleware/auth.js'
 import { validate } from '../../middleware/validate.js'
 import { conflict, notFound, unauthorized } from '../../utils/errors.js'
 import { hmac, safeEqualHex } from '../../utils/crypto.js'
-import { ok } from '../../utils/http.js'
+import { ok, pageArgs, pageMeta } from '../../utils/http.js'
 import { toRupees } from '../../utils/money.js'
 import { getSettings } from '../settings/settings.service.js'
 import { User } from '../users/user.model.js'
@@ -179,9 +179,14 @@ export function invoiceRoutes() {
   })
 
   /** The owner's paid payments with invoices (app: My invoices). */
-  r.get('/invoices', requireUser(), async (req, res) => {
-    const list = await Payment.find({ user: req.auth.id, invoiceNo: { $exists: true } }).sort({ paidAt: -1 }).limit(200).lean()
-    ok(res, list.map((p) => ({ payment: p.number, invoiceNo: p.invoiceNo, purpose: p.purpose, total: toRupees(p.amounts.totalPaise + (p.amounts.walletPaise ?? 0)), gst: toRupees(p.amounts.gstPaise), paidAt: p.paidAt, status: p.status })))
+  r.get('/invoices', requireUser(), validate({ query: z.object({ page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(200).optional() }) }), async (req, res) => {
+    const pg = pageArgs({ limit: 200, ...req.valid.query }, 200)
+    const filter = { user: req.auth.id, invoiceNo: { $exists: true } }
+    const [list, total] = await Promise.all([
+      Payment.find(filter).sort({ paidAt: -1 }).skip(pg.skip).limit(pg.limit).lean(),
+      Payment.countDocuments(filter),
+    ])
+    ok(res, list.map((p) => ({ payment: p.number, invoiceNo: p.invoiceNo, purpose: p.purpose, total: toRupees(p.amounts.totalPaise + (p.amounts.walletPaise ?? 0)), gst: toRupees(p.amounts.gstPaise), paidAt: p.paidAt, status: p.status })), pageMeta(pg, total))
   })
 
   return r

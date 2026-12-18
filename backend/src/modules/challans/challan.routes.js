@@ -58,9 +58,14 @@ export function clientChallanRoutes() {
     created(res, { order: orderView(out.order), payment: paymentView(out.payment), gateway: { provider: g.provider, keyId: g.keyId ?? null, orderId: g.orderId, amount: g.amountPaise, currency: g.currency } })
   })
 
-  r.get('/challans/orders', async (req, res) => {
-    const list = await ChallanOrder.find({ user: req.auth.id, status: { $nin: ['cancelled', 'awaiting_payment'] } }).sort({ createdAt: -1 }).limit(100).lean()
-    ok(res, list.map(orderView))
+  r.get('/challans/orders', validate({ query: z.object({ page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }), async (req, res) => {
+    const pg = pageArgs({ limit: 100, ...req.valid.query })
+    const filter = { user: req.auth.id, status: { $nin: ['cancelled', 'awaiting_payment'] } }
+    const [list, total] = await Promise.all([
+      ChallanOrder.find(filter).sort({ createdAt: -1 }).skip(pg.skip).limit(pg.limit).lean(),
+      ChallanOrder.countDocuments(filter),
+    ])
+    ok(res, list.map(orderView), pageMeta(pg, total))
   })
 
   r.get('/challans/orders/:number', validate({ params: orderParam }), async (req, res) => {
@@ -80,15 +85,15 @@ export function adminChallanRoutes() {
 
   r.get(
     '/',
-    validate({ query: z.object({ status: z.enum(['processing', 'completed', 'refunded', 'all']).default('processing'), q: z.string().trim().max(30).optional(), page: z.coerce.number().int().min(1).optional() }) }),
+    validate({ query: z.object({ status: z.enum(['processing', 'completed', 'refunded', 'all']).default('processing'), q: z.string().trim().max(30).optional(), page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }),
     async (req, res) => {
       const q = req.valid.query
-      const pg = pageArgs({ ...q, limit: 25 })
+      const pg = pageArgs({ limit: 25, ...q })
       const f = q.status === 'all' ? { status: { $in: ['processing', 'completed', 'refunded'] } } : { status: q.status }
       if (q.q) {
         const rawRe = new RegExp(escapeRegex(q.q), 'i')
-        const plateRe = new RegExp(escapeRegex(normalisePlate(q.q)), 'i')
-        f.$or = [{ number: rawRe }, { 'vehicle.plate': plateRe }, { 'items.challanNo': rawRe }]
+        const norm = normalisePlate(q.q)
+        f.$or = [{ number: rawRe }, ...(norm ? [{ 'vehicle.plate': new RegExp(escapeRegex(norm), 'i') }] : []), { 'items.challanNo': rawRe }]
       }
       // Waiting orders: the closest deadline first.
       const sort = q.status === 'processing' ? { dueBy: 1 } : { updatedAt: -1 }

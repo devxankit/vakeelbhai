@@ -91,7 +91,7 @@ async function pruneDeadTokens(tokens, responses) {
       { $or: [{ fcmTokens: { $in: dead } }, { fcmTokenMobile: { $in: dead } }] },
       { $pull: { fcmTokens: { $in: dead }, fcmTokenMobile: { $in: dead } } },
     ).catch((err) => logger.warn({ err }, 'Failed to prune expired FCM tokens'))
-    await Session.updateMany({ kind: 'admin', fcmToken: { $in: dead } }, { $set: { fcmToken: null, fcmPlatform: null } }).catch((err) => logger.warn({ err }, 'Failed to prune expired admin FCM tokens'))
+    await Session.updateMany({ fcmToken: { $in: dead } }, { $set: { fcmToken: null, fcmPlatform: null } }).catch((err) => logger.warn({ err }, 'Failed to prune expired session FCM tokens'))
   }
 }
 

@@ -3,7 +3,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { requireUser } from '../../middleware/auth.js'
 import { validate } from '../../middleware/validate.js'
-import { ok } from '../../utils/http.js'
+import { ok, pageArgs, pageMeta } from '../../utils/http.js'
 import { logger } from '../../utils/logger.js'
 import { toUser } from '../../realtime/io.js'
 import { sendPushToUser } from '../../providers/push/firebase.js'
@@ -50,9 +50,15 @@ export function notificationRoutes() {
   const r = Router()
   r.use(requireUser())
 
-  r.get('/', async (req, res) => {
-    const [list, unread] = await Promise.all([Notification.find({ user: req.auth.id }).sort({ createdAt: -1 }).limit(100).lean(), Notification.countDocuments({ user: req.auth.id, readAt: null })])
-    ok(res, list.map(view), { unread })
+  r.get('/', validate({ query: z.object({ page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }), async (req, res) => {
+    const pg = pageArgs({ limit: 100, ...req.valid.query })
+    const filter = { user: req.auth.id }
+    const [list, total, unread] = await Promise.all([
+      Notification.find(filter).sort({ createdAt: -1 }).skip(pg.skip).limit(pg.limit).lean(),
+      Notification.countDocuments(filter),
+      Notification.countDocuments({ user: req.auth.id, readAt: null }),
+    ])
+    ok(res, list.map(view), { unread, ...pageMeta(pg, total) })
   })
 
   /** Mark all (or the given ones) as read. */

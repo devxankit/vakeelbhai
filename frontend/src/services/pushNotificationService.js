@@ -99,7 +99,12 @@ export async function setupForegroundNotificationHandler(handler) {
         if (link) {
           n.onclick = () => {
             window.focus()
-            window.location.assign(link)
+            try {
+              const target = new URL(String(link), window.location.origin)
+              if (target.origin === window.location.origin) window.location.assign(target.href)
+            } catch {
+              /* ignore invalid link */
+            }
             n.close()
           }
         }

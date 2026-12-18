@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowRight, BadgeCheck, Car, Check, ChevronDown, FileText, Lock, MessageCircle, Receipt, Scale, ShieldCheck, Wallet } from 'lucide-react'
 import { Button, CategoryArt, Dropdown, Field, Note, cx } from '@/components/ui'
@@ -16,6 +16,7 @@ function Hero() {
   const meta = usePublic('/meta')
   const cats = meta?.categories?.length ? meta.categories : CATEGORIES
   const [cat, setCat] = useState('matrimonial')
+  const activeCat = cats.some((c) => c.key === cat) ? cat : cats[0]?.key || 'matrimonial'
   const [district, setDistrict] = useState('Indore')
   return (
     <section className="bg-ink text-white">
@@ -29,12 +30,12 @@ function Hero() {
           <form
             onSubmit={(e) => {
               e.preventDefault()
-              nav('/app/new?category=' + cat + '&district=' + encodeURIComponent(district))
+              nav('/app/new?category=' + activeCat + '&district=' + encodeURIComponent(district))
             }}
             className="flex flex-wrap gap-2.5 bg-ink-2 border border-ink-line rounded-2xl p-2 max-w-xl">
             <Dropdown
               aria-label={t('Legal service')}
-              value={cat}
+              value={activeCat}
               onChange={(e) => setCat(e.target.value)}
               options={cats.map((c) => ({ value: c.key, label: t(c.name) }))}
               className="flex-[1.5_1_220px] min-w-0 h-12 rounded-[10px] bg-white text-text px-3.5 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-gold"
@@ -46,7 +47,7 @@ function Hero() {
               options={withValue(meta?.districts ?? DISTRICTS, district)}
               className="flex-[1_1_130px] min-w-0 h-12 rounded-[10px] bg-white text-text px-3.5 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-gold"
             />
-            <button className="flex-[1_1_180px] h-12 rounded-[10px] bg-gold text-ink font-bold hover:bg-gold-dark">{t('Request an advocate')}</button>
+            <button type="submit" className="flex-[1_1_180px] h-12 rounded-[10px] bg-gold text-ink font-bold hover:bg-gold-dark">{t('Request an advocate')}</button>
           </form>
           <div className="flex flex-wrap gap-x-6 gap-y-2 text-[13.5px] font-medium text-on-ink">
             <span>✓ {t('Private in-app chat')}</span>
@@ -74,7 +75,7 @@ function ServiceGrid() {
   const meta = usePublic('/meta')
   const cats = meta?.categories?.length ? meta.categories : CATEGORIES
   return (
-    <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(230px,1fr))]">
+    <div className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,230px),1fr))]">
       {cats.map((c) => (
         <Link key={c.key} to={'/services/' + c.key} className="card p-2.5 pb-4 flex flex-col gap-2 hover:border-line-strong hover:shadow-card transition">
           <CategoryArt k={c.key} pad={0.14} className="w-full aspect-[16/10] rounded-xl" />
@@ -96,7 +97,7 @@ function HowItWorks() {
   return (
     <div className="card p-6 sm:p-9 flex flex-col gap-7">
       <H2>{t('How it works')}</H2>
-      <div className="grid gap-7 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
+      <div className="grid gap-7 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]">
         {steps.map(([h, p], i) => (
           <div key={h} className="flex flex-col gap-2.5">
             <span className="grid size-9 place-items-center rounded-full bg-ink text-gold font-extrabold">{i + 1}</span>
@@ -109,37 +110,55 @@ function HowItWorks() {
   )
 }
 
-/** Public data (content, meta), fetched once per page load and shared. */
-const cache = {}
-function usePublic(path) {
-  const [data, setData] = useState(cache[path] ?? null)
-  useEffect(() => {
-    if (cache[path]) return
-    let live = true
-    publicApi(path)
+/** Public data (content, meta), fetched once per page load and shared across components. */
+const publicCache = {}
+const publicInflight = {}
+function fetchPublic(path) {
+  if (publicCache[path]) return Promise.resolve(publicCache[path])
+  if (!publicInflight[path]) {
+    publicInflight[path] = publicApi(path)
       .then((j) => {
-        cache[path] = j.data
-        if (live) setData(j.data)
+        publicCache[path] = j.data
+        return j.data
       })
-      .catch(() => {})
+      .finally(() => {
+        delete publicInflight[path]
+      })
+  }
+  return publicInflight[path]
+}
+function usePublicState(path) {
+  const [state, setState] = useState(() => ({ data: publicCache[path] ?? null, error: '', loading: !publicCache[path] }))
+  const load = useCallback(() => {
+    if (publicCache[path]) {
+      setState({ data: publicCache[path], error: '', loading: false })
+      return
+    }
+    let live = true
+    setState({ data: null, error: '', loading: true })
+    fetchPublic(path)
+      .then((d) => live && setState({ data: d, error: '', loading: false }))
+      .catch((e) => live && setState({ data: null, error: e?.message || 'Could not load content', loading: false }))
     return () => {
       live = false
     }
   }, [path])
-  return data
+  useEffect(() => load(), [load])
+  return { ...state, reload: load }
 }
+const usePublic = (path) => usePublicState(path).data
 
 function Faq({ limit }) {
   const t = useT()
   const content = usePublic('/content')
-  const all = content ? content.faqs.filter((f) => f.audience !== 'advocate') : FAQS
+  const all = (content?.faqs ?? FAQS).filter((f) => f.audience !== 'advocate')
   const items = limit ? all.slice(0, limit) : all
   const [open, setOpen] = useState(0)
   return (
     <div className="flex flex-col gap-3">
       {items.map((f, i) => (
-        <div key={f.q} className="card">
-          <button className="w-full flex items-center justify-between gap-4 px-5 py-4 text-left text-[15px] font-bold" aria-expanded={open === i} onClick={() => setOpen(open === i ? -1 : i)}>
+        <div key={i + '-' + f.q} className="card">
+          <button type="button" className="w-full flex items-center justify-between gap-4 px-5 py-4 text-left text-[15px] font-bold" aria-expanded={open === i} onClick={() => setOpen(open === i ? -1 : i)}>
             {t(f.q)}
             <ChevronDown className={cx('size-5 shrink-0 transition', open === i && 'rotate-180')} />
           </button>
@@ -188,7 +207,7 @@ export function Home() {
       <section className="wrap py-12">
         <HowItWorks />
       </section>
-      <section className="wrap pb-12 grid gap-4 grid-cols-[repeat(auto-fit,minmax(320px,1fr))]">
+      <section className="wrap pb-12 grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,320px),1fr))]">
         <div className="rounded-[20px] overflow-hidden bg-ink text-white flex flex-col">
           <img src={IMG.bannerTraffic} alt="" className="w-full h-44 object-cover" />
           <div className="p-6 flex flex-col gap-2.5">
@@ -239,11 +258,16 @@ export function Services() {
 export function ServiceDetail() {
   const t = useT()
   const { key } = useParams()
-  const meta = usePublic('/meta')
-  const base = categoryOf(key)
+  const { data: meta, loading: loadingMeta } = usePublicState('/meta')
+  const knownStatic = CATEGORIES.find((x) => x.key === key)
   const live = meta?.categories?.find((x) => x.key === key)
+  const base = categoryOf(key)
   const c = live ? { ...base, ...live, docs: live.docs?.length ? live.docs : base.docs } : base
-  useTitle(c.name, c.long)
+  useTitle(knownStatic || live ? c.name : loadingMeta ? 'Loading' : 'Service not found', c.long)
+  if (!knownStatic && !live) {
+    if (loadingMeta) return <section className="wrap py-20 text-muted">{t('Loading…')}</section>
+    return <NotFound />
+  }
   return (
     <>
       <section className="bg-ink text-white">
@@ -302,6 +326,7 @@ export function ChallanPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault()
+            if (num.replace(/\s/g, '').length < 8) return
             nav('/app/challan?plate=' + encodeURIComponent(num.trim().toUpperCase()))
           }}
           className="flex flex-wrap gap-2.5">
@@ -383,7 +408,7 @@ export function ForAdvocates() {
           <img src={IMG.emblem} alt="" className="w-[180px] mx-auto" />
         </div>
       </section>
-      <section className="wrap py-12 grid gap-4 grid-cols-[repeat(auto-fit,minmax(250px,1fr))]">
+      <section className="wrap py-12 grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,250px),1fr))]">
         {[
           [BadgeCheck, 'Verified badge', 'Clients see your verified badge, experience and court once you accept their request.'],
           [MessageCircle, 'Private chat', 'Talk to clients in the app. Phone numbers are never shared on either side.'],
@@ -415,11 +440,11 @@ export function ForAdvocates() {
             <span className="font-semibold">{inr(ex.base)}</span>
           </div>
           <div className="flex justify-between text-[14px]">
-            <span>{t('Platform commission')} ({Math.round(rates.commission * 100)}%)</span>
+            <span>{t('Platform commission')} ({Number((rates.commission * 100).toFixed(2))}%)</span>
             <span className="font-semibold">−{inr(ex.commission)}</span>
           </div>
           <div className="flex justify-between text-[14px]">
-            <span>{t('GST on commission')} ({Math.round(rates.gst * 100)}%)</span>
+            <span>{t('GST on commission')} ({Number((rates.gst * 100).toFixed(2))}%)</span>
             <span className="font-semibold">−{inr(ex.gstOnCommission)}</span>
           </div>
           <div className="flex justify-between text-[16px] font-extrabold border-t border-line pt-3">
@@ -503,16 +528,25 @@ export function Help() {
 export function Legal() {
   const t = useT()
   const { doc } = useParams()
-  const content = usePublic('/content')
+  const { data: content, error, reload } = usePublicState('/content')
   const d = content?.[['terms', 'privacy', 'refund'].includes(doc) ? doc : 'terms']
   useTitle(d?.title ?? 'Legal')
-  if (!d) return <section className="wrap py-14 text-muted">…</section>
+  if (error)
+    return (
+      <section className="wrap py-14 flex flex-col items-start gap-3">
+        <p className="text-muted">{error}</p>
+        <Button size="sm" variant="line" onClick={reload}>
+          {t('Try again')}
+        </Button>
+      </section>
+    )
+  if (!d) return <section className="wrap py-14 text-muted">{t('Loading…')}</section>
   return (
     <section className="wrap py-14 max-w-[820px] flex flex-col gap-4">
       <h1 className="font-serif font-bold text-[clamp(2rem,4.4vw,2.6rem)]">{d.title}</h1>
       {d.draft ? <Note tone="gold">{t('Draft text. The final version is provided before launch.')}</Note> : null}
-      {d.body.map((p) => (
-        <p key={p} className="text-[15.5px] leading-relaxed text-text-2">
+      {d.body.map((p, i) => (
+        <p key={i} className="text-[15.5px] leading-relaxed text-text-2">
           {p}
         </p>
       ))}

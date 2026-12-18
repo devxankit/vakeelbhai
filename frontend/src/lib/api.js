@@ -14,7 +14,7 @@ export class ApiError extends Error {
   constructor(status, body) {
     super(body?.error?.message || (status ? 'Something went wrong (' + status + ')' : 'Could not reach the server. Check your connection.'))
     this.status = status
-    this.code = body?.error?.code || 'NETWORK'
+    this.code = body?.error?.code || (status ? 'HTTP_' + status : 'NETWORK')
     this.details = body?.error?.details
   }
 }
@@ -41,13 +41,15 @@ async function raw(path, { method = 'GET', body, token, headers = {}, as = 'json
 /** One logged-in party: token in memory, silent refresh through the cookie, one retry on 401. */
 function makeSession({ refreshPath, headers = {} }) {
   let token = null
+  let gen = 0
   let refreshing = null
   let signedOut = () => {}
 
   const refresh = () => {
+    const g = gen
     refreshing ??= raw(refreshPath, { method: 'POST', body: {}, headers: { ...headers, 'X-Requested-With': 'XMLHttpRequest' } })
       .then((j) => {
-        token = j.data.accessToken
+        if (gen === g) token = j.data.accessToken
         return j.data
       })
       .finally(() => (refreshing = null))
@@ -56,18 +58,24 @@ function makeSession({ refreshPath, headers = {} }) {
 
   const call = async (path, opts = {}) => {
     const o = { ...opts, headers: { ...headers, ...opts.headers } }
+    const sentToken = token
     try {
-      return await raw(path, { ...o, token })
+      return await raw(path, { ...o, token: sentToken })
     } catch (e) {
-      if (e.status !== 401 || !token) throw e
+      if (e.status !== 401 || !sentToken) throw e
+      if (token && token !== sentToken) return raw(path, { ...o, token })
+      const g = gen
       try {
         await refresh()
       } catch (re) {
         // Only a real "no" from the server ends the session. A network error or a rate limit
         // (429) keeps the user logged in, like the app does.
         if (re.status === 401 || re.status === 403) {
-          token = null
-          signedOut()
+          if (gen === g) {
+            token = null
+            gen++
+            signedOut()
+          }
         }
         throw re.status === 401 || re.status === 403 ? e : re
       }
@@ -78,8 +86,14 @@ function makeSession({ refreshPath, headers = {} }) {
   return {
     call,
     refresh,
-    set: (t) => (token = t),
-    clear: () => (token = null),
+    set: (t) => {
+      gen++
+      token = t
+    },
+    clear: () => {
+      gen++
+      token = null
+    },
     token: () => token,
     onSignedOut: (fn) => (signedOut = fn),
     /** A private image (document, photo) as an object URL. Revoke it when done. */

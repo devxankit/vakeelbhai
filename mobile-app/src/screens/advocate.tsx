@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Image, ScrollView, View } from 'react-native';
 import { toast, confirm } from '../components/feedback';
 import {
@@ -34,7 +34,7 @@ import { CASE_STATUS, Emblem, MembershipCard } from '../components/brand';
 import { CategoryArt } from '../components/art';
 import { LoadError, Loading, SecureImage, usePay } from '../components/data';
 import { colors, categoryTone } from '../theme';
-import { categoryOf, DISTRICTS, DOC_STEPS, STATES, withValue } from '../data/catalog';
+import { CATEGORIES, categoryOf, DISTRICTS, DOC_STEPS, STATES, withValue } from '../data/catalog';
 import { AdvocateMe, CaseStatus, useAdvocateMe, useApp } from '../store/AppStore';
 import { advocateRoute } from '../navigation/routes';
 import { api, errText, photoForm } from '../api/client';
@@ -127,14 +127,16 @@ export function AdvDetails({ navigation }: P) {
   const [district, setDistrict] = useState(a?.district || 'Indore');
   const [photo, setPhoto] = useState<string | null>(null);
   const [photoV, setPhotoV] = useState(0);
+  const [photoBusy, setPhotoBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const locked = a?.verification.status !== 'draft';
   const hasPhoto = !!a?.hasPhoto || !!photo;
   const ok = name.trim().replace(/^adv\.?\s*/i, '').length >= 2 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) && address.trim().length >= 5 && hasPhoto;
 
   const upload = async (u: string | null) => {
-    if (!u) return;
+    if (!u || photoBusy) return;
     setPhoto(u);
+    setPhotoBusy(true);
     try {
       await api('/advocate/photo', { method: 'PUT', form: photoForm(u) });
       setPhotoV(v => v + 1);
@@ -142,6 +144,8 @@ export function AdvDetails({ navigation }: P) {
     } catch (e) {
       setPhoto(null);
       toast.error(tr('Photo not saved'), errText(e));
+    } finally {
+      setPhotoBusy(false);
     }
   };
 
@@ -166,7 +170,7 @@ export function AdvDetails({ navigation }: P) {
         {locked ? <Note tone="neutral">Your details are with our verification team and cannot be changed now.</Note> : null}
         <View style={{ alignItems: 'center', gap: 10 }}>
           <Tap
-            disabled={locked}
+            disabled={locked || photoBusy}
             onPress={async () => upload(await takePhoto(true))}
             accessibilityLabel={tr('Take profile photo')}
             style={{ width: 104, height: 104, borderRadius: 52, backgroundColor: colors.white, borderWidth: 2, borderColor: hasPhoto ? colors.gold : colors.lineStrong, borderStyle: hasPhoto ? 'solid' : 'dashed', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
@@ -174,12 +178,12 @@ export function AdvDetails({ navigation }: P) {
           </Tap>
           {!locked ? (
             <View style={{ flexDirection: 'row', gap: 16 }}>
-              <Tap onPress={async () => upload(await takePhoto(true))} hitSlop={8}>
+              <Tap disabled={photoBusy} onPress={async () => upload(await takePhoto(true))} hitSlop={8}>
                 <T w="semibold" size={13} color={colors.goldText}>
-                  {hasPhoto ? 'Retake selfie' : 'Take a selfie'}
+                  {photoBusy ? 'Uploading…' : hasPhoto ? 'Retake selfie' : 'Take a selfie'}
                 </T>
               </Tap>
-              <Tap onPress={async () => upload(await choosePhoto())} hitSlop={8}>
+              <Tap disabled={photoBusy} onPress={async () => upload(await choosePhoto())} hitSlop={8}>
                 <T w="semibold" size={13} color={colors.goldText}>
                   Choose photo
                 </T>
@@ -190,9 +194,9 @@ export function AdvDetails({ navigation }: P) {
             Clients see this photo after you accept their request
           </T>
         </View>
-        <Field label="Full name" value={name} onChangeText={setName} placeholder="e.g. Rohan Malhotra" />
-        <Field label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" placeholder="name@example.com" />
-        <Field label="Address" value={address} onChangeText={setAddress} placeholder="Chamber or office address" />
+        <Field label="Full name" value={name} onChangeText={setName} maxLength={80} placeholder="e.g. Rohan Malhotra" />
+        <Field label="Email" value={email} onChangeText={setEmail} maxLength={120} keyboardType="email-address" placeholder="name@example.com" />
+        <Field label="Address" value={address} onChangeText={setAddress} maxLength={300} placeholder="Chamber or office address" />
         <Select label="State" value={state} options={withValue(meta?.states ?? STATES, state)} onChange={setState} placeholder="Choose your state" />
         <Select label="District" value={district} options={withValue(meta?.districts ?? DISTRICTS, district)} onChange={setDistrict} placeholder="Choose your district" />
         <T size={12} color={colors.muted} raw>
@@ -200,7 +204,7 @@ export function AdvDetails({ navigation }: P) {
         </T>
       </Body>
       <BottomBar>
-        <Button title="Next" disabled={!ok || locked} loading={busy} onPress={save} />
+        <Button title="Next" disabled={!ok || locked || photoBusy} loading={busy} onPress={save} />
         {!hasPhoto ? (
           <T size={12} color={colors.muted} center>
             Add a profile photo to continue
@@ -222,7 +226,7 @@ export function AdvPractice({ navigation }: P) {
   const [courts, setCourts] = useState(a?.courts || (a?.district ? a.district + ' District Court' : ''));
   const [enrol, setEnrol] = useState(a?.enrolmentNumber ?? '');
   const [busy, setBusy] = useState(false);
-  const ok = practice.length > 0 && /^\d{1,2}$/.test(years) && courts.trim().length > 2 && enrol.trim().length >= 5;
+  const ok = practice.length > 0 && practice.length <= 7 && /^\d{1,2}$/.test(years) && Number(years) <= 70 && courts.trim().length > 2 && enrol.trim().length >= 5;
   const save = async () => {
     setBusy(true);
     try {
@@ -244,16 +248,20 @@ export function AdvPractice({ navigation }: P) {
       <Body>
         {locked ? <Note tone="neutral">Your practice details are with our verification team. To change them, contact support.</Note> : null}
         <T w="semibold" size={13} color={colors.text2}>
-          Practice areas (pick one or more)
+          Practice areas (pick 1 to 7)
         </T>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-          {(meta?.categories ?? []).map(c => {
+          {(meta?.categories?.length ? meta.categories : CATEGORIES).map(c => {
             const on = practice.includes(c.key);
             return (
               <Tap
                 key={c.key}
                 disabled={locked}
-                onPress={() => setPractice(on ? practice.filter(x => x !== c.key) : [...practice, c.key])}
+                onPress={() => {
+                  if (on) setPractice(practice.filter(x => x !== c.key));
+                  else if (practice.length >= 7) toast.info(tr('Maximum reached'), tr('You can pick up to 7 practice areas.'));
+                  else setPractice([...practice, c.key]);
+                }}
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: on }}
                 style={{ width: '48%', flexGrow: 1, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 8, borderRadius: 12, backgroundColor: on ? colors.goldTint : colors.white, borderWidth: on ? 2 : 1, borderColor: on ? colors.ink : colors.line }}>
@@ -266,9 +274,9 @@ export function AdvPractice({ navigation }: P) {
             );
           })}
         </View>
-        <Field label="Years of practice" value={years} onChangeText={t => setYears(t.replace(/\D/g, '').slice(0, 2))} keyboardType="number-pad" placeholder="e.g. 8" />
-        <Field label="Court(s) where you practise" value={courts} onChangeText={setCourts} placeholder="e.g. Indore District Court" />
-        <Field label="Bar enrolment number" value={enrol} onChangeText={t => setEnrol(t.toUpperCase())} placeholder="e.g. MP/1287/2014" />
+        <Field label="Years of practice" editable={!locked} value={years} onChangeText={t => setYears(t.replace(/\D/g, '').slice(0, 2))} keyboardType="number-pad" placeholder="e.g. 8" />
+        <Field label="Court(s) where you practise" editable={!locked} value={courts} onChangeText={setCourts} maxLength={200} placeholder="e.g. Indore District Court" />
+        <Field label="Bar enrolment number" editable={!locked} value={enrol} onChangeText={t => setEnrol(t.toUpperCase())} maxLength={40} placeholder="e.g. MP/1287/2014" />
       </Body>
       {!locked ? (
         <BottomBar>
@@ -285,12 +293,16 @@ export function AdvDoc({ navigation, route }: P) {
   const { reloadMe } = useApp();
   const a = useAdvocateMe();
   useLang();
-  const i: number = route.params?.i ?? 0;
+  const rawIndex = Number(route.params?.i ?? 0);
+  const i: number = Number.isFinite(rawIndex) ? Math.max(0, Math.min(rawIndex, DOC_STEPS.length - 1)) : 0;
   const retake: boolean = !!route.params?.retake;
   const d = DOC_STEPS[i];
   const server = a?.documents.find(x => x.key === d.key);
   const [uri, setUri] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    setUri(null);
+  }, [i, retake]);
   const has = !!uri || (!retake && !!server && server.status !== 'missing');
 
   const next = async () => {
@@ -370,15 +382,15 @@ export function AdvDoc({ navigation, route }: P) {
             {/* Change the photo: camera or gallery. Locked once the team is verifying. */}
             {uri || a?.verification.status === 'draft' ? (
               <View style={{ flexDirection: 'row', gap: 10 }}>
-                <Button title="Retake" variant="line" icon={RotateCcw} style={{ flex: 1 }} onPress={async () => { const u = await takePhoto(); if (u) setUri(u); }} />
-                <Button title="Gallery" variant="line" icon={ImageIcon} style={{ flex: 1 }} onPress={async () => { const u = await choosePhoto(); if (u) setUri(u); }} />
+                <Button title="Retake" variant="line" icon={RotateCcw} disabled={busy} style={{ flex: 1 }} onPress={async () => { const u = await takePhoto(); if (u) setUri(u); }} />
+                <Button title="Gallery" variant="line" icon={ImageIcon} disabled={busy} style={{ flex: 1 }} onPress={async () => { const u = await choosePhoto(); if (u) setUri(u); }} />
               </View>
             ) : null}
           </>
         ) : (
           <>
-            <Button title="Take photo" icon={Camera} onPress={async () => { const u = await takePhoto(); if (u) setUri(u); }} />
-            <Button title="Choose from gallery" variant="line" icon={ImageIcon} onPress={async () => { const u = await choosePhoto(); if (u) setUri(u); }} />
+            <Button title="Take photo" icon={Camera} disabled={busy} onPress={async () => { const u = await takePhoto(); if (u) setUri(u); }} />
+            <Button title="Choose from gallery" variant="line" icon={ImageIcon} disabled={busy} onPress={async () => { const u = await choosePhoto(); if (u) setUri(u); }} />
           </>
         )}
       </BottomBar>
@@ -487,6 +499,9 @@ export function AdvStatus({ navigation }: P) {
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waiting]);
+  useEffect(() => {
+    if (a?.verification.status === 'approved' && a?.membership?.active) goNext(navigation, a);
+  }, [a, navigation]);
   if (!a) return null;
   const v = a.verification.status;
   const re = v === 'reupload';
@@ -583,8 +598,13 @@ export function Plans({ navigation, route }: P) {
   const a = useAdvocateMe();
   useLang();
   const renewing = !!route.params?.renew;
-  const plans = meta?.plans ?? [];
+  const plans = useMemo(() => meta?.plans ?? [], [meta?.plans]);
   const [plan, setPlan] = useState(plans.find(p => p.best)?.id ?? plans[0]?.id ?? '');
+  useEffect(() => {
+    if ((!plan || !plans.some(p => p.id === plan)) && plans.length) {
+      setPlan(plans.find(p => p.best)?.id ?? plans[0].id);
+    }
+  }, [plan, plans]);
   const [paying, setPaying] = useState(false);
   const [code, setCode] = useState('');
   const { pay, sheet } = usePay();
@@ -610,8 +630,16 @@ export function Plans({ navigation, route }: P) {
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title={renewing ? 'Renew membership' : 'Membership'} onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined} />
       <Body>
-        {!renewing ? <Note icon={ShieldCheck}>Documents approved. One step left.</Note> : null}
-        <MembershipCard adv={a} planName={sel?.name} preview={!a.membership} />
+        {!renewing ? (
+          <Note icon={ShieldCheck}>Documents approved. One step left.</Note>
+        ) : a.membership ? (
+          <Note tone="neutral">
+            {a.membership.active
+              ? tr('Your new period starts when the current one ends ({d}).', { d: dateShort(ts(a.membership.endAt)) })
+              : tr('Your previous membership expired on {d}. Your new period starts today.', { d: dateShort(ts(a.membership.endAt)) })}
+          </Note>
+        ) : null}
+        <MembershipCard adv={a} planName={sel?.name} preview={!a.membership} meta={meta} />
         <T w="bold" size={17} style={{ marginTop: 4 }}>
           Choose a plan
         </T>
@@ -683,6 +711,7 @@ export function Plans({ navigation, route }: P) {
 }
 
 export function MembershipCardScreen({ navigation }: P) {
+  const { meta } = useApp();
   const a = useAdvocateMe();
   if (!a) return null;
   const m = a.membership;
@@ -690,7 +719,7 @@ export function MembershipCardScreen({ navigation }: P) {
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Membership card" onBack={() => navigation.goBack()} />
       <Body>
-        <MembershipCard adv={a} />
+        <MembershipCard adv={a} meta={meta} />
         <Card style={{ gap: 10 }}>
           <BillRow label="Plan" value={m?.planName ?? '—'} raw />
           <BillRow label="Member ID" value={m?.memberId ?? '—'} raw />
@@ -718,7 +747,7 @@ function ClientIcon({ size = 38 }: { size?: number }) {
 
 function CaseRow({ c, onPress }: { c: Case; onPress: () => void }) {
   const { meta } = useApp();
-  const st = CASE_STATUS[c.status];
+  const st = CASE_STATUS[c.status] ?? { label: c.status, tone: 'neutral' as const };
   return (
     <Tap onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderTopWidth: 1, borderTopColor: colors.lineSoft }}>
       <ClientIcon />
@@ -790,10 +819,10 @@ export function AdvDashboard({ navigation }: P) {
           <Emblem size={26} />
           <View style={{ flex: 1 }}>
             <T w="bold" size={13} color={colors.gold} raw>
-              {(m?.planName ?? '') + ' ' + tr('member') + ' · ' + (m?.memberId ?? '')}
+              {m ? (m.planName ? m.planName + ' ' + tr('member') : tr('Member')) + ' · ' + m.memberId : tr('Membership')}
             </T>
             <T size={12} w="medium" color={colors.onInkMuted} raw>
-              {tr('Active till') + ' ' + (m ? dateShort(ts(m.endAt)) : '—') + ' · ' + tr('View card')}
+              {m?.active ? tr('Active till') + ' ' + dateShort(ts(m.endAt)) + ' · ' + tr('View card') : m ? tr('Expired') + ' · ' + tr('Renew now') : tr('View membership')}
             </T>
           </View>
           <ChevronRight size={18} color={colors.onInkMuted} />
@@ -811,7 +840,7 @@ export function AdvDashboard({ navigation }: P) {
           </View>
 
           <View style={{ gap: 10 }}>
-            <SectionHeader title={tr('New requests') + ' · ' + fresh.length} action="All cases" onAction={() => navigation.navigate('Cases')} />
+            <SectionHeader title={tr('New requests') + ' · ' + (cases.meta?.counts?.new ?? fresh.length)} action="All cases" onAction={() => navigation.navigate('Cases')} />
             {!cases.data ? (
               <Loading />
             ) : fresh.length === 0 ? (
@@ -842,7 +871,7 @@ export function AdvDashboard({ navigation }: P) {
                       {'"' + c.issue + '" · ' + c.district + ' · ' + c.lang}
                     </T>
                     <View style={{ flexDirection: 'row', gap: 8 }}>
-                      <Button title="Accept" small style={{ flex: 1 }} loading={accepting === c.id} onPress={() => accept(c.id)} />
+                      <Button title="Accept" small style={{ flex: 1 }} loading={accepting === c.id} disabled={!!accepting} onPress={() => accept(c.id)} />
                       <Button title="View" small variant="line" onPress={() => navigation.navigate('CaseDetail', { id: c.id })} />
                     </View>
                   </Card>
@@ -853,7 +882,7 @@ export function AdvDashboard({ navigation }: P) {
 
           <Card style={{ paddingVertical: 4 }}>
             <View style={{ paddingTop: 12, paddingBottom: 8 }}>
-              <SectionHeader title="Active cases" action={active.length ? tr('See all') : undefined} onAction={() => navigation.navigate('Cases')} />
+              <SectionHeader title="Active cases" action={active.length ? 'See all' : undefined} onAction={() => navigation.navigate('Cases')} />
             </View>
             {active.length === 0 ? (
               <T size={13} color={colors.muted} style={{ paddingBottom: 12 }}>
@@ -900,35 +929,55 @@ function Stat({ label, value, onPress }: { label: string; value: string; onPress
 export function AdvCases({ navigation }: P) {
   useLang();
   const [tab, setTab] = useState<'new' | 'active' | 'completed'>('active');
-  const list = useApi<Case[]>('/advocate/cases?tab=' + tab);
-  useLive({ 'case:new': list.reload, 'request:update': list.reload, reconnect: list.reload });
+  const [page, setPage] = useState(1);
+  const [items, setItems] = useState<Case[]>([]);
+  const list = useApi<Case[]>('/advocate/cases?limit=25&tab=' + tab + '&page=' + page);
+  useEffect(() => {
+    if (!list.data) return;
+    setItems(prev => (page === 1 ? list.data! : [...prev, ...list.data!.filter(x => !prev.some(p => p.id === x.id))]));
+  }, [list.data, page]);
+  const reloadAll = () => {
+    if (page === 1) list.reload();
+    else setPage(1);
+  };
+  useLive({ 'case:new': reloadAll, 'request:update': reloadAll, reconnect: reloadAll });
+  const switchTab = (k: 'new' | 'active' | 'completed') => {
+    if (k === tab) return;
+    setTab(k);
+    setPage(1);
+    setItems([]);
+  };
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Cases" />
       <View style={{ flexDirection: 'row', backgroundColor: colors.white, borderBottomWidth: 1, borderBottomColor: colors.line }}>
         {(['new', 'active', 'completed'] as const).map(k => (
-          <Tap key={k} onPress={() => setTab(k)} style={{ flex: 1, height: 46, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 3, borderBottomColor: tab === k ? colors.gold : 'transparent' }}>
+          <Tap key={k} onPress={() => switchTab(k)} style={{ flex: 1, height: 46, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 3, borderBottomColor: tab === k ? colors.gold : 'transparent' }}>
             <T w="semibold" size={14} color={tab === k ? colors.ink : colors.muted}>
               {k === 'new' ? 'New' : k === 'active' ? 'Active' : 'Completed'}
             </T>
           </Tap>
         ))}
       </View>
-      {list.error ? (
+      {list.error && items.length === 0 ? (
         <LoadError error={list.error} onRetry={list.reload} />
-      ) : !list.data ? (
+      ) : !list.data && items.length === 0 ? (
         <Loading />
       ) : (
         <Body gap={10}>
-          {list.data.length === 0 ? (
+          {items.length === 0 ? (
             <EmptyState icon={Briefcase} title="Nothing here yet" sub="Requests assigned by our team appear under New." />
           ) : (
-            list.data.map(c => (
+            items.map(c => (
               <Card key={c.id} style={{ paddingVertical: 2 }}>
                 <CaseRow c={c} onPress={() => navigation.navigate('CaseDetail', { id: c.id })} />
               </Card>
             ))
           )}
+          {list.error && items.length > 0 ? <Note tone="orange">{list.error}</Note> : null}
+          {list.meta && page < list.meta.pages ? (
+            <Button title="Load more" small variant="line" loading={list.loading} onPress={() => setPage(p => p + 1)} />
+          ) : null}
         </Body>
       )}
     </View>
@@ -949,6 +998,7 @@ export function CaseDetail({ navigation, route }: P) {
     setBusy(true);
     try {
       await api('/advocate/cases/' + id + path, { method: 'POST', body: body ?? {} });
+      setDeclining(false);
       reload();
     } catch (e) {
       toast.error(tr('Could not update'), errText(e));
@@ -970,7 +1020,7 @@ export function CaseDetail({ navigation, route }: P) {
         <Loading />
       </View>
     );
-  const st = CASE_STATUS[c.status];
+  const st = CASE_STATUS[c.status] ?? { label: c.status, tone: 'neutral' as const };
   const cat = categoryOf(c.category, meta);
   const rates = {
     commission: meta?.categories.find(x => x.key === c.category)?.commission ?? meta?.rates.commission ?? 0.2,
@@ -1008,7 +1058,7 @@ export function CaseDetail({ navigation, route }: P) {
           {c.docs.length ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingTop: 4 }}>
               {c.docs.map(d => (
-                <SecureImage key={d.id} path={'/advocate/cases/' + c.id + '/attachments/' + d.id} fallback="image" style={{ width: 64, height: 64, borderRadius: 10 }} />
+                <SecureImage key={d.id} path={'/advocate/cases/' + c.id + '/attachments/' + d.id} fallback="image" previewable style={{ width: 64, height: 64, borderRadius: 10 }} />
               ))}
             </ScrollView>
           ) : null}
@@ -1068,10 +1118,8 @@ export function CaseDetail({ navigation, route }: P) {
                 <Chip
                   key={r}
                   label={r}
-                  onPress={() => {
-                    setDeclining(false);
-                    act('/decline', { reason: r });
-                  }}
+                  disabled={busy}
+                  onPress={() => act('/decline', { reason: r })}
                 />
               ))}
             </View>
@@ -1082,7 +1130,7 @@ export function CaseDetail({ navigation, route }: P) {
         {c.status === 'new' ? (
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <Button title="Accept request" style={{ flex: 1 }} loading={busy} onPress={() => act('/accept')} />
-            <Button title="Decline" variant="line" onPress={() => setDeclining(!declining)} />
+            <Button title="Decline" variant="line" disabled={busy} onPress={() => setDeclining(!declining)} />
           </View>
         ) : c.status === 'accepted' || c.status === 'quoted' ? (
           <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -1116,16 +1164,42 @@ export function CaseDetail({ navigation, route }: P) {
 export function SendQuote({ navigation, route }: P) {
   const { meta } = useApp();
   const id = route.params?.id;
-  const { data: c } = useApi<Case>('/advocate/cases/' + id);
+  const { data: c, error, reload } = useApi<Case>('/advocate/cases/' + id);
   const [fee, setFee] = useState('');
   const [scope, setScope] = useState('');
+  const initQuote = useRef(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (c?.quote) {
+    if (c?.quote && !initQuote.current) {
+      initQuote.current = true;
       setFee(String(c.quote.fee));
       setScope(c.quote.scope);
     }
   }, [c?.quote]);
+  if (error)
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <AppBar title="Send a fee quote" sub={id} onBack={() => navigation.goBack()} />
+        <LoadError error={error} onRetry={reload} />
+      </View>
+    );
+  if (!c)
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <AppBar title="Send a fee quote" sub={id} onBack={() => navigation.goBack()} />
+        <Loading />
+      </View>
+    );
+  if (!['accepted', 'quoted'].includes(c.status))
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <AppBar title="Send a fee quote" sub={id} onBack={() => navigation.goBack()} />
+        <Body>
+          <Note tone="neutral">A quote can only be sent after accepting and before the client pays.</Note>
+          <Button title="Back" variant="line" onPress={() => navigation.goBack()} />
+        </Body>
+      </View>
+    );
   const n = Number(fee) || 0;
   const rates = {
     commission: (c && meta?.categories.find(x => x.key === c.category)?.commission) ?? meta?.rates.commission ?? 0.2,
@@ -1171,17 +1245,35 @@ export function SendQuote({ navigation, route }: P) {
 
 export function AdvWallet({ navigation }: P) {
   useLang();
-  const w = useApi<WalletView>('/advocate/wallet');
   const [f, setF] = useState<'all' | 'earn' | 'hold' | 'withdraw' | 'adjustment'>('all');
+  const [page, setPage] = useState(1);
+  const [txItems, setTxItems] = useState<WalletView['tx']>([]);
+  const qType = f === 'earn' || f === 'hold' || f === 'adjustment' ? f : 'all';
+  const w = useApi<WalletView>('/advocate/wallet?limit=25&page=' + page + '&type=' + qType);
+  useEffect(() => {
+    if (!w.data?.tx) return;
+    setTxItems(prev => (page === 1 ? w.data!.tx : [...prev, ...w.data!.tx.filter(x => !prev.some(p => p.id === x.id))]));
+  }, [w.data, page]);
+  const reloadAll = () => {
+    if (page === 1) w.reload();
+    else setPage(1);
+  };
   const [open, setOpen] = useState<string | null>(null);
+  const switchFilter = (k: 'all' | 'earn' | 'hold' | 'withdraw' | 'adjustment') => {
+    if (k === f) return;
+    setF(k);
+    setPage(1);
+    setTxItems([]);
+    setOpen(null);
+  };
   // Withdrawal paid / returned and admin adjustments arrive as a wallet notification.
-  useLive({ 'request:update': w.reload, notification: n => n?.link?.kind === 'wallet' && w.reload(), reconnect: w.reload });
+  useLive({ 'request:update': reloadAll, notification: n => n?.link?.kind === 'wallet' && reloadAll(), reconnect: reloadAll });
   const acct = w.data?.account;
   const dest = acct ? acct.upi || '••' + acct.accountLast4 : '';
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Wallet" right={<Tap onPress={() => navigation.navigate('Bank')} hitSlop={8} style={{ paddingHorizontal: 8 }}><T w="semibold" size={13} color={colors.goldText}>Bank & UPI</T></Tap>} />
-      {w.error ? (
+      {w.error && !w.data ? (
         <LoadError error={w.error} onRetry={w.reload} />
       ) : !w.data ? (
         <Loading />
@@ -1232,11 +1324,11 @@ export function AdvWallet({ navigation }: P) {
                 ['adjustment', 'Adjustments'],
               ] as const
             ).map(([k, l]) => (
-              <Chip key={k} label={l} active={f === k} onPress={() => setF(k)} />
+              <Chip key={k} label={l} active={f === k} onPress={() => switchFilter(k)} />
             ))}
           </View>
           {(() => {
-            const rows = w.data.tx.filter(t => {
+            const rows = txItems.filter(t => {
               if (f === 'all') return true;
               if (f === 'earn') return t.type === 'earn';
               // A hold row stays in the ledger after it ends; only the ones still held count here.
@@ -1245,45 +1337,57 @@ export function AdvWallet({ navigation }: P) {
               if (f === 'withdraw') return t.type === 'withdraw' || t.type === 'withdraw_reversal';
               return false;
             });
-            if (!rows.length) return <EmptyState title="Nothing here yet" />;
-            return rows.map(t => {
-              const inc = t.amount > 0;
-              const lines = t.lines ?? [];
-              return (
-                <Card key={t.id} onPress={lines.length ? () => setOpen(open === t.id ? null : t.id) : undefined} style={{ gap: 8 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                    <View style={{ width: 40, height: 40, borderRadius: 10, backgroundColor: inc ? colors.greenSoft : colors.surface2, alignItems: 'center', justifyContent: 'center' }}>
-                      {inc ? <ArrowDownLeft size={19} color={colors.green} /> : t.type === 'hold' || t.type === 'hold_release' ? <Clock size={19} color={colors.text2} /> : t.type === 'fee' ? <CreditCard size={19} color={colors.text2} /> : <ArrowUpRight size={19} color={colors.text2} />}
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <T w="bold" size={14} raw>
-                        {t.title}
-                      </T>
-                      <T size={12} color={colors.muted} raw>
-                        {(t.sub ? t.sub + ' · ' : '') + dateShort(ts(t.at))}
-                      </T>
-                    </View>
-                    <View style={{ alignItems: 'flex-end' }}>
-                      <T w="extrabold" size={15} color={inc ? colors.green : colors.text} raw>
-                        {t.amount ? (inc ? '+' : '') + inr(t.amount) : (t.hold > 0 ? '+' : '') + inr(t.hold)}
-                      </T>
-                      {t.status ? (
-                        <T size={11} w="semibold" color={colors.muted} raw>
-                          {t.status}
-                        </T>
+            const hasMore = !!(w.meta && page < w.meta.pages);
+            if (!rows.length && !hasMore && !w.error) return <EmptyState title="Nothing here yet" />;
+            return (
+              <>
+                {!rows.length && !w.error ? (
+                  <EmptyState title="Nothing on this page yet" sub="Tap Load more to check older entries." />
+                ) : null}
+                {rows.map(t => {
+                  const inc = t.amount > 0;
+                  const lines = t.lines ?? [];
+                  return (
+                    <Card key={t.id} onPress={lines.length ? () => setOpen(open === t.id ? null : t.id) : undefined} style={{ gap: 8 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                        <View style={{ width: 40, height: 40, borderRadius: 10, backgroundColor: inc ? colors.greenSoft : colors.surface2, alignItems: 'center', justifyContent: 'center' }}>
+                          {inc ? <ArrowDownLeft size={19} color={colors.green} /> : t.type === 'hold' || t.type === 'hold_release' ? <Clock size={19} color={colors.text2} /> : t.type === 'fee' ? <CreditCard size={19} color={colors.text2} /> : <ArrowUpRight size={19} color={colors.text2} />}
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <T w="bold" size={14} raw>
+                            {t.title}
+                          </T>
+                          <T size={12} color={colors.muted} raw>
+                            {(t.sub ? t.sub + ' · ' : '') + dateShort(ts(t.at))}
+                          </T>
+                        </View>
+                        <View style={{ alignItems: 'flex-end' }}>
+                          <T w="extrabold" size={15} color={inc ? colors.green : colors.text} raw>
+                            {t.amount ? (inc ? '+' : '') + inr(t.amount) : (t.hold > 0 ? '+' : '') + inr(t.hold)}
+                          </T>
+                          {t.status ? (
+                            <T size={11} w="semibold" color={colors.muted} raw>
+                              {t.status}
+                            </T>
+                          ) : null}
+                        </View>
+                      </View>
+                      {lines.length && open === t.id ? (
+                        <View style={{ backgroundColor: colors.bg, borderRadius: 10, padding: 12, gap: 6 }}>
+                          {lines.map(l => (
+                            <BillRow key={l.k} label={l.k} value={(l.v < 0 ? '−' : '') + inr(Math.abs(l.v))} raw />
+                          ))}
+                        </View>
                       ) : null}
-                    </View>
-                  </View>
-                  {lines.length && open === t.id ? (
-                    <View style={{ backgroundColor: colors.bg, borderRadius: 10, padding: 12, gap: 6 }}>
-                      {lines.map(l => (
-                        <BillRow key={l.k} label={l.k} value={(l.v < 0 ? '−' : '') + inr(Math.abs(l.v))} raw />
-                      ))}
-                    </View>
-                  ) : null}
-                </Card>
-              );
-            });
+                    </Card>
+                  );
+                })}
+                {w.error ? <Note tone="orange">{w.error}</Note> : null}
+                {hasMore ? (
+                  <Button title="Load more" small variant="line" loading={w.loading} onPress={() => setPage(p => p + 1)} />
+                ) : null}
+              </>
+            );
           })()}
         </Body>
       )}
@@ -1337,7 +1441,7 @@ export function Withdraw({ navigation }: P) {
             big
             hint={tr('Available') + ': ' + inr(bal) + (meta?.minWithdrawal ? ' · ' + tr('min') + ' ' + inr(meta.minWithdrawal) : '')}
           />
-          <View style={{ flexDirection: 'row', gap: 8 }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {(meta?.withdrawalAmounts ?? []).filter(v => v <= bal && v >= minW).map(v => (
               <Chip key={v} label={inr(v)} raw onPress={() => setAmt(String(v))} />
             ))}
@@ -1347,7 +1451,11 @@ export function Withdraw({ navigation }: P) {
             <Card style={{ padding: 0 }}>
               <ListRow icon={Landmark} title={acct.upi ? acct.upi : tr('Bank account') + ' ••' + acct.accountLast4} sub={acct.holder} onPress={() => navigation.navigate('Bank')} />
             </Card>
-          ) : null}
+          ) : (
+            <Card style={{ padding: 0 }}>
+              <ListRow icon={Landmark} title="Add bank account or UPI" sub="Required before requesting a withdrawal" onPress={() => navigation.navigate('Bank')} />
+            </Card>
+          )}
           <Note tone="neutral">Our team approves withdrawals and transfers the money, usually within 2 working days.</Note>
         </Body>
       )}
@@ -1391,20 +1499,28 @@ export function Bank({ navigation }: P) {
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Bank and UPI" onBack={() => navigation.goBack()} />
-      <Body>
-        {cur.data?.accountLast4 ? <Note tone="neutral">{tr('Saved account ending {n}. Leave the account number empty to keep it.', { n: cur.data.accountLast4 })}</Note> : null}
-        <Field label="Account holder name" value={holder} onChangeText={setHolder} />
-        <Field label="Account number" value={account} onChangeText={t => setAccount(t.replace(/\D/g, '').slice(0, 18))} keyboardType="number-pad" />
-        <Field label="IFSC" value={ifsc} onChangeText={t => setIfsc(t.toUpperCase().slice(0, 11))} placeholder="e.g. HDFC0001234" />
-        <T w="bold" size={13} color={colors.muted} center>
-          or
-        </T>
-        <Field label="UPI ID" value={upi} onChangeText={t => setUpi(t.trim().toLowerCase())} placeholder="name@bank" autoCapitalize="none" />
-        <Note icon={ShieldCheck}>The account must be in your name. It is stored encrypted; only the last 4 digits are ever shown.</Note>
-      </Body>
-      <BottomBar>
-        <Button title="Save" disabled={!ok} loading={busy} onPress={save} />
-      </BottomBar>
+      {cur.error && cur.data === undefined ? (
+        <LoadError error={cur.error} onRetry={cur.reload} />
+      ) : cur.loading && cur.data === undefined ? (
+        <Loading />
+      ) : (
+        <>
+          <Body>
+            {cur.data?.accountLast4 ? <Note tone="neutral">{tr('Saved account ending {n}. Leave the account number empty to keep it.', { n: cur.data.accountLast4 })}</Note> : null}
+            <Field label="Account holder name" value={holder} onChangeText={setHolder} maxLength={80} />
+            <Field label="Account number" value={account} onChangeText={t => setAccount(t.replace(/\D/g, '').slice(0, 18))} keyboardType="number-pad" />
+            <Field label="IFSC" value={ifsc} onChangeText={t => setIfsc(t.toUpperCase().slice(0, 11))} placeholder="e.g. HDFC0001234" />
+            <T w="bold" size={13} color={colors.muted} center>
+              or
+            </T>
+            <Field label="UPI ID" value={upi} onChangeText={t => setUpi(t.trim().toLowerCase())} placeholder="name@bank" autoCapitalize="none" />
+            <Note icon={ShieldCheck}>The account must be in your name. It is stored encrypted; only the last 4 digits are ever shown.</Note>
+          </Body>
+          <BottomBar>
+            <Button title="Save" disabled={!ok} loading={busy} onPress={save} />
+          </BottomBar>
+        </>
+      )}
     </View>
   );
 }
@@ -1417,7 +1533,8 @@ export function AdvProfile({ navigation }: P) {
   const acct = useApi<{ accountLast4: string; upi: string } | null>('/advocate/payout-account');
   useLang();
   if (!a) return null;
-  const approved = a.documents.every(d => d.status === 'approved');
+  const approved = a.documents.length > 0 && a.documents.every(d => d.status === 'approved');
+  const needsAttention = a.documents.some(d => d.status === 'reupload' || d.status === 'rejected');
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Profile" />
@@ -1439,7 +1556,7 @@ export function AdvProfile({ navigation }: P) {
         <Card style={{ padding: 0 }}>
           <ListRow icon={IdCard} title="Membership card" onPress={() => navigation.navigate('MembershipCard')} />
           <Divider />
-          <ListRow icon={FileCheck} title="My documents" sub={approved ? tr('All approved') : tr('In review')} onPress={() => navigation.navigate('AdvDocuments')} />
+          <ListRow icon={FileCheck} title="My documents" sub={approved ? tr('All approved') : needsAttention ? tr('Needs attention') : tr('In review')} onPress={() => navigation.navigate('AdvDocuments')} />
           <Divider />
           <ListRow icon={Briefcase} title="Practice details" sub={a.practice.map(p => categoryOf(p, meta).short).join(', ')} onPress={() => navigation.navigate('AdvPractice')} />
           <Divider />
@@ -1462,7 +1579,6 @@ export function AdvProfile({ navigation }: P) {
               confirm({ title: tr('Log out?'), body: tr('You can log in again with your mobile number.'), ok: tr('Log out'), destructive: true }).then(async yes => {
                 if (!yes) return;
                 await logout();
-                resetTo(navigation, { name: 'Role' });
               })
             }
           />

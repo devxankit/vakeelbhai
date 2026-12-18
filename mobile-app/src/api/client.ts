@@ -19,7 +19,7 @@ export class ApiError extends Error {
   constructor(status: number, body?: any) {
     super(body?.error?.message || (status ? 'Something went wrong (' + status + ')' : 'Could not reach Vakeelbhai. Check your internet connection.'));
     this.status = status;
-    this.code = body?.error?.code || (status ? 'ERROR' : 'NETWORK');
+    this.code = body?.error?.code || (status ? 'HTTP_' + status : 'NETWORK');
     this.details = body?.error?.details;
   }
 }
@@ -35,6 +35,7 @@ let access: string | null = null;
 let accessExp = 0;
 let refreshToken: string | null = null;
 let refreshing: Promise<any> | null = null;
+let gen = 0;
 let signedOut: () => void = () => {};
 
 export const onSignedOut = (fn: () => void) => {
@@ -55,6 +56,7 @@ function expOf(jwt: string) {
 }
 
 function setTokens(d: { accessToken: string; refreshToken?: string }) {
+  gen++;
   access = d.accessToken;
   accessExp = expOf(d.accessToken);
   if (d.refreshToken) {
@@ -64,6 +66,7 @@ function setTokens(d: { accessToken: string; refreshToken?: string }) {
 }
 
 export async function clearTokens() {
+  gen++;
   access = null;
   accessExp = 0;
   refreshToken = null;
@@ -118,16 +121,18 @@ async function raw(path: string, { method = 'GET', body, form, auth = true }: Op
 /** Exchange the refresh token for a new pair. Shared, so parallel calls refresh once. */
 export function refresh() {
   if (!refreshToken) return Promise.reject(new ApiError(401, { error: { code: 'SESSION_ENDED', message: 'Please log in' } }));
+  const myGen = gen;
   refreshing ??= raw('/auth/refresh', { method: 'POST', body: { refreshToken }, auth: false })
     .then(j => {
-      setTokens(j.data);
+      if (gen === myGen) setTokens(j.data);
       return j.data;
     })
     .catch(async e => {
       // Only a real "no" from the server ends the session; a network error keeps it for later.
-      if (e.status === 401 || e.status === 403) {
+      if (gen === myGen && (e.status === 401 || e.status === 403)) {
+        const hadSession = !!(refreshToken || access);
         await clearTokens();
-        signedOut();
+        if (hadSession) signedOut();
       }
       throw e;
     })
@@ -151,7 +156,7 @@ export async function api(path: string, opts: Opts = {}) {
     return await raw(path, opts, t);
   } catch (e: any) {
     if (e.status !== 401) throw e;
-    await refresh();
+    if (access === t) await refresh();
     return raw(path, opts, access);
   }
 }

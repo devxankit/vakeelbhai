@@ -41,6 +41,7 @@ function Composer({ onText, onPhoto, extra, placeholder = 'Type a message', busy
       <IconBtn
         icon={Paperclip}
         label="Attach a photo"
+        disabled={busy}
         onPress={async () => {
           const u = await choosePhoto();
           if (u) onPhoto(u);
@@ -62,8 +63,8 @@ function Composer({ onText, onPhoto, extra, placeholder = 'Type a message', busy
         accessibilityLabel={tr('Send')}
         onPress={send}
         disabled={!text.trim() || busy}
-        style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: text.trim() ? colors.ink : colors.surface2, alignItems: 'center', justifyContent: 'center' }}>
-        <Send size={19} color={text.trim() ? colors.gold : colors.faint} />
+        style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: text.trim() && !busy ? colors.ink : colors.surface2, alignItems: 'center', justifyContent: 'center' }}>
+        <Send size={19} color={text.trim() && !busy ? colors.gold : colors.faint} />
       </Tap>
     </View>
   );
@@ -98,7 +99,7 @@ function Bubble({ mine, text, imagePath, at, name }: { mine: boolean; text: stri
           paddingHorizontal: imagePath ? 4 : 12,
           paddingVertical: imagePath ? 4 : 9,
         }}>
-        {imagePath ? <SecureImage path={imagePath} fallback="image" style={{ width: 200, height: 200, borderRadius: 11 }} /> : null}
+        {imagePath ? <SecureImage path={imagePath} fallback="image" previewable style={{ width: 200, height: 200, borderRadius: 11 }} /> : null}
         {text ? (
           <T size={14} lh={20} color={mine ? colors.white : colors.text} raw>
             {text}
@@ -138,6 +139,10 @@ export function Chat({ navigation, route }: P) {
     }
   }, [base]);
   useEffect(() => {
+    setMsgs(null);
+    setStatus('');
+    setError('');
+    setBusy(false);
     load();
   }, [load]);
   const firstFocus = useRef(true);
@@ -151,7 +156,7 @@ export function Chat({ navigation, route }: P) {
     }, [load]),
   );
   useRefreshTarget(load);
-  const add = (m: Msg) => setMsgs(l => (l && !l.some(x => x.id === m.id) ? [...l, m] : l));
+  const add = (m: Msg) => setMsgs(l => (!l ? [m] : l.some(x => x.id === m.id) ? l : [...l, m]));
   useLive({
     message: p => p.number === id && add(p.message),
     'request:update': p => {
@@ -159,7 +164,10 @@ export function Chat({ navigation, route }: P) {
       load();
       head.reload();
     },
-    reconnect: load,
+    reconnect: () => {
+      load();
+      head.reload();
+    },
   });
   useEffect(() => {
     const t = setTimeout(() => list.current?.scrollToEnd({ animated: true }), 120);
@@ -169,7 +177,8 @@ export function Chat({ navigation, route }: P) {
   const h = head.data;
   const caseStatus = side === 'advocate' ? h?.status : null;
   const reqStatus = side === 'client' ? h?.status : null;
-  const open = side === 'client' ? CHAT_OPEN.includes(reqStatus ?? status) : CHAT_OPEN.includes(caseStatus ?? '');
+  const effectiveStatus = side === 'client' ? reqStatus ?? status : caseStatus ?? status;
+  const open = CHAT_OPEN.includes(effectiveStatus);
   const title = side === 'client' ? h?.advocate?.name ?? tr('Your advocate') : h?.clientName ?? '';
   const sub = side === 'client' ? (h?.advocate ? (h.advocate.years != null ? h.advocate.years + ' ' + tr('yrs') + ' · ' : '') + id : id) : id;
 
@@ -196,19 +205,42 @@ export function Chat({ navigation, route }: P) {
     }
   };
 
-  const render = ({ item: m }: { item: Msg }) => {
+  const lastQuoteIdx = (msgs ?? []).reduce((acc, m, idx) => (m.kind === 'quote' ? idx : acc), -1);
+
+  const render = ({ item: m, index }: { item: Msg; index: number }) => {
     if (m.from === 'system') return <SystemNote text={m.text ?? ''} />;
     const mine = m.from === side;
     if (m.kind === 'quote' && m.quote) {
-      const canPay = side === 'client' && reqStatus === 'quoted';
+      const isLatest = index === lastQuoteIdx;
+      const expired = m.quote.validTill ? ts(m.quote.validTill) < Date.now() : false;
+      const activeReq = effectiveStatus;
+      const canPay = side === 'client' && activeReq === 'quoted' && isLatest && !expired;
+      const paid = ['paid', 'done', 'completed', 'disputed'].includes(activeReq);
+      const quoteNote = !isLatest && !paid
+        ? 'Superseded by a newer quote'
+        : activeReq === 'refunded'
+          ? 'Refunded'
+          : side === 'advocate'
+            ? activeReq === 'quoted'
+              ? expired
+                ? 'Quote expired — send a new one'
+                : 'Waiting for the client to pay'
+              : paid
+                ? 'Paid by the client'
+                : 'Quote sent'
+            : paid
+              ? 'Paid'
+              : expired
+                ? 'Quote expired'
+                : 'GST shown at checkout';
       return (
         <View style={{ alignSelf: mine ? 'flex-end' : 'flex-start', width: 290, backgroundColor: colors.white, borderWidth: 1.5, borderColor: colors.ink, borderRadius: 16, overflow: 'hidden', marginVertical: 4 }}>
           <View style={{ backgroundColor: colors.ink, paddingHorizontal: 14, paddingVertical: 10, flexDirection: 'row', justifyContent: 'space-between' }}>
             <T w="bold" size={13} color={colors.gold}>
               Fee quote
             </T>
-            <T size={11} w="medium" color={colors.onInkMuted} raw>
-              {tr('Valid till {d}', { d: dateShort(ts(m.quote.validTill)) })}
+            <T size={11} w="medium" color={expired && isLatest && activeReq === 'quoted' ? colors.orange : colors.onInkMuted} raw>
+              {tr(expired ? 'Expired {d}' : 'Valid till {d}', { d: dateShort(ts(m.quote.validTill)) })}
             </T>
           </View>
           <View style={{ padding: 14, gap: 10 }}>
@@ -223,7 +255,7 @@ export function Chat({ navigation, route }: P) {
               <Button title="Accept and pay" small onPress={() => navigation.navigate('Checkout', { id })} />
             ) : (
               <T size={12} w="semibold" color={colors.muted}>
-                {side === 'advocate' ? (caseStatus === 'quoted' ? 'Waiting for the client to pay' : caseStatus === 'refunded' ? 'Refunded' : 'Paid by the client') : reqStatus === 'refunded' ? 'Refunded' : ['paid', 'done', 'completed', 'disputed'].includes(reqStatus ?? '') ? 'Paid' : 'GST shown at checkout'}
+                {quoteNote}
               </T>
             )}
           </View>
@@ -242,9 +274,11 @@ export function Chat({ navigation, route }: P) {
         sub={sub}
         right={
           side === 'client' ? (
-            <Tap onPress={() => navigation.navigate('AdvocateProfile', { id })} style={{ paddingRight: 4 }}>
-              <SecureImage path={photoPath} style={{ width: 36, height: 36, borderRadius: 18 }} />
-            </Tap>
+            h?.advocate ? (
+              <Tap onPress={() => navigation.navigate('AdvocateProfile', { id })} style={{ paddingRight: 4 }} accessibilityLabel={tr('Advocate profile')}>
+                <SecureImage path={photoPath} style={{ width: 36, height: 36, borderRadius: 18 }} />
+              </Tap>
+            ) : null
           ) : (
             <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: colors.surface2, alignItems: 'center', justifyContent: 'center', marginRight: 4 }}>
               <User size={18} color="#4A4740" />
@@ -280,7 +314,7 @@ export function Chat({ navigation, route }: P) {
           onText={sendText}
           onPhoto={sendPhoto}
           busy={busy}
-          extra={side === 'advocate' && caseStatus === 'accepted' ? <IconBtn icon={FileText} label="Send quote" onPress={() => navigation.navigate('SendQuote', { id })} /> : null}
+          extra={side === 'advocate' && ['accepted', 'quoted'].includes(caseStatus ?? '') ? <IconBtn icon={FileText} label={caseStatus === 'quoted' ? 'Update quote' : 'Send quote'} onPress={() => navigation.navigate('SendQuote', { id })} /> : null}
         />
       ) : h ? (
         <View style={{ backgroundColor: colors.white, borderTopWidth: 1, borderTopColor: colors.line, padding: 14 }}>
@@ -300,17 +334,27 @@ type Notice = { id: string; title: string; body: string; link: { kind: string; i
 export function Notifications({ navigation }: P) {
   const { setUnread, user, reloadMe } = useApp();
   useLang();
-  const list = useApi<Notice[]>('/notifications');
-  useLive({ notification: list.reload });
+  const [page, setPage] = useState(1);
+  const [items, setItems] = useState<Notice[]>([]);
+  const list = useApi<Notice[]>('/notifications?limit=25&page=' + page);
   useEffect(() => {
-    if (!list.data?.some(n => !n.read)) return;
+    if (!list.data) return;
+    setItems(prev => (page === 1 ? list.data! : [...prev, ...list.data!.filter(x => !prev.some(p => p.id === x.id))]));
+  }, [list.data, page]);
+  const reloadAll = () => {
+    if (page === 1) list.reload();
+    else setPage(1);
+  };
+  useLive({ notification: reloadAll });
+  useEffect(() => {
+    if (!items.some(n => !n.read)) return;
     const t = setTimeout(() => {
       api('/notifications/read', { method: 'POST', body: {} })
         .then(j => setUnread(j.data.unread))
         .catch(() => {});
     }, 800);
     return () => clearTimeout(t);
-  }, [list.data, setUnread]);
+  }, [items, setUnread]);
 
   const open = (n: Notice) => {
     const l = n.link;
@@ -328,18 +372,26 @@ export function Notifications({ navigation }: P) {
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Notifications" onBack={() => navigation.goBack()} />
-      {list.error ? (
+      {list.error && items.length === 0 ? (
         <LoadError error={list.error} onRetry={list.reload} />
-      ) : !list.data ? (
+      ) : !list.data && items.length === 0 ? (
         <Loading />
       ) : (
         <FlatList
-          data={list.data}
+          data={items}
           keyExtractor={n => n.id}
-          refreshing={list.loading}
-          onRefresh={list.reload}
+          refreshing={list.loading && page === 1}
+          onRefresh={reloadAll}
           contentContainerStyle={{ padding: 14, gap: 10 }}
           ListEmptyComponent={<EmptyState icon={Bell} title="No notifications yet" sub="Updates about your requests, payments and verification appear here." />}
+          ListFooterComponent={
+            <View style={{ gap: 8 }}>
+              {list.error && items.length > 0 ? <Note tone="orange">{list.error}</Note> : null}
+              {list.meta && page < list.meta.pages ? (
+                <Button title="Load more" small variant="line" loading={list.loading} onPress={() => setPage(p => p + 1)} />
+              ) : null}
+            </View>
+          }
           renderItem={({ item: n }) => (
             <Card onPress={n.link ? () => open(n) : undefined} style={{ flexDirection: 'row', gap: 12, backgroundColor: n.read ? colors.white : colors.goldWash }}>
               <View style={{ width: 38, height: 38, borderRadius: 10, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' }}>
@@ -386,11 +438,21 @@ type LegalDoc = { title: string; body: string[]; draft: boolean };
 export function Help({ navigation }: P) {
   const { meta, user } = useApp();
   const [open, setOpen] = useState<number | null>(null);
+  const [page, setPage] = useState(1);
+  const [ticketItems, setTicketItems] = useState<TicketRow[]>([]);
   useLang();
-  const tickets = useApi<TicketRow[]>('/support/tickets');
+  const tickets = useApi<TicketRow[]>('/support/tickets?limit=25&page=' + page);
+  useEffect(() => {
+    if (!tickets.data) return;
+    setTicketItems(prev => (page === 1 ? tickets.data! : [...prev, ...tickets.data!.filter(x => !prev.some(p => p.id === x.id))]));
+  }, [tickets.data, page]);
+  const reloadTickets = () => {
+    if (page === 1) tickets.reload();
+    else setPage(1);
+  };
   const content = useApi<Content>('/content');
   const faqs = (content.data?.faqs ?? []).filter(f => f.audience === 'all' || f.audience === user?.role);
-  useLive({ 'support:update': tickets.reload });
+  useLive({ 'support:update': reloadTickets });
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Help desk" onBack={() => navigation.goBack()} />
@@ -408,16 +470,16 @@ export function Help({ navigation }: P) {
           <Button title="New ticket" icon={Plus} small onPress={() => navigation.navigate('NewTicket')} style={{ alignSelf: 'flex-start' }} />
         </View>
 
-        {tickets.error ? (
+        {tickets.error && ticketItems.length === 0 ? (
           <LoadError error={tickets.error} onRetry={tickets.reload} />
-        ) : !tickets.data ? (
+        ) : !tickets.data && ticketItems.length === 0 ? (
           <Loading />
-        ) : tickets.data.length ? (
+        ) : ticketItems.length ? (
           <View style={{ gap: 10 }}>
             <T w="bold" size={16}>
               Your tickets
             </T>
-            {tickets.data.map(t => (
+            {ticketItems.map(t => (
               <Card key={t.id} onPress={() => navigation.navigate('Ticket', { id: t.id })} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 {t.unread ? <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: colors.gold }} /> : null}
                 <View style={{ flex: 1, gap: 3 }}>
@@ -428,9 +490,13 @@ export function Help({ navigation }: P) {
                     {t.id + ' · ' + tr(topicLabel(t.topic)) + ' · ' + ago(ts(t.lastMessageAt))}
                   </T>
                 </View>
-                <Pill label={TICKET[t.status].label} tone={TICKET[t.status].tone} dot={false} />
+                <Pill label={(TICKET[t.status] ?? { label: t.status, tone: 'neutral' as const }).label} tone={(TICKET[t.status] ?? { label: t.status, tone: 'neutral' as const }).tone} dot={false} />
               </Card>
             ))}
+            {tickets.error && ticketItems.length > 0 ? <Note tone="orange">{tickets.error}</Note> : null}
+            {tickets.meta && page < tickets.meta.pages ? (
+              <Button title="Load more" small variant="line" loading={tickets.loading} onPress={() => setPage(p => p + 1)} />
+            ) : null}
           </View>
         ) : null}
 
@@ -448,9 +514,12 @@ export function Help({ navigation }: P) {
         <T w="bold" size={16}>
           Common questions
         </T>
-        <Card style={{ padding: 0 }}>
-          {faqs.map((f, i) => (
-            <View key={f.q}>
+        {content.error && !content.data ? (
+          <LoadError error={content.error} onRetry={content.reload} />
+        ) : (
+          <Card style={{ padding: 0 }}>
+            {faqs.map((f, i) => (
+              <View key={i + '-' + f.q}>
               {i ? <Divider /> : null}
               <Tap onPress={() => setOpen(open === i ? null : i)} style={{ padding: 14, gap: 8 }}>
                 <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
@@ -468,6 +537,7 @@ export function Help({ navigation }: P) {
             </View>
           ))}
         </Card>
+        )}
         <Card style={{ padding: 0 }}>
           <ListRow icon={FileText} title="Terms of use" onPress={() => navigation.navigate('Legal', { doc: 'terms' })} />
           <Divider />
@@ -486,7 +556,10 @@ export function NewTicket({ navigation, route }: P) {
   useLang();
   const baseTopics = meta?.supportTopics?.length ? TOPICS.filter(t => meta.supportTopics.includes(t.key)) : TOPICS;
   const topics = baseTopics.filter(t => user?.role === 'client' || !t.client);
-  const [topic, setTopic] = useState<string>(topics.some(t => t.key === route.params?.topic) ? route.params.topic : 'payments');
+  const [topic, setTopic] = useState<string>(topics.some(t => t.key === route.params?.topic) ? route.params.topic : topics[0]?.key ?? 'other');
+  useEffect(() => {
+    if (topics.length && !topics.some(t => t.key === topic)) setTopic(topics[0].key);
+  }, [topics, topic]);
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -533,6 +606,7 @@ export function Ticket({ navigation, route }: P) {
   const id: string = route.params?.id;
   const { data: t, error, reload } = useApi<TicketRow & { messages: TicketMsg[] }>('/support/tickets/' + id);
   const [busy, setBusy] = useState(false);
+  const [closing, setClosing] = useState(false);
   const list = useRef<FlatList<TicketMsg>>(null);
   useLive({ 'support:update': p => p.number === id && reload(), reconnect: reload });
   const path = '/support/tickets/' + id;
@@ -549,17 +623,28 @@ export function Ticket({ navigation, route }: P) {
       setBusy(false);
     }
   };
-  const close = () =>
-    confirm({ title: tr('Close this ticket?'), body: tr('You can write again any time to reopen it.'), ok: tr('Close ticket') }).then(yes => {
-      if (yes) api(path + '/close', { method: 'POST' }).then(reload).catch(e => toast.error(tr('Could not close the ticket'), errText(e)));
+  const close = () => {
+    if (closing) return;
+    confirm({ title: tr('Close this ticket?'), body: tr('You can write again any time to reopen it.'), ok: tr('Close ticket') }).then(async yes => {
+      if (!yes) return;
+      setClosing(true);
+      try {
+        await api(path + '/close', { method: 'POST' });
+        reload();
+      } catch (e) {
+        toast.error(tr('Could not close the ticket'), errText(e));
+      } finally {
+        setClosing(false);
+      }
     });
+  };
   return (
     <View style={{ flex: 1, backgroundColor: colors.chatBg }}>
       <AppBar
         title={t?.subject ?? id}
         sub={t ? t.id + ' · ' + tr(topicLabel(t.topic)) + (t.ref ? ' · ' + t.ref : '') : undefined}
         onBack={() => navigation.goBack()}
-        right={t && t.status !== 'closed' ? <Tap onPress={close} hitSlop={8} style={{ paddingHorizontal: 6 }}><T w="semibold" size={12.5} color={colors.goldText}>Solved</T></Tap> : null}
+        right={t && t.status !== 'closed' ? <Tap disabled={closing} onPress={close} hitSlop={8} style={{ paddingHorizontal: 6, opacity: closing ? 0.5 : 1 }}><T w="semibold" size={12.5} color={colors.goldText}>{closing ? 'Closing…' : 'Solved'}</T></Tap> : null}
       />
       {error ? (
         <LoadError error={error} onRetry={reload} />
@@ -575,7 +660,7 @@ export function Ticket({ navigation, route }: P) {
           onContentSizeChange={() => list.current?.scrollToEnd({ animated: false })}
           ListHeaderComponent={
             <View style={{ alignSelf: 'center', marginBottom: 8 }}>
-              <Pill label={TICKET[t.status].label} tone={TICKET[t.status].tone} />
+              <Pill label={(TICKET[t.status] ?? { label: t.status, tone: 'neutral' as const }).label} tone={(TICKET[t.status] ?? { label: t.status, tone: 'neutral' as const }).tone} />
             </View>
           }
           renderItem={({ item: m }) =>
@@ -611,8 +696,8 @@ export function Legal({ navigation, route }: P) {
       ) : (
         <Body gap={12}>
           {d.draft ? <Note tone="gold">Draft text. The final version is provided before launch.</Note> : null}
-          {d.body.map(p => (
-            <T key={p} size={14} color={colors.text2} lh={22} raw>
+          {d.body.map((p, i) => (
+            <T key={i} size={14} color={colors.text2} lh={22} raw>
               {p}
             </T>
           ))}
@@ -626,23 +711,43 @@ export function Legal({ navigation, route }: P) {
 
 const PURPOSE: Record<string, string> = { service: 'Legal service', membership: 'Membership', challan: 'e-Challan', gst: 'GST filing' };
 
+type InvoiceRow = { payment: string; invoiceNo: string; purpose: string; total: number; paidAt: string; status: string };
+
 export function Invoices({ navigation }: P) {
   useLang();
-  const list = useApi<{ payment: string; invoiceNo: string; purpose: string; total: number; paidAt: string; status: string }[]>('/invoices');
+  const [page, setPage] = useState(1);
+  const [items, setItems] = useState<InvoiceRow[]>([]);
+  const list = useApi<InvoiceRow[]>('/invoices?limit=25&page=' + page);
+  useEffect(() => {
+    if (!list.data) return;
+    setItems(prev => (page === 1 ? list.data! : [...prev, ...list.data!.filter(x => !prev.some(p => p.payment === x.payment))]));
+  }, [list.data, page]);
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="My invoices" sub="A GST invoice for every payment" onBack={() => navigation.goBack()} />
-      {list.error ? (
+      {list.error && items.length === 0 ? (
         <LoadError error={list.error} onRetry={list.reload} />
-      ) : !list.data ? (
+      ) : !list.data && items.length === 0 ? (
         <Loading />
       ) : (
         <FlatList
-          data={list.data}
+          data={items}
           keyExtractor={x => x.payment}
-          refreshControl={<PullRefresh />}
+          refreshing={list.loading && page === 1}
+          onRefresh={() => {
+            if (page === 1) list.reload();
+            else setPage(1);
+          }}
           contentContainerStyle={{ padding: 14, gap: 10 }}
           ListEmptyComponent={<EmptyState icon={FileText} title="No invoices yet" />}
+          ListFooterComponent={
+            <View style={{ gap: 8 }}>
+              {list.error && items.length > 0 ? <Note tone="orange">{list.error}</Note> : null}
+              {list.meta && page < list.meta.pages ? (
+                <Button title="Load more" small variant="line" loading={list.loading} onPress={() => setPage(p => p + 1)} />
+              ) : null}
+            </View>
+          }
           renderItem={({ item: x }) => (
             <Card onPress={() => openInvoice(x.payment)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
               <FileText size={20} color={colors.goldText} />
@@ -676,7 +781,6 @@ export function Settings({ navigation }: P) {
       if (!yes) return;
       try {
         await deleteAccount();
-        resetTo(navigation, { name: 'Role' });
       } catch (e) {
         toast.error(tr('Could not delete the account'), errText(e));
       }

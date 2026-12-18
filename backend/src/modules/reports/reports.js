@@ -14,7 +14,13 @@ import { User } from '../users/user.model.js'
  * with CSV export for the accountant. Money counted at payment time (paidAt), in rupees.
  * Refunded payments are listed separately so the totals can be reconciled.
  */
-const range = z.object({ from: z.coerce.date().optional(), to: z.coerce.date().optional() })
+const dateBound = z.preprocess((v) => {
+  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim())) {
+    return new Date(v.trim() + 'T00:00:00.000+05:30')
+  }
+  return v
+}, z.coerce.date())
+const range = z.object({ from: dateBound.optional(), to: dateBound.optional() })
 const window = (q) => {
   const to = q.to ? new Date(q.to.getTime() + 86400000) : new Date(Date.now() + 86400000)
   const from = q.from ?? new Date(to.getFullYear() - 1, to.getMonth(), 1)

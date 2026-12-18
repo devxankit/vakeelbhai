@@ -108,6 +108,7 @@ export function adminContentRoutes() {
 
   r.put(
     '/content/faqs',
+    requireAdmin('super_admin'),
     validate({ body: z.object({ faqs: z.array(z.object({ q: z.string().trim().min(5).max(200), a: z.string().trim().min(5).max(1500), audience: z.enum(['all', 'client', 'advocate']).default('all') })).max(60) }) }),
     async (req, res) => {
       await Content.findByIdAndUpdate('faqs', { $set: { faqs: req.valid.body.faqs, updatedBy: req.auth.id } }, { upsert: true })
@@ -118,6 +119,7 @@ export function adminContentRoutes() {
 
   r.put(
     '/content/:key',
+    requireAdmin('super_admin'),
     validate({ params: z.object({ key: z.enum(DOC_KEYS) }), body: z.object({ title: z.string().trim().min(3).max(80), body: z.array(z.string().trim().min(1).max(3000)).min(1).max(80) }) }),
     async (req, res) => {
       await Content.findByIdAndUpdate(req.valid.params.key, { $set: { ...req.valid.body, updatedBy: req.auth.id } }, { upsert: true })

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { AlertTriangle, Send } from 'lucide-react'
-import { BillRow, Button, Card, Chip, Field, Note, PageLoader, Pill, Table, useToast } from '@/components/ui'
+import { AlertTriangle, Search, Send } from 'lucide-react'
+import { BillRow, Button, Card, Chip, Field, Modal, Note, PageLoader, Pill, Select, Table, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { adminApi, adminFileUrl, errText } from '@/lib/api'
 import { useLive } from '@/lib/live'
@@ -54,14 +54,35 @@ export function HelpDesk() {
   const nav = useNavigate()
   const [status, setStatus] = useState('open')
   const [role, setRole] = useState('')
+  const [topic, setTopic] = useState('')
+  const [search, setSearch] = useState('')
+  const [q, setQ] = useState('')
   const [page, setPage] = useState(1)
-  const { data, meta, error, loading, reload } = useAdminData('/admin/support?status=' + status + '&page=' + page + (role ? '&role=' + role : ''))
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (search !== q) {
+        setQ(search)
+        setPage(1)
+      }
+    }, 300)
+    return () => clearTimeout(t)
+  }, [search, q])
+  const { data, meta, error, loading, reload } = useAdminData('/admin/support?status=' + status + '&page=' + page + (role ? '&role=' + role : '') + (topic ? '&topic=' + topic : '') + (q.trim() ? '&q=' + encodeURIComponent(q.trim()) : ''))
   useLive('admin', { 'support:update': reload, reconnect: reload })
   if (error) return <LoadError error={error} onRetry={reload} />
   return (
     <div className="flex flex-col gap-5">
-      <PageHead title="Help desk" sub="Tickets from clients and advocates. Reply here; they see it in the app and on the website." />
-      <div className="flex flex-wrap gap-2">
+      <PageHead
+        title="Help desk"
+        sub="Tickets from clients and advocates. Reply here; they see it in the app and on the website."
+        right={
+          <label className="flex items-center gap-2 h-11 px-3 rounded-xl border border-line-strong bg-white w-full sm:w-64 focus-within:border-ink">
+            <Search className="size-4 text-muted" />
+            <input value={search} maxLength={40} onChange={(e) => setSearch(e.target.value)} placeholder="Ticket, subject or ref" className="flex-1 bg-transparent outline-none text-[14px]" aria-label="Search tickets" />
+          </label>
+        }
+      />
+      <div className="flex flex-wrap gap-2 items-center">
         {[
           ['open', 'Waiting for us'],
           ['answered', 'Answered'],
@@ -72,7 +93,7 @@ export function HelpDesk() {
             {l}
           </Chip>
         ))}
-        <span className="w-px bg-line mx-1" />
+        <span className="w-px h-6 bg-line mx-1" />
         {[
           ['', 'Everyone'],
           ['client', 'Clients'],
@@ -82,6 +103,12 @@ export function HelpDesk() {
             {l}
           </Chip>
         ))}
+        <Select
+          value={topic}
+          onChange={(e) => (setTopic(e.target.value), setPage(1))}
+          aria-label="Filter by topic"
+          options={[{ value: '', label: 'All topics' }, ...Object.entries(TOPIC_LABEL).map(([value, label]) => ({ value, label }))]}
+        />
       </div>
       {loading && !data ? (
         <PageLoader />
@@ -106,8 +133,8 @@ export function HelpDesk() {
                 {t.ref ? <span className="text-muted"> · {t.ref}</span> : null}
               </span>,
               ago(new Date(t.lastMessageAt).getTime()),
-              <Pill key="p" tone={TICKET_TONE[t.status]}>
-                {TICKET_LABEL[t.status]}
+              <Pill key="p" tone={TICKET_TONE[t.status] ?? 'neutral'}>
+                {TICKET_LABEL[t.status] ?? t.status}
               </Pill>,
             ],
           }))}
@@ -128,6 +155,7 @@ export function HelpDeskTicket() {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [closing, setClosing] = useState(false)
+  const [previewPath, setPreviewPath] = useState(null)
   const end = useRef(null)
   useLive('admin', { 'support:update': (p) => p.number === id && reload(), reconnect: reload })
   useEffect(() => {
@@ -175,7 +203,11 @@ export function HelpDeskTicket() {
               ) : (
                 <div key={m.id} className={m.from === 'support' ? 'self-end max-w-[80%] flex flex-col items-end' : 'self-start max-w-[80%] flex flex-col'}>
                   <div className={m.from === 'support' ? 'bg-ink text-white rounded-2xl rounded-tr-md px-3.5 py-2.5' : 'bg-white border border-line rounded-2xl rounded-tl-md px-3.5 py-2.5'}>
-                    {m.kind === 'image' ? <SecureImage load={adminFileUrl} path={'/admin/support/' + t.id + '/messages/' + m.id + '/file'} alt="Photo from the user" className="max-w-[240px] rounded-lg" /> : null}
+                    {m.kind === 'image' ? (
+                      <button type="button" onClick={() => setPreviewPath('/admin/support/' + t.id + '/messages/' + m.id + '/file')} className="rounded-lg overflow-hidden block">
+                        <SecureImage load={adminFileUrl} path={'/admin/support/' + t.id + '/messages/' + m.id + '/file'} alt="Photo from the user" className="max-w-[240px]" />
+                      </button>
+                    ) : null}
                     {m.text ? <p className="text-[14px] whitespace-pre-wrap break-words">{m.text}</p> : null}
                   </div>
                   <span className="text-[11px] text-muted mt-1">
@@ -196,7 +228,7 @@ export function HelpDeskTicket() {
         <div className="flex flex-col gap-4">
           <Card className="p-4 flex flex-col gap-2">
             <p className="text-[12px] font-semibold text-muted">Status</p>
-            <Pill tone={TICKET_TONE[t.status]}>{TICKET_LABEL[t.status]}</Pill>
+            <Pill tone={TICKET_TONE[t.status] ?? 'neutral'}>{TICKET_LABEL[t.status] ?? t.status}</Pill>
           </Card>
           {t.user ? (
             <Card className="p-4 flex flex-col gap-1.5">
@@ -240,6 +272,9 @@ export function HelpDeskTicket() {
           reload()
         }}
       />
+      <Modal open={!!previewPath} wide onClose={() => setPreviewPath(null)} title="Image">
+        {previewPath ? <SecureImage load={adminFileUrl} path={previewPath} alt="Ticket attachment" className="max-h-[75vh] w-auto mx-auto rounded-lg object-contain" /> : null}
+      </Modal>
     </div>
   )
 }
@@ -260,8 +295,18 @@ function dueText(o) {
 export function Challans() {
   const nav = useNavigate()
   const [status, setStatus] = useState('processing')
+  const [search, setSearch] = useState('')
   const [q, setQ] = useState('')
   const [page, setPage] = useState(1)
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (search !== q) {
+        setQ(search)
+        setPage(1)
+      }
+    }, 300)
+    return () => clearTimeout(t)
+  }, [search, q])
   const { data, meta, error, loading, reload } = useAdminData('/admin/challans?status=' + status + '&page=' + page + (q.trim() ? '&q=' + encodeURIComponent(q.trim()) : ''))
   useLive('admin', { 'challan:update': reload, reconnect: reload })
   if (error) return <LoadError error={error} onRetry={reload} />
@@ -279,7 +324,10 @@ export function Challans() {
             {l}
           </Chip>
         ))}
-        <input value={q} maxLength={30} onChange={(e) => (setQ(e.target.value), setPage(1))} placeholder="Order, number plate or challan no." aria-label="Search" className="ml-auto h-10 w-64 rounded-xl border border-line-strong bg-white px-3 text-[14px]" />
+        <label className="sm:ml-auto flex items-center gap-2 h-10 w-full sm:w-64 rounded-xl border border-line-strong bg-white px-3 focus-within:border-ink">
+          <Search className="size-4 text-muted" />
+          <input value={search} maxLength={30} onChange={(e) => setSearch(e.target.value)} placeholder="Order, number plate or challan no." aria-label="Search" className="flex-1 bg-transparent outline-none text-[14px]" />
+        </label>
       </div>
       {loading && !data ? (
         <PageLoader />
@@ -298,7 +346,7 @@ export function Challans() {
               o.client,
               <div key="v">
                 <p className="font-semibold tracking-wide">{o.vehicle.number}</p>
-                <p className="text-[12px] text-muted">{VEHICLE_LABEL[o.vehicle.type]}</p>
+                <p className="text-[12px] text-muted">{VEHICLE_LABEL[o.vehicle.type] ?? o.vehicle.type}</p>
               </div>,
               o.items.length,
               <span key="d" className="font-semibold">
@@ -306,7 +354,7 @@ export function Challans() {
               </span>,
               inr(o.amounts.total),
               <span key="s" className="flex flex-col gap-1">
-                <Pill tone={o.overdue ? 'red' : ORDER_TONE[o.status]}>{ORDER_LABEL[o.status]}</Pill>
+                <Pill tone={o.overdue ? 'red' : (ORDER_TONE[o.status] ?? 'neutral')}>{ORDER_LABEL[o.status] ?? o.status}</Pill>
                 {dueText(o) ? <span className={o.overdue ? 'text-[11.5px] text-red font-semibold' : 'text-[11.5px] text-muted'}>{dueText(o)}</span> : null}
               </span>,
             ],
@@ -329,7 +377,7 @@ export function ChallanDetail() {
   if (loading && !o) return <PageLoader />
   return (
     <div className="flex flex-col gap-5">
-      <PageHead back="/admin/challans" title={o.id + ' · ' + o.vehicle.number} sub={VEHICLE_LABEL[o.vehicle.type] + ' · paid ' + when(o.paidAt)} />
+      <PageHead back="/admin/challans" title={o.id + ' · ' + o.vehicle.number} sub={(VEHICLE_LABEL[o.vehicle.type] ?? o.vehicle.type) + ' · paid ' + when(o.paidAt)} />
       {o.status === 'processing' ? (
         <Note tone={o.overdue ? 'orange' : 'gold'} icon={AlertTriangle}>
           {o.overdue ? 'Overdue: the client was promised payment by ' + when(o.dueBy) + '.' : 'Pay these challans to the department by ' + when(o.dueBy) + ' (' + o.payWithinHours + ' hours from payment, as promised to the client).'}

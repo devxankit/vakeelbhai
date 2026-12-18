@@ -14,14 +14,18 @@ export function singleImage(field = 'file') {
   const mw = multer({ storage: multer.memoryStorage(), limits: { fileSize: env.MAX_UPLOAD_MB * 1024 * 1024, files: 1, fields: 5 } }).single(field)
   return (req, res, next) =>
     mw(req, res, async (err) => {
-      if (err) {
-        if (err.code === 'LIMIT_FILE_SIZE') return next(new AppError(413, 'FILE_TOO_LARGE', 'The image must be ' + env.MAX_UPLOAD_MB + ' MB or smaller'))
-        return next(badRequest('Upload failed: ' + err.message))
+      try {
+        if (err) {
+          if (err.code === 'LIMIT_FILE_SIZE') return next(new AppError(413, 'FILE_TOO_LARGE', 'The image must be ' + env.MAX_UPLOAD_MB + ' MB or smaller'))
+          return next(badRequest('Upload failed: ' + err.message))
+        }
+        if (!req.file) return next(badRequest('Attach an image in the "' + field + '" field'))
+        const type = await fileTypeFromBuffer(req.file.buffer)
+        if (!type || !IMAGE_TYPES.includes(type.mime)) return next(new AppError(415, 'UNSUPPORTED_FILE', 'Upload a JPG, PNG or WebP photo'))
+        req.file.mime = type.mime
+        next()
+      } catch (e) {
+        next(e)
       }
-      if (!req.file) return next(badRequest('Attach an image in the "' + field + '" field'))
-      const type = await fileTypeFromBuffer(req.file.buffer)
-      if (!type || !IMAGE_TYPES.includes(type.mime)) return next(new AppError(415, 'UNSUPPORTED_FILE', 'Upload a JPG, PNG or WebP photo'))
-      req.file.mime = type.mime
-      next()
     })
 }

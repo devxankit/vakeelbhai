@@ -4,6 +4,7 @@ import {
   FlatList,
   Image,
   ImageSourcePropType,
+  KeyboardAvoidingView,
   KeyboardTypeOptions,
   Modal,
   Pressable,
@@ -90,7 +91,7 @@ export function Button({
         style,
       ]}>
       {loading ? (
-        <ActivityIndicator color={colors.ink} />
+        <ActivityIndicator color={variant === 'ghost' ? colors.goldText : colors.ink} />
       ) : (
         <>
           {Icon ? <Icon size={19} color={off ? colors.faint : v.fg} /> : null}
@@ -178,6 +179,7 @@ export function IconBtn({
   color = colors.text,
   bordered,
   badge,
+  disabled,
 }: {
   icon: LucideIcon;
   label: string;
@@ -185,12 +187,15 @@ export function IconBtn({
   color?: string;
   bordered?: boolean | 'dark';
   badge?: boolean;
+  disabled?: boolean;
 }) {
   useLang();
   return (
     <Tap
       accessibilityRole="button"
       accessibilityLabel={tr(label)}
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
       onPress={onPress}
       hitSlop={4}
       style={{
@@ -199,6 +204,7 @@ export function IconBtn({
         borderRadius: 12,
         alignItems: 'center',
         justifyContent: 'center',
+        opacity: disabled ? 0.4 : 1,
         borderWidth: bordered ? 1 : 0,
         borderColor: bordered === 'dark' ? colors.inkBorder : colors.line,
       }}>
@@ -367,6 +373,7 @@ export function Field({
   autoFocus,
   big,
   autoCapitalize,
+  editable = true,
 }: {
   label?: string;
   value: string;
@@ -380,6 +387,7 @@ export function Field({
   autoFocus?: boolean;
   big?: boolean;
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
+  editable?: boolean;
 }) {
   useLang();
   const [focus, setFocus] = React.useState(false);
@@ -419,6 +427,7 @@ export function Field({
           autoFocus={autoFocus}
           autoCapitalize={autoCapitalize ?? (keyboardType === 'email-address' ? 'none' : undefined)}
           autoCorrect={keyboardType === 'email-address' ? false : undefined}
+          editable={editable}
           onFocus={() => setFocus(true)}
           onBlur={() => setFocus(false)}
           accessibilityLabel={label ? tr(label) : placeholder ? tr(placeholder) : undefined}
@@ -493,75 +502,79 @@ export function Select({
         <ChevronDown size={19} color={colors.muted} />
       </Tap>
       <Modal visible={open} transparent animationType="slide" onRequestClose={close} statusBarTranslucent>
-        <Pressable onPress={close} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }} accessibilityLabel={tr('Close')} />
-        <View style={{ backgroundColor: colors.white, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '75%', paddingBottom: Math.max(insets.bottom, 12) }}>
-          <View style={{ alignItems: 'center', paddingTop: 8 }}>
-            <View style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: colors.lineStrong }} />
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8 }}>
-            <T w="bold" size={16} style={{ flex: 1 }}>
-              {label ?? placeholder}
-            </T>
-            <IconBtn icon={X} label="Close" onPress={close} />
-          </View>
-          {searchable ? (
-            <View style={{ marginHorizontal: 16, marginBottom: 8, height: 42, borderRadius: 12, backgroundColor: colors.surface2, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 }}>
-              <Search size={17} color={colors.muted} />
-              <TextInput
-                value={q}
-                onChangeText={setQ}
-                placeholder={tr('Search')}
-                placeholderTextColor={colors.faint}
-                accessibilityLabel={tr('Search')}
-                style={{ flex: 1, fontFamily: font.medium, fontSize: 14.5, color: colors.text, paddingVertical: 0 }}
-              />
+        <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+          <Pressable onPress={close} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }} accessibilityLabel={tr('Close')} />
+          <View style={{ backgroundColor: colors.white, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '75%', paddingBottom: Math.max(insets.bottom, 12) }}>
+            <View style={{ alignItems: 'center', paddingTop: 8 }}>
+              <View style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: colors.lineStrong }} />
             </View>
-          ) : null}
-          <FlatList
-            data={shown as string[]}
-            keyExtractor={o => o}
-            keyboardShouldPersistTaps="handled"
-            ListEmptyComponent={
-              <T size={13.5} color={colors.muted} center style={{ paddingVertical: 20 }}>
-                No matches
+            <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8 }}>
+              <T w="bold" size={16} style={{ flex: 1 }}>
+                {label ?? placeholder}
               </T>
-            }
-            renderItem={({ item: o }) => {
-              const on = o === value;
-              return (
-                <Tap
-                  onPress={() => {
-                    onChange(o);
-                    close();
-                  }}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected: on }}
-                  style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, height: 50, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: on ? colors.goldWash : colors.white }}>
-                  <T w={on ? 'bold' : 'medium'} size={15} style={{ flex: 1 }} raw={raw}>
-                    {o}
-                  </T>
-                  {on ? <Check size={18} color={colors.ink} strokeWidth={2.6} /> : null}
-                </Tap>
-              );
-            }}
-          />
-        </View>
+              <IconBtn icon={X} label="Close" onPress={close} />
+            </View>
+            {searchable ? (
+              <View style={{ marginHorizontal: 16, marginBottom: 8, height: 42, borderRadius: 12, backgroundColor: colors.surface2, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 }}>
+                <Search size={17} color={colors.muted} />
+                <TextInput
+                  value={q}
+                  onChangeText={setQ}
+                  placeholder={tr('Search')}
+                  placeholderTextColor={colors.faint}
+                  accessibilityLabel={tr('Search')}
+                  style={{ flex: 1, fontFamily: font.medium, fontSize: 14.5, color: colors.text, paddingVertical: 0 }}
+                />
+              </View>
+            ) : null}
+            <FlatList
+              data={shown as string[]}
+              keyExtractor={(o, i) => o + '-' + i}
+              keyboardShouldPersistTaps="handled"
+              ListEmptyComponent={
+                <T size={13.5} color={colors.muted} center style={{ paddingVertical: 20 }}>
+                  No matches
+                </T>
+              }
+              renderItem={({ item: o }) => {
+                const on = o === value;
+                return (
+                  <Tap
+                    onPress={() => {
+                      onChange(o);
+                      close();
+                    }}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: on }}
+                    style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, height: 50, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: on ? colors.goldWash : colors.white }}>
+                    <T w={on ? 'bold' : 'medium'} size={15} style={{ flex: 1 }} raw={raw}>
+                      {o}
+                    </T>
+                    {on ? <Check size={18} color={colors.ink} strokeWidth={2.6} /> : null}
+                  </Tap>
+                );
+              }}
+            />
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
 }
 
-export function Chip({ label, active, onPress, raw }: { label: string; active?: boolean; onPress?: () => void; raw?: boolean }) {
+export function Chip({ label, active, disabled, onPress, raw }: { label: string; active?: boolean; disabled?: boolean; onPress?: () => void; raw?: boolean }) {
   return (
     <Tap
       onPress={onPress}
+      disabled={disabled}
       accessibilityRole="button"
-      accessibilityState={{ selected: !!active }}
+      accessibilityState={{ selected: !!active, disabled: !!disabled }}
       style={{
         height: 34,
         paddingHorizontal: 12,
         borderRadius: 999,
         justifyContent: 'center',
+        opacity: disabled ? 0.5 : 1,
         backgroundColor: active ? colors.ink : colors.white,
         borderWidth: active ? 0 : 1,
         borderColor: colors.lineStrong,
@@ -746,7 +759,7 @@ export function Timeline({ steps }: { steps: { title: string; sub?: string; stat
       {steps.map((s, i) => {
         const last = i === steps.length - 1;
         return (
-          <View key={s.title} style={{ flexDirection: 'row', gap: 12 }}>
+          <View key={i + '-' + s.title} style={{ flexDirection: 'row', gap: 12 }}>
             <View style={{ width: 24, alignItems: 'center' }}>
               <View
                 style={[

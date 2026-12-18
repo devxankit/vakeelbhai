@@ -71,9 +71,14 @@ export function clientRequestRoutes() {
     },
   )
 
-  r.get('/', validate({ query: z.object({ tab: z.enum(['active', 'completed']).default('active') }) }), async (req, res) => {
-    const list = await ServiceRequest.find({ client: req.auth.id, ...clientTabFilter(req.valid.query.tab) }).sort({ createdAt: -1 }).limit(100)
-    ok(res, await Promise.all(list.map(clientView)))
+  r.get('/', validate({ query: z.object({ tab: z.enum(['active', 'completed']).default('active'), page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }), async (req, res) => {
+    const pg = pageArgs({ limit: 100, ...req.valid.query })
+    const filter = { client: req.auth.id, ...clientTabFilter(req.valid.query.tab) }
+    const [list, total] = await Promise.all([
+      ServiceRequest.find(filter).sort({ createdAt: -1 }).skip(pg.skip).limit(pg.limit),
+      ServiceRequest.countDocuments(filter),
+    ])
+    ok(res, await Promise.all(list.map(clientView)), pageMeta(pg, total))
   })
 
   r.get('/:number', validate({ params: numberParam }), async (req, res) => ok(res, await clientView(await requestFor(req.valid.params.number, req.auth))))
@@ -131,9 +136,10 @@ export function advocateCaseRoutes() {
   })
 
   /** Tabs as in the app: new · active · completed (completed includes declined). */
-  r.get('/', validate({ query: z.object({ tab: z.enum(['new', 'active', 'completed', 'all']).default('all') }) }), async (req, res) => {
+  r.get('/', validate({ query: z.object({ tab: z.enum(['new', 'active', 'completed', 'all']).default('all'), page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(200).optional() }) }), async (req, res) => {
     const me = new mongoose.Types.ObjectId(req.auth.id)
     const q = { tab: req.valid.query.tab }
+    const pg = pageArgs({ limit: 200, ...req.valid.query }, 200)
     const filter =
       q.tab === 'new'
         ? { advocate: me, status: 'assigned' }
@@ -142,8 +148,9 @@ export function advocateCaseRoutes() {
           : q.tab === 'completed'
             ? { $or: [{ advocate: me, status: { $in: ['completed', 'refunded'] } }, { assignments: { $elemMatch: { advocate: me, response: 'declined' } }, advocate: { $ne: me } }] }
             : { $or: [{ advocate: me }, { assignments: { $elemMatch: { advocate: me, response: 'declined' } } }] }
-    const list = await ServiceRequest.find(filter).sort({ updatedAt: -1 }).limit(200)
-    const [newCount, activeCount, completedCount, ratedAgg] = await Promise.all([
+    const [list, total, newCount, activeCount, completedCount, ratedAgg] = await Promise.all([
+      ServiceRequest.find(filter).sort({ updatedAt: -1 }).skip(pg.skip).limit(pg.limit),
+      ServiceRequest.countDocuments(filter),
       ServiceRequest.countDocuments({ advocate: me, status: 'assigned' }),
       ServiceRequest.countDocuments({ advocate: me, status: { $in: ['accepted', 'quoted', 'paid', 'done', 'disputed'] } }),
       ServiceRequest.countDocuments({ $or: [{ advocate: me, status: { $in: ['completed', 'refunded'] } }, { assignments: { $elemMatch: { advocate: me, response: 'declined' } }, advocate: { $ne: me } }] }),
@@ -157,6 +164,7 @@ export function advocateCaseRoutes() {
       counts: { new: newCount, active: activeCount, completed: completedCount },
       rating: r0 ? Number(r0.avg.toFixed(1)) : null,
       ratedCount: r0?.count ?? 0,
+      ...pageMeta(pg, total),
     })
   })
 
@@ -244,8 +252,12 @@ export function chatRoutes() {
   r.get('/', validate({ params: numberParam, query: z.object({ after: z.string().datetime().optional() }) }), async (req, res) => {
     const { doc } = await load(req)
     const filter = { request: doc._id }
-    if (req.valid.query.after) filter.createdAt = { $gt: new Date(req.valid.query.after) }
-    const list = await Message.find(filter).sort({ createdAt: 1, _id: 1 }).limit(500)
+    if (req.valid.query.after) {
+      filter.createdAt = { $gt: new Date(req.valid.query.after) }
+      const list = await Message.find(filter).sort({ createdAt: 1, _id: 1 }).limit(500)
+      return ok(res, list.map(messageView), { status: toClientStatus(doc.status), open: CHAT_OPEN.includes(doc.status) })
+    }
+    const list = (await Message.find(filter).sort({ createdAt: -1, _id: -1 }).limit(500)).reverse()
     ok(res, list.map(messageView), { status: toClientStatus(doc.status), open: CHAT_OPEN.includes(doc.status) })
   })
 
@@ -265,7 +277,13 @@ export function chatRoutes() {
     const { doc, side } = await load(req)
     canPost(doc, side)
     const saved = await savePrivate(req.file.buffer, String(doc._id))
-    const [m] = await Message.create([{ request: doc._id, from: side, sender: req.auth.id, kind: 'image', file: { ...saved, mime: req.file.mime, uploadedAt: new Date() } }])
+    let m
+    try {
+      ;[m] = await Message.create([{ request: doc._id, from: side, sender: req.auth.id, kind: 'image', file: { ...saved, mime: req.file.mime, uploadedAt: new Date() } }])
+    } catch (e) {
+      await removePrivate(saved.path)
+      throw e
+    }
     notifyMessage(doc, m)
     created(res, messageView(m))
   })
@@ -327,7 +345,15 @@ export function adminRequestRoutes() {
       const pg = pageArgs(q)
       const filter = { ...ADMIN_TABS[q.tab] }
       if (q.category) filter.category = q.category
-      if (q.q) filter.$or = [{ number: new RegExp(escapeRegex(q.q), 'i') }, { district: new RegExp(escapeRegex(q.q), 'i') }]
+      if (q.q) {
+        const re = new RegExp(escapeRegex(q.q), 'i')
+        const matchedUsers = await User.find({ $or: [{ name: re }, { phone: re }] }).distinct('_id')
+        filter.$or = [
+          { number: re },
+          { district: re },
+          ...(matchedUsers.length ? [{ client: { $in: matchedUsers } }, { advocate: { $in: matchedUsers } }] : []),
+        ]
+      }
       // The queue is first come, first served; other tabs show the latest first.
       const sort = q.tab === 'unassigned' || q.tab === 'waiting' ? { createdAt: 1 } : { updatedAt: -1 }
       const [items, total] = await Promise.all([ServiceRequest.find(filter).sort(sort).skip(pg.skip).limit(pg.limit).lean(), ServiceRequest.countDocuments(filter)])
@@ -357,7 +383,7 @@ export function adminRequestRoutes() {
     const d = await requestFor(req.valid.params.number, req.auth)
     const ids = [...new Set(d.assignments.map((a) => String(a.advocate)))]
     const advs = new Map((await User.find({ _id: { $in: ids } }).select('name phone').lean()).map((u) => [String(u._id), u]))
-    const messages = await Message.find({ request: d._id }).sort({ createdAt: 1 }).limit(500)
+    const messages = (await Message.find({ request: d._id }).sort({ createdAt: -1, _id: -1 }).limit(500)).reverse()
     ok(res, {
       id: d.number,
       category: d.category,

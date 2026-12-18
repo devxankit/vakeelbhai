@@ -16,14 +16,22 @@ function socketFor(kind) {
   if (sockets[kind]) return sockets[kind]
   const session = kind === 'admin' ? adminSession : userSession
   const s = io(BASE, { path: '/socket.io', auth: (cb) => cb({ token: session.token() }), transports: ['websocket', 'polling'] })
+  let attempts = 0
+  s.on('connect', () => {
+    attempts = 0
+  })
   // An expired access token: refresh it, then reconnect with the new one.
   s.on('connect_error', async (e) => {
     if (!/TOKEN_EXPIRED|SESSION_ENDED|UNAUTHORIZED|INVALID_TOKEN/.test(e.message)) return
+    if (++attempts > 3) {
+      closeLive(kind)
+      return
+    }
     try {
       await session.refresh()
-      s.connect()
-    } catch {
-      /* signed out: the screens handle it on their next API call */
+      if (sockets[kind] === s) s.connect()
+    } catch (err) {
+      if (err?.status === 401 || err?.status === 403) closeLive(kind)
     }
   })
   sockets[kind] = s
@@ -42,7 +50,7 @@ export function useLive(kind, handlers, enabled = true) {
   useEffect(() => {
     if (!enabled) return
     const s = socketFor(kind)
-    const names = Object.keys(ref.current)
+    const names = Object.keys(ref.current).filter((n) => n !== 'reconnect')
     const fns = names.map((n) => [n, (p) => ref.current[n]?.(p)])
     fns.forEach(([n, f]) => s.on(n, f))
     // Re-sync after a reconnect, in case events were missed.

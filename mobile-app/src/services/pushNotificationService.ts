@@ -58,6 +58,13 @@ export async function registerMobileFcmToken(): Promise<string | null> {
   }
 }
 
+/** Clear local mobile FCM token only (used after server-side account deletion). */
+export async function clearLocalMobileFcmToken(): Promise<void> {
+  const m = messagingIfReady();
+  if (m) await deleteToken(m).catch(() => {});
+  await AsyncStorage.removeItem(TOKEN_KEY).catch(() => {});
+}
+
 /** Remove the device's mobile FCM token on logout or push opt-out. Returns the removed token if known. */
 export async function unregisterMobileFcmToken(): Promise<string | null> {
   const m = messagingIfReady();
@@ -66,20 +73,21 @@ export async function unregisterMobileFcmToken(): Promise<string | null> {
   if (token) {
     await api('/fcm-tokens/remove', { method: 'DELETE', body: { token, platform: 'mobile' } }).catch(() => {});
   }
-  if (m) await deleteToken(m).catch(() => {});
-  await AsyncStorage.removeItem(TOKEN_KEY).catch(() => {});
+  await clearLocalMobileFcmToken();
   return token;
 }
 
-let initialNotificationChecked = false;
+let initialNotificationHandled = false;
 
 /** Listen for foreground FCM messages, token refreshes, and notification taps while signed in. */
 export function subscribeMobilePush({
   onForegroundMessage,
   onNotificationOpen,
+  syncOnRefresh = true,
 }: {
   onForegroundMessage?: (message: { title?: string; body?: string; data: Record<string, string | undefined> }) => void;
   onNotificationOpen?: (data: Record<string, string | undefined>) => void;
+  syncOnRefresh?: boolean;
 }): () => void {
   const m = messagingIfReady();
   if (!m) return () => {};
@@ -90,17 +98,19 @@ export function subscribeMobilePush({
       data: (remoteMessage?.data ?? {}) as Record<string, string | undefined>,
     });
   });
-  const unsubRefresh = onTokenRefresh(m, (token) => {
+  const unsubRefresh = onTokenRefresh(m, token => {
+    if (!syncOnRefresh) return;
     api('/fcm-tokens/mobile/save', { method: 'POST', body: { token } }).catch(() => {});
     AsyncStorage.setItem(TOKEN_KEY, token).catch(() => {});
   });
-  const unsubOpen = onNotificationOpenedApp(m, (remoteMessage) => {
+  const unsubOpen = onNotificationOpenedApp(m, remoteMessage => {
     if (remoteMessage?.data) onNotificationOpen?.(remoteMessage.data as Record<string, string | undefined>);
   });
-  if (!initialNotificationChecked) {
-    initialNotificationChecked = true;
+  if (!initialNotificationHandled) {
     getInitialNotification(m)
-      .then((remoteMessage) => {
+      .then(remoteMessage => {
+        if (initialNotificationHandled) return;
+        initialNotificationHandled = true;
         if (remoteMessage?.data) onNotificationOpen?.(remoteMessage.data as Record<string, string | undefined>);
       })
       .catch(() => {});

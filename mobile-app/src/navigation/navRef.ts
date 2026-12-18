@@ -17,5 +17,5 @@ export function navigateToNoticeLink(
   else if (kind === 'gst' && id) navigationRef.navigate('GstDetail', { id });
   else if (kind === 'wallet') navigationRef.navigate(role === 'advocate' ? 'AdvTabs' : 'ClientTabs', { screen: role === 'advocate' ? 'AdvWallet' : 'Wallet' });
   else if (kind === 'membership') navigationRef.navigate('MembershipCard');
-  else if (kind === 'verification') navigationRef.navigate('Splash');
+  else if (kind === 'verification') navigationRef.reset({ index: 0, routes: [{ name: 'Splash' }] });
 }

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useIsFocused } from '@react-navigation/native';
 import { FlatList, Image, Linking, Platform, ScrollView, Share, TextInput, View, useWindowDimensions } from 'react-native';
 import { toast, confirm, choose } from '../components/feedback';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -80,7 +81,7 @@ export async function openInvoice(paymentId: string) {
   }
 }
 
-type HomeBanner = { key: string; title: string; sub: string; tag: string; image: string | null; art: string[]; go: () => void };
+type HomeBanner = { key: string; title: string; sub: string; tag: string; image: string | null; art: string[]; go?: () => void };
 import { useApi } from '../api/hooks';
 import { PullRefresh } from '../api/refresh';
 import { useLive } from '../api/live';
@@ -161,7 +162,10 @@ export function ClientSetup({ navigation, route }: P) {
         try {
           await api('/client/referral/apply', { method: 'POST', body: { code: ref.trim().toUpperCase() } });
         } catch (e) {
+          await reloadMe().catch(() => null);
+          setBusy(false);
           toast.error(tr('Referral code not applied'), errText(e));
+          return;
         }
       }
       await reloadMe();
@@ -187,8 +191,8 @@ export function ClientSetup({ navigation, route }: P) {
         </InkHeader>
       )}
       <Body>
-        <Field label="Your name" value={name} onChangeText={setName} placeholder="Full name" autoFocus={!editing} />
-        <Field label="Email (for invoices)" value={email} onChangeText={setEmail} placeholder="name@example.com" keyboardType="email-address" />
+        <Field label="Your name" value={name} onChangeText={setName} placeholder="Full name" maxLength={80} autoFocus={!editing} />
+        <Field label="Email (for invoices)" value={email} onChangeText={setEmail} placeholder="name@example.com" maxLength={120} keyboardType="email-address" />
         <DistrictPicker value={city} onChange={setCity} />
         <Select label="State" value={state} options={withValue(meta?.states ?? STATES, state)} onChange={setState} placeholder="Choose your state" />
         {!editing ? <Field label="Referral code (optional)" value={ref} onChangeText={t => setRef(t.toUpperCase().replace(/[^A-Z0-9]/g, ''))} placeholder="e.g. VBRAHUL123" maxLength={20} autoCapitalize="characters" /> : null}
@@ -218,33 +222,49 @@ export function ClientHome({ navigation }: P) {
   const wallet = useApi<{ balance: number }>('/client/wallet');
   const live = useApi<{ id: string; title: string; sub: string; tag: string; hasImage: boolean; imageVersion: number; link: { kind: string; value: string } }[]>('/banners?audience=client');
   useLive({ 'request:update': requests.reload, notification: (n: any) => n?.link?.kind === 'wallet' && wallet.reload(), reconnect: () => { requests.reload(); wallet.reload(); } });
+  const focused = useIsFocused();
   // Exactly the banners the admin has switched on; no banner area when there are none.
-  const banners: HomeBanner[] = (live.data ?? []).map(b => ({
-        key: b.id,
-        title: b.title,
-        sub: b.sub,
-        tag: b.tag,
-        image: b.hasImage ? apiUrl() + '/api/banners/' + b.id + '/image?v=' + b.imageVersion : null,
-        art: ['other', 'notary'],
-        go: () =>
-          b.link?.kind === 'offers' ? navigation.navigate('Offers') : b.link?.kind === 'challan' ? navigation.navigate('Challan') : b.link?.kind === 'gst' ? navigation.navigate('GstFiling') : b.link?.kind === 'category' ? navigation.navigate('RequestNew', { category: b.link.value }) : b.link?.kind === 'categories' ? navigation.navigate('Categories') : undefined,
-      }));
+  const banners: HomeBanner[] = (live.data ?? []).map(b => {
+    const kind = b.link?.kind;
+    const go =
+      kind === 'offers'
+        ? () => navigation.navigate('Offers')
+        : kind === 'challan'
+          ? () => navigation.navigate('Challan')
+          : kind === 'gst'
+            ? () => navigation.navigate('GstFiling')
+            : kind === 'category'
+              ? () => navigation.navigate('RequestNew', { category: b.link.value })
+              : kind === 'categories'
+                ? () => navigation.navigate('Categories')
+                : undefined;
+    return {
+      key: b.id,
+      title: b.title,
+      sub: b.sub,
+      tag: b.tag,
+      image: b.hasImage ? apiUrl() + '/api/banners/' + b.id + '/image?v=' + b.imageVersion : null,
+      art: ['other', 'notary'],
+      go,
+    };
+  });
   const count = banners.length;
   useEffect(() => {
+    if (count <= 1 || !focused) return;
     const t = setInterval(() => {
       setSlide(i => {
-        const n = (i + 1) % Math.max(1, count);
+        const n = (i + 1) % count;
         scroller.current?.scrollTo({ x: n * (bannerW + 10), animated: true });
         return n;
       });
     }, 4500);
     return () => clearInterval(t);
-  }, [bannerW, count]);
+  }, [bannerW, count, focused]);
 
   const active = requests.data ?? [];
   const tileW = Math.floor((width - 28 - 24 - 30) / 4);
   const first = (me?.user.name ?? '').split(' ')[0] || '';
-  const cats = (meta?.categories ?? []).map(c => categoryOf(c.key, meta));
+  const cats = (meta?.categories?.length ? meta.categories : CATEGORIES).map(c => categoryOf(c.key, meta));
 
   const tile = (k: string, label: string, onPress: () => void, badge?: string) => (
     <Tap key={k} onPress={onPress} style={{ width: tileW, alignItems: 'center', gap: 5 }} accessibilityRole="button" accessibilityLabel={label}>
@@ -425,7 +445,7 @@ function QuickCard({ icon: Icon, title, sub, onPress }: { icon: any; title: stri
 
 function ActiveRequestCard({ r, onPress }: { r: ClientRequest; onPress: () => void }) {
   const { meta } = useApp();
-  const st = REQ_STATUS[r.status];
+  const st = REQ_STATUS[r.status] ?? { label: r.status, tone: 'neutral' as const };
   const cat = categoryOf(r.category, meta);
   const cta = r.status === 'quoted' ? 'Pay' : r.status === 'done' ? 'Confirm' : null;
   return (
@@ -470,11 +490,14 @@ export function Explore({ navigation }: P) {
   const [items, setItems] = useState<Listed[]>([]);
   useEffect(() => {
     const t = setTimeout(() => {
-      setQ(typed.trim());
+      const next = typed.trim();
+      if (next === q) return;
+      setQ(next);
       setPage(1);
+      setItems([]);
     }, 350);
     return () => clearTimeout(t);
-  }, [typed]);
+  }, [typed, q]);
   const list = useApi<Listed[]>('/client/advocates?limit=24&page=' + page + (cat ? '&category=' + cat : '') + (q ? '&q=' + encodeURIComponent(q) : ''));
   useEffect(() => {
     if (!list.data) return;
@@ -487,6 +510,7 @@ export function Explore({ navigation }: P) {
     setPage(1);
     setItems([]);
   };
+  const cats = meta?.categories?.length ? meta.categories : CATEGORIES;
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Explore advocates" sub="Verified by the Vakeelbhai team" />
@@ -497,7 +521,7 @@ export function Explore({ navigation }: P) {
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
           <Chip label="All" active={!cat} onPress={() => pick('')} />
-          {(meta?.categories ?? []).map(c => (
+          {cats.map(c => (
             <Chip key={c.key} label={c.short || c.name} raw active={cat === c.key} onPress={() => pick(c.key)} />
           ))}
         </ScrollView>
@@ -521,6 +545,7 @@ export function Explore({ navigation }: P) {
           ListEmptyComponent={<EmptyState icon={UserRound} title="No advocates found" sub={q || cat ? 'Try another name or practice area.' : 'Verified advocates appear here once they join.'} />}
           ListFooterComponent={
             <View style={{ marginTop: 6, gap: 10 }}>
+              {list.error && items.length > 0 ? <Note tone="orange">{list.error}</Note> : null}
               {list.meta && page < list.meta.pages ? (
                 <Button title="Load more" small variant="line" loading={list.loading} onPress={() => setPage(p => p + 1)} />
               ) : null}
@@ -541,7 +566,7 @@ export function Explore({ navigation }: P) {
               <T w="bold" size={14} center numberOfLines={2} raw>
                 {a.name}
               </T>
-              <T size={12} color={colors.muted} center numberOfLines={1}>
+              <T size={12} color={colors.muted} center numberOfLines={1} raw>
                 {a.designation}
               </T>
             </View>
@@ -589,7 +614,8 @@ const LANG_LABEL_BY_CODE: Record<string, string> = { hi: 'हिन्दी', e
 export function RequestNew({ navigation, route }: P) {
   const { prefs, meta } = useApp();
   const me = useClientMe();
-  const keys = (meta?.categories ?? []).map(c => c.key);
+  const cats = meta?.categories?.length ? meta.categories : CATEGORIES;
+  const keys = cats.map(c => c.key);
   const wanted = route.params?.category;
   const [cat, setCat] = useState<string>(keys.includes(wanted) ? wanted : keys.includes('other') ? 'other' : keys[0] ?? 'other');
   useEffect(() => {
@@ -658,7 +684,7 @@ export function RequestNew({ navigation, route }: P) {
         </View>
         {pickCat ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {(meta?.categories ?? []).map(k => (
+            {cats.map(k => (
               <Chip key={k.key} label={k.short || k.name} raw active={k.key === cat} onPress={() => { setCat(k.key); setPickCat(false); }} />
             ))}
           </View>
@@ -690,7 +716,7 @@ export function RequestNew({ navigation, route }: P) {
           </T>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
             {docs.map((u, i) => (
-              <View key={u}>
+              <View key={i + '-' + u}>
                 <Image source={{ uri: u }} style={{ width: 76, height: 76, borderRadius: 12, backgroundColor: colors.surface2 }} />
                 <Tap
                   accessibilityLabel={tr('Remove')}
@@ -761,7 +787,11 @@ export function RequestSubmitted({ navigation, route }: P) {
       </T>
       <View style={{ gap: 10, marginTop: 8 }}>
         <Button title="Track my request" onPress={() => navigation.replace('RequestDetail', { id })} />
-        <Button title="Back to home" variant="line" onPress={() => navigation.popTo('ClientTabs', { screen: 'Home' })} />
+        <Button
+          title="Back to home"
+          variant="line"
+          onPress={() => (navigation.getState?.()?.routes?.some((r: any) => r.name === 'ClientTabs') ? navigation.popTo('ClientTabs', { screen: 'Home' }) : navigation.replace('ClientTabs'))}
+        />
       </View>
     </View>
   );
@@ -773,31 +803,47 @@ export function Requests({ navigation }: P) {
   const { meta } = useApp();
   useLang();
   const [tab, setTab] = useState<'active' | 'completed'>('active');
-  const list = useApi<ClientRequest[]>('/client/requests?tab=' + tab);
-  useLive({ 'request:update': list.reload, reconnect: list.reload });
+  const [page, setPage] = useState(1);
+  const [items, setItems] = useState<ClientRequest[]>([]);
+  const list = useApi<ClientRequest[]>('/client/requests?limit=25&tab=' + tab + '&page=' + page);
+  useEffect(() => {
+    if (!list.data) return;
+    setItems(prev => (page === 1 ? list.data! : [...prev, ...list.data!.filter(x => !prev.some(p => p.id === x.id))]));
+  }, [list.data, page]);
+  const reloadAll = () => {
+    if (page === 1) list.reload();
+    else setPage(1);
+  };
+  useLive({ 'request:update': reloadAll, reconnect: reloadAll });
+  const switchTab = (k: 'active' | 'completed') => {
+    if (k === tab) return;
+    setTab(k);
+    setPage(1);
+    setItems([]);
+  };
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="My requests" right={<IconBtn icon={Plus} label="New request" onPress={() => navigation.navigate('Categories')} />} />
       <View style={{ flexDirection: 'row', backgroundColor: colors.white, borderBottomWidth: 1, borderBottomColor: colors.line }}>
         {(['active', 'completed'] as const).map(k => (
-          <Tap key={k} onPress={() => setTab(k)} style={{ flex: 1, height: 46, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 3, borderBottomColor: tab === k ? colors.gold : 'transparent' }}>
+          <Tap key={k} onPress={() => switchTab(k)} style={{ flex: 1, height: 46, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 3, borderBottomColor: tab === k ? colors.gold : 'transparent' }}>
             <T w="semibold" size={14} color={tab === k ? colors.ink : colors.muted}>
               {k === 'active' ? 'Active' : 'Completed'}
             </T>
           </Tap>
         ))}
       </View>
-      {list.error ? (
+      {list.error && items.length === 0 ? (
         <LoadError error={list.error} onRetry={list.reload} />
-      ) : !list.data ? (
+      ) : !list.data && items.length === 0 ? (
         <Loading />
       ) : (
         <FlatList
-          data={list.data}
+          data={items}
           keyExtractor={r => r.id}
           contentContainerStyle={{ padding: 14, gap: 10 }}
-          refreshing={list.loading}
-          onRefresh={list.reload}
+          refreshing={list.loading && page === 1}
+          onRefresh={reloadAll}
           ListEmptyComponent={
             <EmptyState
               icon={FileText}
@@ -807,9 +853,17 @@ export function Requests({ navigation }: P) {
               onAction={() => navigation.navigate('Categories')}
             />
           }
+          ListFooterComponent={
+            <View style={{ gap: 8 }}>
+              {list.error && items.length > 0 ? <Note tone="orange">{list.error}</Note> : null}
+              {list.meta && page < list.meta.pages ? (
+                <Button title="Load more" small variant="line" loading={list.loading} onPress={() => setPage(p => p + 1)} />
+              ) : null}
+            </View>
+          }
           renderItem={({ item: r }) => {
             const c = categoryOf(r.category, meta);
-            const st = REQ_STATUS[r.status];
+            const st = REQ_STATUS[r.status] ?? { label: r.status, tone: 'neutral' as const };
             return (
               <Card onPress={() => navigation.navigate('RequestDetail', { id: r.id })} style={{ gap: 10 }}>
                 <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
@@ -854,7 +908,7 @@ export function RequestDetail({ navigation, route }: P) {
   if (!r) return <Shell title={id} onBack={() => navigation.goBack()}><Loading /></Shell>;
   const c = categoryOf(r.category, meta);
   const adv = r.advocate;
-  const st = REQ_STATUS[r.status];
+  const st = REQ_STATUS[r.status] ?? { label: r.status, tone: 'neutral' as const };
   const doneTo = ({ submitted: 0, assigned: 1, quoted: 2, paid: 3, done: 4, disputed: 3, refunded: 4, completed: 5 } as Record<string, number>)[r.status] ?? 0;
   const step = (i: number) => (i <= doneTo ? 'done' : i === doneTo + 1 ? 'now' : 'todo') as 'done' | 'now' | 'todo';
   const autoDays = r.autoConfirmAt ? Math.max(0, Math.ceil((ts(r.autoConfirmAt) - Date.now()) / 86400000)) : meta?.autoConfirmDays ?? 7;
@@ -872,25 +926,33 @@ export function RequestDetail({ navigation, route }: P) {
           </Note>
         ) : null}
 
-        {r.status === 'quoted' && r.quote ? (
-          <Card style={{ borderColor: colors.ink, borderWidth: 1.5, gap: 10 }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-              <T w="bold" size={13} color={colors.goldText}>
-                Fee quote
+        {r.status === 'quoted' && r.quote ? (() => {
+          const quoteExpired = r.quote.validTill ? ts(r.quote.validTill) < Date.now() : false;
+          return (
+            <Card style={{ borderColor: colors.ink, borderWidth: 1.5, gap: 10 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                <T w="bold" size={13} color={colors.goldText}>
+                  Fee quote
+                </T>
+                <T size={12} w={quoteExpired ? 'semibold' : 'regular'} color={quoteExpired ? colors.red : colors.muted} raw>
+                  {tr(quoteExpired ? 'Expired {d}' : 'Valid till {d}', { d: dateShort(ts(r.quote.validTill)) })}
+                </T>
+              </View>
+              <T w="extrabold" size={26} raw>
+                {inr(r.quote.fee)}
               </T>
-              <T size={12} color={colors.muted} raw>
-                {tr('Valid till {d}', { d: dateShort(ts(r.quote.validTill)) })}
+              <T size={13} color={colors.text2} lh={19} raw>
+                {r.quote.scope}
               </T>
-            </View>
-            <T w="extrabold" size={26} raw>
-              {inr(r.quote.fee)}
-            </T>
-            <T size={13} color={colors.text2} lh={19} raw>
-              {r.quote.scope}
-            </T>
-            <Button title="Accept and pay" onPress={() => navigation.navigate('Checkout', { id: r.id })} />
-          </Card>
-        ) : null}
+              <Button title={quoteExpired ? 'Quote expired' : 'Accept and pay'} disabled={quoteExpired} onPress={() => navigation.navigate('Checkout', { id: r.id })} />
+              {quoteExpired ? (
+                <T size={12} color={colors.muted}>
+                  Ask your advocate in the chat to send a new quote.
+                </T>
+              ) : null}
+            </Card>
+          );
+        })() : null}
 
         {r.status === 'done' ? (
           <Card style={{ gap: 10, borderColor: colors.orange }}>
@@ -944,7 +1006,7 @@ export function RequestDetail({ navigation, route }: P) {
           {r.docs.length ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingTop: 4 }}>
               {r.docs.map(d => (
-                <SecureImage key={d.id} path={'/client/requests/' + r.id + '/attachments/' + d.id} fallback="image" style={{ width: 64, height: 64, borderRadius: 10 }} />
+                <SecureImage key={d.id} path={'/client/requests/' + r.id + '/attachments/' + d.id} fallback="image" previewable style={{ width: 64, height: 64, borderRadius: 10 }} />
               ))}
             </ScrollView>
           ) : null}
@@ -1026,7 +1088,7 @@ export function Checkout({ navigation, route }: P) {
   const [useWallet, setUseWallet] = useState(true);
   const [typed, setTyped] = useState('');
   const [code, setCode] = useState('');
-  const bill = useApi<Bill>('/client/requests/' + id + '/checkout?useWallet=' + (useWallet ? '1' : '0') + (code ? '&code=' + encodeURIComponent(code) : ''));
+  const bill = useApi<Bill>('/client/requests/' + id + '/checkout?useWallet=' + (useWallet ? '1' : '0') + (code ? '&code=' + encodeURIComponent(code) : ''), { keepPrevious: true });
   // A coupon that does not apply: show why and go back to the bill without it.
   const [codeError, setCodeError] = useState('');
   useEffect(() => {
@@ -1039,6 +1101,16 @@ export function Checkout({ navigation, route }: P) {
   const { pay, sheet } = usePay();
   const r = req.data;
   const b = bill.data;
+  const quoteExpired = r?.status === 'quoted' && r?.quote?.validTill ? ts(r.quote.validTill) < Date.now() : false;
+  if (r && (r.status !== 'quoted' || !r.quote || quoteExpired))
+    return (
+      <Shell title="Checkout" onBack={() => navigation.goBack()}>
+        <Body>
+          <Note tone="orange">{quoteExpired ? 'This quote has expired. Ask your advocate for a new one in the chat.' : 'There is no open quote to pay for this request.'}</Note>
+          <Button title="Back to my request" variant="line" onPress={() => navigation.goBack()} />
+        </Body>
+      </Shell>
+    );
   // A coupon error is shown under the coupon field, not as a page error.
   const err = req.error || (code ? '' : bill.error);
   if (err) return <Shell title="Checkout" onBack={() => navigation.goBack()}><LoadError error={err} onRetry={() => { req.reload(); bill.reload(); }} /></Shell>;
@@ -1176,7 +1248,11 @@ export function PaymentDone({ navigation, route }: P) {
       </T>
       <View style={{ gap: 10, marginTop: 8 }}>
         <Button title="Back to my request" onPress={() => navigation.replace('RequestDetail', { id })} />
-        <Button title="Go home" variant="line" onPress={() => navigation.popTo('ClientTabs', { screen: 'Home' })} />
+        <Button
+          title="Go home"
+          variant="line"
+          onPress={() => (navigation.getState?.()?.routes?.some((r: any) => r.name === 'ClientTabs') ? navigation.popTo('ClientTabs', { screen: 'Home' }) : navigation.replace('ClientTabs'))}
+        />
       </View>
     </View>
   );
@@ -1186,10 +1262,21 @@ export function PaymentDone({ navigation, route }: P) {
 
 export function Confirm({ navigation, route }: P) {
   const id = route.params?.id;
-  const { data: r } = useApi<ClientRequest>('/client/requests/' + id);
+  const { data: r, error, reload } = useApi<ClientRequest>('/client/requests/' + id);
   const [stars, setStars] = useState(5);
   const [review, setReview] = useState('');
   const [busy, setBusy] = useState(false);
+  if (error) return <Shell title="Confirm and rate" onBack={() => navigation.goBack()}><LoadError error={error} onRetry={reload} /></Shell>;
+  if (!r) return <Shell title="Confirm and rate" onBack={() => navigation.goBack()}><Loading /></Shell>;
+  if (r.status !== 'done')
+    return (
+      <Shell title="Confirm and rate" onBack={() => navigation.goBack()}>
+        <Body>
+          <Note tone="neutral">Work can only be confirmed after your advocate marks it done.</Note>
+          <Button title="Back" variant="line" onPress={() => navigation.goBack()} />
+        </Body>
+      </Shell>
+    );
   const send = async () => {
     setBusy(true);
     try {
@@ -1232,13 +1319,26 @@ export function Confirm({ navigation, route }: P) {
 const DISPUTE_REASONS = ['Work not done as agreed', 'Advocate stopped responding', 'Charged more than the quote', 'Other'];
 
 export function Dispute({ navigation, route }: P) {
+  const id = route.params?.id;
+  const { data: r, error, reload } = useApi<ClientRequest>('/client/requests/' + id);
   const [reason, setReason] = useState(DISPUTE_REASONS[0]);
   const [detail, setDetail] = useState('');
   const [busy, setBusy] = useState(false);
+  if (error) return <Shell title="Raise a dispute" onBack={() => navigation.goBack()}><LoadError error={error} onRetry={reload} /></Shell>;
+  if (!r) return <Shell title="Raise a dispute" onBack={() => navigation.goBack()}><Loading /></Shell>;
+  if (!['paid', 'done'].includes(r.status))
+    return (
+      <Shell title="Raise a dispute" onBack={() => navigation.goBack()}>
+        <Body>
+          <Note tone="neutral">A dispute can be raised after paying and before confirming.</Note>
+          <Button title="Back" variant="line" onPress={() => navigation.goBack()} />
+        </Body>
+      </Shell>
+    );
   const send = async () => {
     setBusy(true);
     try {
-      await api('/client/requests/' + route.params.id + '/dispute', { method: 'POST', body: { reason: tr(reason) + ': ' + detail.trim() } });
+      await api('/client/requests/' + id + '/dispute', { method: 'POST', body: { reason: tr(reason) + ': ' + detail.trim() } });
       navigation.goBack();
     } catch (e) {
       setBusy(false);
@@ -1451,22 +1551,32 @@ type Tx = { id: string; type: string; title: string; sub: string; amount: number
 
 export function ClientWallet() {
   useLang();
-  const w = useApi<{ balance: number; tx: Tx[] }>('/client/wallet');
+  const [page, setPage] = useState(1);
+  const [txItems, setTxItems] = useState<Tx[]>([]);
+  const w = useApi<{ balance: number; tx: Tx[] }>('/client/wallet?limit=25&page=' + page);
+  useEffect(() => {
+    if (!w.data?.tx) return;
+    setTxItems(prev => (page === 1 ? w.data!.tx : [...prev, ...w.data!.tx.filter(x => !prev.some(p => p.id === x.id))]));
+  }, [w.data, page]);
+  const reloadAll = () => {
+    if (page === 1) w.reload();
+    else setPage(1);
+  };
   // Cashback, referral rewards and refunds arrive as a wallet notification.
-  useLive({ notification: n => n?.link?.kind === 'wallet' && w.reload(), reconnect: w.reload });
+  useLive({ notification: n => n?.link?.kind === 'wallet' && reloadAll(), reconnect: reloadAll });
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Wallet" />
-      {w.error ? (
+      {w.error && !w.data ? (
         <LoadError error={w.error} onRetry={w.reload} />
       ) : !w.data ? (
         <Loading />
       ) : (
         <FlatList
-          data={w.data.tx}
+          data={txItems}
           keyExtractor={t => t.id}
-          refreshing={w.loading}
-          onRefresh={w.reload}
+          refreshing={w.loading && page === 1}
+          onRefresh={reloadAll}
           contentContainerStyle={{ padding: 14, gap: 10 }}
           ListHeaderComponent={
             <View style={{ gap: 12, marginBottom: 2 }}>
@@ -1485,6 +1595,14 @@ export function ClientWallet() {
             </View>
           }
           ListEmptyComponent={<EmptyState title="No transactions yet" />}
+          ListFooterComponent={
+            <View style={{ gap: 8 }}>
+              {w.error && txItems.length > 0 ? <Note tone="orange">{w.error}</Note> : null}
+              {w.meta && page < w.meta.pages ? (
+                <Button title="Load more" small variant="line" loading={w.loading} onPress={() => setPage(p => p + 1)} />
+              ) : null}
+            </View>
+          }
           renderItem={({ item: t }) => (
             <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
               <View style={{ width: 40, height: 40, borderRadius: 10, backgroundColor: t.amount >= 0 ? colors.greenSoft : colors.surface2, alignItems: 'center', justifyContent: 'center' }}>
@@ -1562,7 +1680,6 @@ export function ClientProfile({ navigation }: P) {
               confirm({ title: tr('Log out?'), body: tr('You can log in again with your mobile number.'), ok: tr('Log out'), destructive: true }).then(async yes => {
                 if (!yes) return;
                 await logout();
-                resetTo(navigation, { name: 'Role' });
               })
             }
           />

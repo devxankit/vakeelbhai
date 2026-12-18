@@ -6,6 +6,7 @@ import { requireAdmin } from '../../middleware/auth.js'
 import { badRequest, notFound } from '../../utils/errors.js'
 import { created, ok } from '../../utils/http.js'
 import { revokeAllFor } from '../auth/tokens.js'
+import { disconnectAdmin } from '../../realtime/io.js'
 import { audit } from '../audit/audit.service.js'
 import { ADMIN_ROLES, AdminUser } from './adminUser.model.js'
 import { BCRYPT_COST, passwordRule } from './adminAuth.routes.js'
@@ -48,7 +49,10 @@ export function adminUsersRoutes() {
       const before = { name: admin.name, role: admin.role, status: admin.status }
       Object.assign(admin, p)
       await admin.save()
-      if (p.status === 'disabled' || (p.role && p.role !== before.role)) await revokeAllFor(admin._id, 'changed_by_admin')
+      if (p.status === 'disabled' || (p.role && p.role !== before.role)) {
+        await revokeAllFor(admin._id, 'changed_by_admin')
+        await disconnectAdmin(admin._id)
+      }
       await audit(req, { action: 'admin_user.updated', entityType: 'AdminUser', entityId: admin.id, before, after: { name: admin.name, role: admin.role, status: admin.status } })
       ok(res, admin.toPublic())
     },
@@ -63,6 +67,7 @@ export function adminUsersRoutes() {
     await admin.save()
     await AdminUser.updateOne({ _id: admin._id }, { $set: { failedLogins: 0 }, $unset: { lockUntil: 1 } })
     await revokeAllFor(admin._id, 'password_reset')
+    await disconnectAdmin(admin._id)
     await audit(req, { action: 'admin_user.password_reset', entityType: 'AdminUser', entityId: admin.id })
     ok(res, { reset: true })
   })

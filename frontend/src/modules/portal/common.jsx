@@ -3,7 +3,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { ArrowLeft, Bell, ChevronRight, LogOut, ShieldCheck } from 'lucide-react'
 import { Avatar, Button, Field, Modal, Note, Wordmark, cx } from '@/components/ui'
-import { errText, userApi, userSession } from '@/lib/api'
+import SecureImage from '@/components/SecureImage'
+import { errText, userApi, userFileUrl, userSession } from '@/lib/api'
 import { IMG } from '@/lib/catalog'
 import { useLive } from '@/lib/live'
 import { ago, phonePretty } from '@/lib/format'
@@ -172,12 +173,30 @@ export function PortalLogin({ role: initialRole, onDone }) {
 /** The bell: notifications from the API, live. */
 function useNotices() {
   const [list, setList] = useState([])
+  const [meta, setMeta] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [unread, setUnread] = useState(0)
   const load = useCallback(() => {
-    userApi('/notifications')
-      .then((j) => (setList(j.data), setUnread(j.meta?.unread ?? 0)))
+    userApi('/notifications?limit=25&page=1')
+      .then((j) => (setList(j.data), setMeta(j.meta ?? null), setUnread(j.meta?.unread ?? 0)))
       .catch(() => {})
+      .finally(() => setLoading(false))
   }, [])
+  const loadMore = useCallback(() => {
+    if (!meta || meta.page >= meta.pages || loadingMore) return
+    setLoadingMore(true)
+    userApi('/notifications?limit=25&page=' + (meta.page + 1))
+      .then((j) => {
+        setList((prev) => {
+          const seen = new Set(prev.map((x) => x.id))
+          return [...prev, ...j.data.filter((x) => !seen.has(x.id))]
+        })
+        setMeta(j.meta ?? null)
+      })
+      .catch(() => {})
+      .finally(() => setLoadingMore(false))
+  }, [meta, loadingMore])
   useEffect(load, [load])
   useLive('user', { notification: load, reconnect: load })
   const markRead = () => {
@@ -186,12 +205,12 @@ function useNotices() {
       .then((j) => (setUnread(j.data.unread), setList((l) => l.map((n) => ({ ...n, read: true })))))
       .catch(() => {})
   }
-  return { list, unread, markRead, reload: load }
+  return { list, meta, loading, loadingMore, loadMore, unread, markRead, reload: load }
 }
 
 export function PortalShell({ nav, user, userId, title, onLogout, children, roleLabel }) {
   const [bell, setBell] = useState(false)
-  const { list: notices, unread, markRead, reload } = useNotices()
+  const { list: notices, meta: noticeMeta, loading: loadingNotices, loadingMore, loadMore, unread, markRead, reload } = useNotices()
 
   useEffect(() => {
     registerFCMToken({ userId }).catch(() => {})
@@ -208,7 +227,7 @@ export function PortalShell({ nav, user, userId, title, onLogout, children, role
   }, [userId, reload])
   return (
     <div className="min-h-screen bg-page lg:flex">
-      <aside className="hidden lg:flex w-[248px] shrink-0 flex-col bg-ink text-white sticky top-0 h-screen p-4 gap-1">
+      <aside className="hidden lg:flex w-[248px] shrink-0 flex-col bg-ink text-white sticky top-0 h-screen overflow-y-auto thin-scroll p-4 gap-1">
         <Link to="/" className="px-2 mb-6 mt-2">
           <Wordmark className="h-7" />
         </Link>
@@ -220,7 +239,7 @@ export function PortalShell({ nav, user, userId, title, onLogout, children, role
           </NavLink>
         ))}
         <div className="mt-auto border-t border-ink-line pt-4 flex items-center gap-3 px-1">
-          <Avatar photo={user.photo} size={36} ring />
+          {user.photoPath ? <SecureImage load={userFileUrl} path={user.photoPath} alt="" className="size-9 rounded-full object-cover ring-2 ring-gold shrink-0" /> : <Avatar photo={user.photo} size={36} ring />}
           <div className="min-w-0 flex-1">
             <p className="text-[13px] font-bold truncate">{user.name || 'New user'}</p>
             <p className="text-[11px] text-on-ink-muted">{roleLabel}</p>
@@ -242,7 +261,7 @@ export function PortalShell({ nav, user, userId, title, onLogout, children, role
                 <Bell className="size-5" />
                 {unread ? <span className="absolute top-2 right-2.5 size-2.5 rounded-full bg-gold ring-2 ring-white" /> : null}
               </button>
-              <Avatar photo={user.photo} size={36} className="lg:hidden" />
+              {user.photoPath ? <SecureImage load={userFileUrl} path={user.photoPath} alt="" className="size-9 rounded-full object-cover ring-2 ring-gold shrink-0 lg:hidden" /> : <Avatar photo={user.photo} size={36} className="lg:hidden" />}
             </div>
           </div>
         </header>
@@ -262,21 +281,30 @@ export function PortalShell({ nav, user, userId, title, onLogout, children, role
         ))}
       </nav>
       <Modal open={bell} onClose={() => setBell(false)} title="Notifications">
-        {notices.length === 0 ? (
+        {loadingNotices && notices.length === 0 ? (
+          <p className="text-muted text-[14px] py-6 text-center">Loading…</p>
+        ) : notices.length === 0 ? (
           <p className="text-muted text-[14px] py-6 text-center">No notifications yet.</p>
         ) : (
-          notices.map((n) => (
-            <div key={n.id} className="flex gap-3">
-              <span className="grid size-9 place-items-center rounded-lg bg-ink shrink-0">
-                <Bell className="size-4 text-gold" />
-              </span>
-              <div>
-                <p className="text-[14px] font-bold">{n.title}</p>
-                <p className="text-[13px] text-text-2">{n.body}</p>
-                <p className="text-[11px] text-muted mt-0.5">{ago(new Date(n.at).getTime())}</p>
+          <>
+            {notices.map((n) => (
+              <div key={n.id} className="flex gap-3">
+                <span className="grid size-9 place-items-center rounded-lg bg-ink shrink-0">
+                  <Bell className="size-4 text-gold" />
+                </span>
+                <div>
+                  <p className="text-[14px] font-bold">{n.title}</p>
+                  <p className="text-[13px] text-text-2">{n.body}</p>
+                  <p className="text-[11px] text-muted mt-0.5">{ago(new Date(n.at).getTime())}</p>
+                </div>
               </div>
-            </div>
-          ))
+            ))}
+            {noticeMeta && noticeMeta.page < noticeMeta.pages ? (
+              <Button variant="line" size="sm" loading={loadingMore} onClick={loadMore} className="self-center mt-2">
+                Load more
+              </Button>
+            ) : null}
+          </>
         )}
       </Modal>
     </div>

@@ -37,7 +37,9 @@ export function NoticeBanner() {
 
   const hide = () => {
     if (timer.current) clearTimeout(timer.current);
-    Animated.timing(y, { toValue: -200, duration: 200, useNativeDriver: true }).start(() => setNotice(null));
+    Animated.timing(y, { toValue: -200, duration: 200, useNativeDriver: true }).start(({ finished }) => {
+      if (finished) setNotice(null);
+    });
   };
 
   useEffect(() => {

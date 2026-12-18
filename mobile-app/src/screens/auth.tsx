@@ -24,7 +24,7 @@ export function resetTo(nav: any, r: { name: string; params?: object }) {
 /* ---------- Splash ---------- */
 
 export function Splash({ navigation }: P) {
-  const { prefs, me, ready } = useApp();
+  const { prefs, me, ready, flushPendingNotice } = useApp();
   useBarStyle(true);
   const progress = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -32,7 +32,12 @@ export function Splash({ navigation }: P) {
   }, [progress]);
   useEffect(() => {
     if (!ready) return;
-    const t = setTimeout(() => resetTo(navigation, startRoute({ prefs, me })), 900);
+    const t = setTimeout(() => {
+      if (navigation.isFocused()) {
+        resetTo(navigation, startRoute({ prefs, me }));
+        flushPendingNotice();
+      }
+    }, 900);
     return () => clearTimeout(t);
     // Route once, with the preferences from the device and the profile from the server.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -344,9 +349,24 @@ export function Login({ navigation }: P) {
       </Body>
       <BottomBar>
         <Button title="Get OTP" disabled={!ok} loading={busy} onPress={send} />
-        <T size={12} color={colors.muted} center lh={18}>
-          By continuing you agree to our Terms and Privacy Policy
-        </T>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center' }}>
+          <T size={12} color={colors.muted}>
+            By continuing you agree to our{' '}
+          </T>
+          <Tap onPress={() => navigation.navigate('Legal', { doc: 'terms' })} hitSlop={6}>
+            <T size={12} w="semibold" color={colors.goldText}>
+              Terms
+            </T>
+          </Tap>
+          <T size={12} color={colors.muted} raw>
+            {' & '}
+          </T>
+          <Tap onPress={() => navigation.navigate('Legal', { doc: 'privacy' })} hitSlop={6}>
+            <T size={12} w="semibold" color={colors.goldText}>
+              Privacy Policy
+            </T>
+          </Tap>
+        </View>
       </BottomBar>
     </View>
   );
@@ -361,6 +381,7 @@ export function Otp({ navigation, route }: P) {
   const [code, setCode] = useState('');
   const [left, setLeft] = useState(30);
   const [busy, setBusy] = useState(false);
+  const [resending, setResending] = useState(false);
   const [error, setError] = useState('');
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
 
@@ -384,12 +405,16 @@ export function Otp({ navigation, route }: P) {
     }
   };
   const resend = async () => {
+    if (resending || left > 0) return;
+    setResending(true);
     try {
       await sendOtp(phone, prefs.role ?? 'client');
       setLeft(30);
       setError('');
     } catch (e) {
       setError(errText(e));
+    } finally {
+      setResending(false);
     }
   };
 
@@ -471,9 +496,9 @@ export function Otp({ navigation, route }: P) {
               {tr('Resend in') + ' 0:' + String(left).padStart(2, '0')}
             </T>
           ) : (
-            <Tap onPress={resend} hitSlop={10}>
-              <T size={13} w="semibold" color={colors.goldText}>
-                Resend code
+            <Tap disabled={resending} onPress={resend} hitSlop={10}>
+              <T size={13} w="semibold" color={resending ? colors.muted : colors.goldText}>
+                {resending ? 'Sending…' : 'Resend code'}
               </T>
             </Tap>
           )}

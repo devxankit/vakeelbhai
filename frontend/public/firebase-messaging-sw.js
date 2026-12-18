@@ -35,7 +35,13 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close()
   const d = event.notification.data
   const rawLink = d?.link || d?.FCM_MSG?.fcmOptions?.link || d?.FCM_MSG?.data?.link || '/'
-  const targetUrl = new URL(rawLink, self.location.origin).href
+  let targetUrl = self.location.origin + '/'
+  try {
+    const parsed = new URL(String(rawLink), self.location.origin)
+    if (parsed.origin === self.location.origin) targetUrl = parsed.href
+  } catch {
+    /* invalid URL: fall back to site root */
+  }
 
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
@@ -43,7 +49,13 @@ self.addEventListener('notificationclick', (event) => {
         if (client.url === targetUrl && 'focus' in client) return client.focus()
       }
       for (const client of clientList) {
-        if (client.url.startsWith(self.location.origin) && 'navigate' in client && 'focus' in client) {
+        let sameOrigin = false
+        try {
+          sameOrigin = new URL(client.url).origin === self.location.origin
+        } catch {
+          /* ignore */
+        }
+        if (sameOrigin && 'navigate' in client && 'focus' in client) {
           return client
             .navigate(targetUrl)
             .then((c) => c?.focus())

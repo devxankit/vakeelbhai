@@ -17,6 +17,40 @@ import { PageHead } from './common'
 
 const when = (d) => (d ? dateShort(new Date(d).getTime()) + ', ' + time(new Date(d).getTime()) : '')
 
+function usePagedApi(path, pageSize = 25) {
+  const [s, setS] = useState({ data: null, meta: null, error: '', loading: true })
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [n, setN] = useState(0)
+  useEffect(() => {
+    if (!path) return
+    let live = true
+    setS((x) => ({ ...x, loading: true, error: '' }))
+    const sep = path.includes('?') ? '&' : '?'
+    userApi(path + sep + 'limit=' + pageSize + '&page=1')
+      .then((j) => live && setS({ data: j.data, meta: j.meta ?? null, error: '', loading: false }))
+      .catch((e) => live && setS({ data: null, meta: null, error: errText(e), loading: false }))
+    return () => {
+      live = false
+    }
+  }, [path, pageSize, n])
+  const loadMore = useCallback(() => {
+    if (!path || !s.meta || s.meta.page >= s.meta.pages || loadingMore) return
+    setLoadingMore(true)
+    const sep = path.includes('?') ? '&' : '?'
+    userApi(path + sep + 'limit=' + pageSize + '&page=' + (s.meta.page + 1))
+      .then((j) => {
+        setS((x) => {
+          const cur = x.data ?? []
+          const seen = new Set(cur.map((r) => r.id))
+          return { ...x, data: [...cur, ...j.data.filter((r) => !seen.has(r.id))], meta: j.meta ?? null }
+        })
+      })
+      .catch(() => {})
+      .finally(() => setLoadingMore(false))
+  }, [path, pageSize, s.meta, loadingMore])
+  return { ...s, loadingMore, loadMore, reload: useCallback(() => setN((x) => x + 1), []) }
+}
+
 /** Load one API path with loading and error state; reload() to refresh. */
 function useApi(path) {
   const [s, setS] = useState({ data: null, meta: null, error: '', loading: true })
@@ -225,10 +259,11 @@ export function Challan({ meta }) {
   const list = vehicles.data ?? []
   const v = list.find((x) => x.id === vid) ?? list[0]
   const challans = useApi(v && tab === 'pending' ? '/client/vehicles/' + v.id + '/challans' : null)
-  const orders = useApi(tab === 'orders' ? '/client/challans/orders' : null)
+  const orders = usePagedApi(tab === 'orders' ? '/client/challans/orders' : null, 25)
   const [sel, setSel] = useState([])
   const [busy, setBusy] = useState(false)
   const [removing, setRemoving] = useState(false)
+  const [removingBusy, setRemovingBusy] = useState(false)
   useLive('user', { 'challan:update': () => (challans.reload(), orders.reload()) })
   useEffect(() => setSel([]), [v?.id])
 
@@ -255,6 +290,7 @@ export function Challan({ meta }) {
   }
 
   const remove = async () => {
+    setRemovingBusy(true)
     try {
       await userApi('/client/vehicles/' + v.id, { method: 'DELETE' })
       setRemoving(false)
@@ -262,6 +298,8 @@ export function Challan({ meta }) {
       vehicles.reload()
     } catch (e) {
       toast(errText(e), 'red')
+    } finally {
+      setRemovingBusy(false)
     }
   }
 
@@ -325,13 +363,8 @@ export function Challan({ meta }) {
                 {challans.data.challans.map((c) => {
                   const on = sel.includes(c.id)
                   const open = c.state === 'due'
-                  return (
-                    <button
-                      key={c.id}
-                      disabled={!open}
-                      onClick={() => setSel(on ? sel.filter((x) => x !== c.id) : [...sel, c.id])}
-                      aria-pressed={on}
-                      className={cx('card p-4 flex gap-3 text-left', on && 'border-ink border-[1.5px]', !open && 'opacity-80 cursor-default')}>
+                  const details = (
+                    <>
                       {open ? <CheckBox checked={on} /> : <CircleCheck className={cx('size-[22px] shrink-0', c.state === 'paid' ? 'text-green' : 'text-orange')} />}
                       <span className="flex-1 flex flex-col gap-1">
                         <span className="flex justify-between gap-3 font-bold text-[14px]">
@@ -354,13 +387,24 @@ export function Challan({ meta }) {
                             Sent to court
                           </Pill>
                         ) : null}
-                        {c.order ? (
-                          <Link to={'/app/challan/orders/' + c.order} onClick={(e) => e.stopPropagation()} className="text-[12.5px] font-semibold text-gold-text self-start">
-                            View receipt ›
-                          </Link>
-                        ) : null}
                       </span>
-                    </button>
+                    </>
+                  )
+                  return (
+                    <div key={c.id} className={cx('card p-4 flex flex-col gap-2', on && 'border-ink border-[1.5px]', !open && 'opacity-80')}>
+                      {open ? (
+                        <button type="button" onClick={() => setSel(on ? sel.filter((x) => x !== c.id) : [...sel, c.id])} aria-pressed={on} className="flex gap-3 text-left">
+                          {details}
+                        </button>
+                      ) : (
+                        <div className="flex gap-3 text-left">{details}</div>
+                      )}
+                      {c.order ? (
+                        <Link to={'/app/challan/orders/' + c.order} className="pl-[34px] text-[12.5px] font-semibold text-gold-text self-start">
+                          View receipt ›
+                        </Link>
+                      ) : null}
+                    </div>
                   )
                 })}
                 {due.length ? (
@@ -401,32 +445,39 @@ export function Challan({ meta }) {
           ) : orders.data.length === 0 ? (
             <EmptyState icon={CircleCheck} title="No challan payments yet" />
           ) : (
-            orders.data.map((o) => (
-              <Link key={o.id} to={'/app/challan/orders/' + o.id} className="card p-4 flex items-center gap-3 hover:border-line-strong">
-                <span className="flex-1">
-                  <span className="block font-bold text-[14px]">
-                    {o.vehicle.number} · {o.items.length} challan{o.items.length === 1 ? '' : 's'}
+            <>
+              {orders.data.map((o) => (
+                <Link key={o.id} to={'/app/challan/orders/' + o.id} className="card p-4 flex items-center gap-3 hover:border-line-strong">
+                  <span className="flex-1">
+                    <span className="block font-bold text-[14px]">
+                      {o.vehicle.number} · {o.items.length} challan{o.items.length === 1 ? '' : 's'}
+                    </span>
+                    <span className="block text-[12px] text-muted">
+                      {o.id} · paid {when(o.paidAt)}
+                    </span>
                   </span>
-                  <span className="block text-[12px] text-muted">
-                    {o.id} · paid {when(o.paidAt)}
+                  <span className="flex flex-col items-end gap-1">
+                    <span className="font-bold">{inr(o.amounts.total)}</span>
+                    <Pill tone={ORDER[o.status]?.tone}>{ORDER[o.status]?.label ?? o.status}</Pill>
                   </span>
-                </span>
-                <span className="flex flex-col items-end gap-1">
-                  <span className="font-bold">{inr(o.amounts.total)}</span>
-                  <Pill tone={ORDER[o.status]?.tone}>{ORDER[o.status]?.label ?? o.status}</Pill>
-                </span>
-              </Link>
-            ))
+                </Link>
+              ))}
+              {orders.meta && orders.meta.page < orders.meta.pages ? (
+                <Button variant="line" size="sm" loading={orders.loadingMore} onClick={orders.loadMore} className="self-center">
+                  Load more
+                </Button>
+              ) : null}
+            </>
           )}
         </>
       )}
       {dialog}
       <Modal
         open={removing}
-        onClose={() => setRemoving(false)}
+        onClose={() => !removingBusy && setRemoving(false)}
         title={'Remove ' + (v?.number ?? '') + '?'}
         footer={
-          <Button variant="danger" onClick={remove}>
+          <Button variant="danger" loading={removingBusy} onClick={remove}>
             Remove
           </Button>
         }>
@@ -443,23 +494,42 @@ export function ChallanOrder() {
   useLive('user', { 'challan:update': (p) => p.number === id && reload() })
   if (error) return <Failed error={error} onRetry={reload} />
   if (loading && !o) return <PageLoader />
-  const steps = [
-    { title: 'Payment received', sub: when(o.paidAt), state: 'done' },
-    {
-      title: o.status === 'refunded' ? 'Could not be paid to the department' : 'Paying the traffic department',
-      sub: o.status === 'processing' ? 'Within ' + o.payWithinHours + ' hours · by ' + when(o.dueBy) : o.status === 'completed' ? 'Paid ' + when(o.completedAt) : o.note ?? '',
-      state: o.status === 'processing' ? 'now' : 'done',
-    },
-    o.status === 'refunded'
-      ? { title: 'Refunded in full', sub: 'Back to your original payment method. It can take 5 to 7 working days to show.', state: 'done' }
-      : { title: 'Challan cleared', sub: o.departmentRef ? 'Department receipt no. ' + o.departmentRef : 'You get the department receipt here', state: o.status === 'completed' ? 'done' : 'todo' },
-  ]
+  const paid = !['awaiting_payment', 'cancelled'].includes(o.status)
+  const steps = paid
+    ? [
+        { title: 'Payment received', sub: when(o.paidAt), state: 'done' },
+        {
+          title: o.status === 'refunded' ? 'Could not be paid to the department' : 'Paying the traffic department',
+          sub: o.status === 'processing' ? 'Within ' + o.payWithinHours + ' hours · by ' + when(o.dueBy) : o.status === 'completed' ? 'Paid ' + when(o.completedAt) : o.note ?? '',
+          state: o.status === 'processing' ? 'now' : 'done',
+        },
+        o.status === 'refunded'
+          ? { title: 'Refunded in full', sub: 'Back to your original payment method. It can take 5 to 7 working days to show.', state: 'done' }
+          : { title: 'Challan cleared', sub: o.departmentRef ? 'Department receipt no. ' + o.departmentRef : 'You get the department receipt here', state: o.status === 'completed' ? 'done' : 'todo' },
+      ]
+    : [{ title: o.status === 'cancelled' ? 'Payment cancelled' : 'Awaiting payment', sub: o.note || (o.status === 'cancelled' ? 'This order was not completed.' : 'Complete payment to process your challan.'), state: 'now' }]
   return (
     <div className="flex flex-col gap-4 max-w-2xl">
       <PageHead back="/app/challan" title={'e-Challan payment ' + o.id} sub={o.vehicle.number} />
       <Card className="p-6 flex flex-col items-center gap-1.5 text-center">
-        <CircleCheck className={cx('size-12', o.status === 'refunded' ? 'text-orange' : 'text-green')} />
-        <p className="font-bold text-[18px]">{o.status === 'completed' ? 'Challan paid' : o.status === 'refunded' ? 'Refunded' : 'Payment successful'}</p>
+        {o.status === 'cancelled' ? (
+          <Clock className="size-12 text-muted" />
+        ) : o.status === 'awaiting_payment' ? (
+          <Clock className="size-12 text-orange" />
+        ) : (
+          <CircleCheck className={cx('size-12', o.status === 'refunded' ? 'text-orange' : 'text-green')} />
+        )}
+        <p className="font-bold text-[18px]">
+          {o.status === 'completed'
+            ? 'Challan paid'
+            : o.status === 'refunded'
+              ? 'Refunded'
+              : o.status === 'cancelled'
+                ? 'Payment cancelled'
+                : o.status === 'awaiting_payment'
+                  ? 'Awaiting payment'
+                  : 'Payment successful'}
+        </p>
         <p className="text-[28px] font-extrabold">{inr(o.amounts.total)}</p>
         {o.status === 'processing' ? (
           <Note tone="gold" icon={Clock} className="mt-2 text-left">
@@ -509,7 +579,7 @@ const TICKET = { open: { label: 'Waiting for support', tone: 'orange' }, answere
 /** base: '/app/help' (client) or '/advocate/help' (advocate). Advocates do not see the e-Challan topic. */
 export function HelpDesk({ base, wa }) {
   const nav = useNavigate()
-  const { data, error, loading, reload } = useApi('/support/tickets')
+  const { data, meta, error, loading, loadingMore, loadMore, reload } = usePagedApi('/support/tickets', 25)
   useLive('user', { 'support:update': reload })
   if (error) return <Failed error={error} onRetry={reload} />
   return (
@@ -520,18 +590,25 @@ export function HelpDesk({ base, wa }) {
       ) : data.length === 0 ? (
         <EmptyState icon={Headset} title="No tickets yet" sub="Questions about payments, your requests or your account? Our team is here to help." action="Contact support" onAction={() => nav(base + '/new')} />
       ) : (
-        data.map((t) => (
-          <Link key={t.id} to={base + '/' + t.id} className="card p-4 flex items-center gap-3 hover:border-line-strong">
-            {t.unread ? <span className="size-2.5 rounded-full bg-gold shrink-0" aria-label="New reply" /> : null}
-            <span className="flex-1 min-w-0">
-              <span className="block font-bold text-[14px] truncate">{t.subject}</span>
-              <span className="block text-[12px] text-muted">
-                {t.id} · {topicLabel(t.topic)} · {ago(new Date(t.lastMessageAt).getTime())}
+        <>
+          {data.map((t) => (
+            <Link key={t.id} to={base + '/' + t.id} className="card p-4 flex items-center gap-3 hover:border-line-strong">
+              {t.unread ? <span className="size-2.5 rounded-full bg-gold shrink-0" aria-label="New reply" /> : null}
+              <span className="flex-1 min-w-0">
+                <span className="block font-bold text-[14px] truncate">{t.subject}</span>
+                <span className="block text-[12px] text-muted">
+                  {t.id} · {topicLabel(t.topic)} · {ago(new Date(t.lastMessageAt).getTime())}
+                </span>
               </span>
-            </span>
-            <Pill tone={TICKET[t.status].tone}>{TICKET[t.status].label}</Pill>
-          </Link>
-        ))
+              <Pill tone={TICKET[t.status]?.tone}>{TICKET[t.status]?.label ?? t.status}</Pill>
+            </Link>
+          ))}
+          {meta && meta.page < meta.pages ? (
+            <Button variant="line" size="sm" loading={loadingMore} onClick={loadMore} className="self-center">
+              Load more
+            </Button>
+          ) : null}
+        </>
       )}
       {wa ? (
         <a href={'https://wa.me/' + wa} target="_blank" rel="noreferrer" className="text-[13px] font-semibold text-gold-text self-start">
@@ -584,6 +661,8 @@ export function Ticket({ base }) {
   const { data: t, error, loading, reload } = useApi('/support/tickets/' + id)
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
+  const [closing, setClosing] = useState(false)
+  const [preview, setPreview] = useState(null)
   const end = useRef(null)
   useLive('user', { 'support:update': (p) => p.number === id && reload(), reconnect: reload })
   useEffect(() => {
@@ -621,11 +700,14 @@ export function Ticket({ base }) {
     }
   }
   const close = async () => {
+    setClosing(true)
     try {
       await userApi(path + '/close', { method: 'POST' })
       reload()
     } catch (e) {
       toast(errText(e), 'red')
+    } finally {
+      setClosing(false)
     }
   }
   return (
@@ -636,7 +718,7 @@ export function Ticket({ base }) {
         sub={t.id + ' · ' + topicLabel(t.topic) + (t.ref ? ' · ' + t.ref : '')}
         right={
           t.status !== 'closed' ? (
-            <Button variant="line" size="sm" onClick={close}>
+            <Button variant="line" size="sm" loading={closing} onClick={close}>
               My problem is solved
             </Button>
           ) : null
@@ -661,7 +743,11 @@ export function Ticket({ base }) {
               <div key={m.id} className={cx('max-w-[80%]', mine ? 'self-end' : 'self-start')}>
                 {!mine ? <p className="text-[11px] font-semibold text-gold-text mb-0.5">{m.name}</p> : null}
                 <div className={cx('text-[14px] leading-relaxed whitespace-pre-wrap break-words', m.kind === 'image' ? 'p-1' : 'px-3 py-2', mine ? 'bg-ink text-white rounded-2xl rounded-tr-md' : 'bg-white border border-line rounded-2xl rounded-tl-md')}>
-                  {m.kind === 'image' ? <SecureImage load={userFileUrl} path={path + '/messages/' + m.id + '/file'} alt="Photo" className="size-[200px] rounded-[11px] object-cover" /> : null}
+                  {m.kind === 'image' ? (
+                    <button type="button" onClick={() => setPreview(path + '/messages/' + m.id + '/file')} className="block rounded-[11px] overflow-hidden text-left hover:opacity-90" aria-label="View photo">
+                      <SecureImage load={userFileUrl} path={path + '/messages/' + m.id + '/file'} alt="Photo" className="size-[200px] rounded-[11px] object-cover" />
+                    </button>
+                  ) : null}
                   {m.text}
                 </div>
                 <p className={cx('text-[10.5px] text-[#8A857A] mt-0.5', mine && 'text-right')}>{time(new Date(m.at).getTime())}</p>
@@ -700,6 +786,9 @@ export function Ticket({ base }) {
           </button>
         </form>
       </div>
+      <Modal open={!!preview} onClose={() => setPreview(null)} title="Photo">
+        {preview ? <SecureImage load={userFileUrl} path={preview} alt="Photo preview" className="w-full max-h-[75vh] object-contain rounded-lg" /> : null}
+      </Modal>
     </div>
   )
 }

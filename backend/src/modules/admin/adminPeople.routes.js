@@ -8,6 +8,7 @@ import { badRequest, conflict, notFound } from '../../utils/errors.js'
 import { escapeRegex, ok, pageArgs, pageMeta } from '../../utils/http.js'
 import { sendPrivate } from '../../providers/storage/privateFiles.js'
 import { revokeAllFor } from '../auth/tokens.js'
+import { disconnectUser } from '../../realtime/io.js'
 import { audit } from '../audit/audit.service.js'
 import { User } from '../users/user.model.js'
 import { ClientProfile } from '../clients/clientProfile.model.js'
@@ -44,7 +45,10 @@ function statusRoute(role) {
       u.status = status
       u.blockedReason = status === 'blocked' ? reason : undefined
       await u.save()
-      if (status === 'blocked') await revokeAllFor(u._id, 'blocked_by_admin')
+      if (status === 'blocked') {
+        await revokeAllFor(u._id, 'blocked_by_admin')
+        disconnectUser(u._id)
+      }
       await audit(req, { action: role + '.' + (status === 'blocked' ? 'blocked' : 'unblocked'), entityType: 'User', entityId: u.id, before, after: { status, blockedReason: reason ?? null } })
       ok(res, u.toPublic())
     },

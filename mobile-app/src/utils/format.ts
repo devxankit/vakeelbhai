@@ -1,25 +1,35 @@
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-export function dateShort(ts: number) {
-  const d = new Date(ts);
+function toDate(ts: number | string | Date | null | undefined): Date | null {
+  if (ts === null || ts === undefined || ts === '' || ts === 0) return null;
+  const d = ts instanceof Date ? ts : new Date(ts);
+  return Number.isFinite(d.getTime()) ? d : null;
+}
+
+export function dateShort(ts: number | string | Date | null | undefined) {
+  const d = toDate(ts);
+  if (!d) return '—';
   return d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear();
 }
 
-export function time(ts: number) {
-  const d = new Date(ts);
+export function time(ts: number | string | Date | null | undefined) {
+  const d = toDate(ts);
+  if (!d) return '—';
   const h = d.getHours();
   const m = String(d.getMinutes()).padStart(2, '0');
   return (h % 12 || 12) + ':' + m + (h < 12 ? ' am' : ' pm');
 }
 
-export function ago(ts: number, now = Date.now()) {
-  const s = Math.max(0, Math.round((now - ts) / 1000));
+export function ago(ts: number | string | Date | null | undefined, now = Date.now()) {
+  const d = toDate(ts);
+  if (!d) return '—';
+  const s = Math.max(0, Math.round((now - d.getTime()) / 1000));
   if (s < 60) return 'just now';
   const m = Math.round(s / 60);
   if (m < 60) return m + ' min ago';
   const h = Math.round(m / 60);
   if (h < 24) return h + ' h ago';
-  return dateShort(ts);
+  return dateShort(d);
 }
 
 export function greeting(now = new Date()) {

@@ -48,5 +48,13 @@ describe('money rules (SCOPE-OF-WORK section 5)', () => {
     expect(inr(0.999)).toBe('₹1');
     expect(inr(99.999)).toBe('₹100');
     expect(inr(-99.999)).toBe('−₹100');
+    expect(inr(-0.001)).toBe('₹0');
+    expect(inr(Number.NaN)).toBe('—');
+  });
+
+  test('money clamps negative discounts and edge inputs safely', () => {
+    expect(offerDiscount(0, { flat: 100 })).toBe(0);
+    expect(offerDiscount(500, { flat: -50 })).toBe(0);
+    expect(clientBill(500, { discount: 700 }).total).toBe(0);
   });
 });

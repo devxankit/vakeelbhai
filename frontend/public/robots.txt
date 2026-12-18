@@ -3,4 +3,4 @@ Allow: /
 Disallow: /admin
 Disallow: /app
 Disallow: /advocate
-Sitemap: https://vakeelbhai.example/sitemap.xml
+# Sitemap: https://<your-domain>/sitemap.xml

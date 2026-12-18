@@ -6,7 +6,7 @@ import SecureImage from '@/components/SecureImage'
 import AdvocateArea from './AdvocateArea'
 import { DISTRICTS, DOC_STEPS, IMG, STATES, withValue } from '@/lib/catalog'
 import { errText, publicApi, refreshUser, uploadForm, userApi, userFileUrl, userSession } from '@/lib/api'
-import { closeLive } from '@/lib/live'
+import { closeLive, useLive } from '@/lib/live'
 import { getSavedWebFcmToken, registerFCMToken, setupForegroundNotificationHandler, unregisterFCMToken } from '@/services/pushNotificationService'
 import { useGatewayPay } from '@/lib/pay'
 import { dateShort, phonePretty, useTitle } from '@/lib/format'
@@ -43,10 +43,13 @@ export default function AdvocatePortal() {
   }, [])
 
   useEffect(() => {
-    userSession.onSignedOut(() => setMe(null))
+    userSession.onSignedOut(() => {
+      closeLive('user')
+      setMe(null)
+    })
     refreshUser()
       .then((d) => (d.user?.role === 'advocate' ? load() : setMe(null)))
-      .catch(() => setMe(null))
+      .catch((e) => setMe(e?.code === 'ACCOUNT_BLOCKED' ? 'blocked' : null))
   }, [load])
 
   const logout = async () => {
@@ -63,8 +66,8 @@ export default function AdvocatePortal() {
   }
 
   const deleteAccount = async () => {
-    await userApi('/auth/account', { method: 'DELETE' })
     await unregisterFCMToken().catch(() => {})
+    await userApi('/auth/account', { method: 'DELETE' })
     userSession.clear()
     closeLive('user')
     setMe(null)
@@ -274,7 +277,8 @@ function DetailsStep({ me, meta, setMe, wa, onNext }) {
   const { busy, error, save } = useSave(setMe)
   const pic = useImagePick('/advocate/photo', (d) => (setMe(d), setPhotoV((v) => v + 1)))
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
-  const ok = f.name.trim().length >= 3 && /\S+@\S+\.\S+/.test(f.email) && f.address.trim().length >= 5 && me.hasPhoto
+  const strippedName = f.name.trim().replace(/^adv\.?\s*/i, '')
+  const ok = strippedName.length >= 3 && /\S+@\S+\.\S+/.test(f.email) && f.address.trim().length >= 5 && me.hasPhoto
   return (
     <div className="flex flex-col gap-4">
       <StepHeader step={1} title="Your details" sub="As written on your Bar Council enrolment" support={wa} />
@@ -303,7 +307,7 @@ function DetailsStep({ me, meta, setMe, wa, onNext }) {
       <p className="text-[12px] text-muted">Mobile: +91 {phonePretty(me.user.phone)}</p>
       {error ? <Note tone="orange">{error}</Note> : null}
       <BottomBar hint={!me.hasPhoto ? 'Add a profile photo to continue' : undefined}>
-        <Button size="lg" loading={busy} disabled={!ok} onClick={() => save({ ...f, name: f.name.trim().replace(/^adv\.?\s*/i, '') }, onNext)}>
+        <Button size="lg" loading={busy} disabled={!ok} onClick={() => save({ ...f, name: strippedName }, onNext)}>
           Next
         </Button>
       </BottomBar>
@@ -318,20 +322,24 @@ function PracticeStep({ me, meta, setMe, wa, onBack, onNext }) {
   const [courts, setCourts] = useState(me.courts || (me.district ? me.district + ' District Court' : ''))
   const [enrol, setEnrol] = useState(me.enrolmentNumber)
   const { busy, error, save } = useSave(setMe)
-  const ok = practice.length > 0 && /^\d{1,2}$/.test(years) && courts.trim().length > 2 && enrol.trim().length >= 5
+  const ok = practice.length > 0 && practice.length <= 7 && /^\d{1,2}$/.test(years) && Number(years) <= 70 && courts.trim().length > 2 && enrol.trim().length >= 5
   return (
     <div className="flex flex-col gap-4">
       <StepHeader step={2} title="Your practice" sub="We send you requests from these areas only" onBack={onBack} support={wa} />
-      <p className="text-[13px] font-semibold text-text-2">Practice areas (pick one or more)</p>
+      <p className="text-[13px] font-semibold text-text-2">Practice areas (pick 1 to 7)</p>
       <div className="grid grid-cols-2 gap-2.5">
         {meta.categories.map((c) => {
           const on = practice.includes(c.key)
           return (
             <button
               key={c.key}
+              type="button"
               role="checkbox"
               aria-checked={on}
-              onClick={() => setPractice(on ? practice.filter((x) => x !== c.key) : [...practice, c.key])}
+              onClick={() => {
+                if (on) setPractice(practice.filter((x) => x !== c.key))
+                else if (practice.length < 7) setPractice([...practice, c.key])
+              }}
               className={cx('flex items-center gap-2.5 p-2 rounded-xl text-left', on ? 'bg-gold-tint border-2 border-ink' : 'bg-white border border-line')}>
               <CategoryArt k={c.key} className="size-10 rounded-[9px]" />
               <span className="flex-1 text-[13px] font-semibold">{c.short}</span>
@@ -425,7 +433,6 @@ function ReviewStep({ me, meta, setMe, wa, onBack, goTo }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const cats = Object.fromEntries(meta.categories.map((c) => [c.key, c.short]))
-  const missingDocs = me.documents.filter((d) => d.status === 'missing').length
   const submit = async () => {
     setBusy(true)
     setError('')
@@ -472,7 +479,7 @@ function ReviewStep({ me, meta, setMe, wa, onBack, goTo }) {
       </Card>
       <Note icon={ShieldCheck}>Only the Vakeel Bhai verification team can see your documents. Aadhaar is never shown to clients.</Note>
       {error ? <Note tone="orange">{error}</Note> : null}
-      <BottomBar hint={missingDocs ? missingDocs + ' documents still missing' : undefined}>
+      <BottomBar hint={me.missing.length ? me.missing.length + ' ' + (me.missing.length === 1 ? 'item' : 'items') + ' still incomplete' : undefined}>
         <Button size="lg" loading={busy} disabled={me.missing.length > 0} onClick={submit}>
           Submit for verification
         </Button>
@@ -485,6 +492,7 @@ function ReviewStep({ me, meta, setMe, wa, onBack, goTo }) {
 
 function AfterSubmit({ me, meta, setMe, onRefresh }) {
   const [view, setView] = useState({ name: 'status' })
+  useLive('user', { notification: (n) => n?.link?.kind === 'verification' && onRefresh?.(), reconnect: () => onRefresh?.() })
   if (view.name === 'retake') return <DocStep i={view.i} retake me={me} setMe={setMe} wa={meta.supportWhatsApp} onBack={() => setView({ name: 'status' })} onNext={() => setView({ name: 'status' })} />
   if (view.name === 'plans') return <Plans me={me} meta={meta} onBack={() => setView({ name: 'status' })} onPaid={onRefresh} />
   return <Status me={me} meta={meta} onRetake={(i) => setView({ name: 'retake', i })} onPlans={() => setView({ name: 'plans' })} />
@@ -681,7 +689,7 @@ export function Plans({ me, meta, onBack, renew = false, onPaid }) {
         ))}
       </Card>
       {sel && sel.price == null ? <Note tone="gold">The price for this plan is set by our team before launch.</Note> : null}
-      {renew && me.membership ? <Note tone="neutral">Your new period starts when the current one ends ({dateShort(new Date(me.membership.endAt).getTime())}).</Note> : null}
+      {renew && me.membership ? <Note tone="neutral">{me.membership.active ? 'Your new period starts when the current one ends (' + dateShort(new Date(me.membership.endAt).getTime()) + ').' : 'Your previous membership expired on ' + dateShort(new Date(me.membership.endAt).getTime()) + '. Your new period starts today.'}</Note> : null}
 
       <div className="flex items-center gap-4 mt-1">
         <div>

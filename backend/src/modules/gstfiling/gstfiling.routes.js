@@ -8,7 +8,7 @@ import { requireAdmin, requireUser } from '../../middleware/auth.js'
 import { singleImage } from '../../middleware/upload.js'
 import { badRequest, conflict, notFound } from '../../utils/errors.js'
 import { created, escapeRegex, ok, pageArgs, pageMeta } from '../../utils/http.js'
-import { toPaise, toRupees } from '../../utils/money.js'
+import { toPaise, toRupees, twoDp } from '../../utils/money.js'
 import { removePrivate, savePrivate, sendPrivate } from '../../providers/storage/privateFiles.js'
 import { gateway } from '../../providers/payments/index.js'
 import { toAdmins, toUser } from '../../realtime/io.js'
@@ -18,7 +18,7 @@ import { getSettings } from '../settings/settings.service.js'
 import { membershipTotal } from '../pricing/pricing.js'
 import { User } from '../users/user.model.js'
 import { Payment } from '../payments/payment.models.js'
-import { paymentView, refundPayment } from '../payments/payment.service.js'
+import { cancelOpenForGst, paymentView, refundPayment } from '../payments/payment.service.js'
 import { SupportMessage, SupportTicket } from '../support/support.models.js'
 import { notifyUser } from '../notifications/notifications.js'
 import { GST_RETURN_TYPES, GST_STATUS, GstFiling } from './gstfiling.models.js'
@@ -83,9 +83,16 @@ export function clientGstRoutes() {
     return g
   }
 
-  r.get('/', async (req, res) => {
-    const [list, settings] = await Promise.all([GstFiling.find({ user: req.auth.id }).sort({ createdAt: -1 }).limit(100), getSettings()])
-    ok(res, await Promise.all(list.map(async (g) => gstView(await withTicket(g), settings))))
+  r.get('/', validate({ query: z.object({ status: z.enum([...GST_STATUS, 'all']).optional(), page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }), async (req, res) => {
+    const q = req.valid.query
+    const pg = pageArgs({ limit: 100, ...q })
+    const filter = { user: req.auth.id, ...(q.status && q.status !== 'all' ? { status: q.status } : {}) }
+    const [list, total, settings] = await Promise.all([
+      GstFiling.find(filter).sort({ createdAt: -1 }).skip(pg.skip).limit(pg.limit),
+      GstFiling.countDocuments(filter),
+      getSettings(),
+    ])
+    ok(res, await Promise.all(list.map(async (g) => gstView(await withTicket(g), settings))), pageMeta(pg, total))
   })
 
   r.post(
@@ -180,9 +187,9 @@ export function adminGstRoutes() {
   const r = Router()
   r.use(requireAdmin())
 
-  r.get('/', validate({ query: z.object({ status: z.enum([...GST_STATUS, 'open', 'all']).default('open'), q: z.string().trim().max(30).optional(), page: z.coerce.number().int().min(1).optional() }) }), async (req, res) => {
+  r.get('/', validate({ query: z.object({ status: z.enum([...GST_STATUS, 'open', 'all']).default('open'), q: z.string().trim().max(30).optional(), page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }), async (req, res) => {
     const q = req.valid.query
-    const pg = pageArgs({ ...q, limit: 25 })
+    const pg = pageArgs({ limit: 25, ...q })
     const f = q.status === 'all' ? {} : q.status === 'open' ? { status: { $in: ['requested', 'in_review', 'documents_needed'] } } : { status: q.status }
     if (q.q) f.$or = [{ number: new RegExp(escapeRegex(q.q), 'i') }, { gstin: new RegExp(escapeRegex(q.q.toUpperCase()), 'i') }]
     const [items, total, settings] = await Promise.all([GstFiling.find(f).sort({ updatedAt: q.status === 'open' ? 1 : -1 }).skip(pg.skip).limit(pg.limit).populate('user', 'name phone'), GstFiling.countDocuments(f), getSettings()])
@@ -212,7 +219,7 @@ export function adminGstRoutes() {
       body: z
         .object({
           status: z.enum(GST_STATUS),
-          fee: z.number().min(0).max(1_000_000).optional(),
+          fee: z.number().min(0).max(1_000_000).refine(twoDp, 'Use at most two decimal places').optional(),
           filedRef: z.string().trim().max(40).optional(),
           note: z.string().trim().max(500).optional(),
         })
@@ -220,24 +227,34 @@ export function adminGstRoutes() {
     }),
     async (req, res) => {
       const b = req.valid.body
-      const g = await GstFiling.findOne({ number: req.valid.params.number })
-      if (!g) throw notFound('GST request')
-      if (g.status === 'closed') throw conflict('This request is closed')
-      const effectiveFee = b.fee !== undefined ? toPaise(b.fee) : g.feePaise
-      if (b.fee !== undefined && g.paidAt) throw conflict('The fee is already paid and cannot change', 'ALREADY_PAID')
-      if (b.status === 'filed' && effectiveFee != null && effectiveFee > 0 && !g.paidAt) throw conflict('The client has not paid the fee yet', 'NOT_PAID')
-      const set = { status: b.status }
-      if (b.fee !== undefined) set.feePaise = toPaise(b.fee)
-      if (b.filedRef) set.filedRef = b.filedRef
-      const upd = await GstFiling.findByIdAndUpdate(g._id, { $set: set, $push: { events: { status: b.status, at: new Date(), note: b.note ?? (b.fee !== undefined ? 'Fee set: ₹' + b.fee : undefined) } } }, { new: true })
-      if (g.ticket) {
-        const text = 'Status: ' + STATUS_TEXT[b.status] + (b.fee !== undefined ? ' · Fee ₹' + b.fee + ' + GST. Pay it in the app to start.' : '') + (b.filedRef ? ' · ARN ' + b.filedRef : '') + (b.note ? ' · ' + b.note : '')
-        await SupportMessage.create({ ticket: g.ticket, from: 'system', kind: 'text', text })
-        await SupportTicket.updateOne({ _id: g.ticket }, { $set: { status: b.status === 'closed' ? 'closed' : 'answered', userUnread: true, lastMessageAt: new Date() } })
-      }
-      await audit(req, { action: 'gst.' + b.status, entityType: 'GstFiling', entityId: g.number, after: b })
+      const upd = await withTransaction(async (session) => {
+        const g = await GstFiling.findOne({ number: req.valid.params.number }).session(session)
+        if (!g) throw notFound('GST request')
+        if (g.status === 'closed') throw conflict('This request is closed')
+        const effectiveFee = b.fee !== undefined ? toPaise(b.fee) : g.feePaise
+        if (b.fee !== undefined && g.paidAt) throw conflict('The fee is already paid and cannot change', 'ALREADY_PAID')
+        if (b.status === 'filed' && effectiveFee != null && effectiveFee > 0 && !g.paidAt) throw conflict('The client has not paid the fee yet', 'NOT_PAID')
+        if (b.fee !== undefined || b.status === 'closed' || b.status === 'filed') {
+          await cancelOpenForGst(session, g._id, 'GST filing updated by admin')
+        }
+        const set = { status: b.status }
+        if (b.fee !== undefined) set.feePaise = toPaise(b.fee)
+        if (b.filedRef) set.filedRef = b.filedRef
+        const doc = await GstFiling.findByIdAndUpdate(
+          g._id,
+          { $set: set, $push: { events: { status: b.status, at: new Date(), note: b.note ?? (b.fee !== undefined ? 'Fee set: ₹' + b.fee : undefined) } } },
+          { new: true, session },
+        )
+        if (g.ticket) {
+          const text = 'Status: ' + STATUS_TEXT[b.status] + (b.fee !== undefined ? ' · Fee ₹' + b.fee + ' + GST. Pay it in the app to start.' : '') + (b.filedRef ? ' · ARN ' + b.filedRef : '') + (b.note ? ' · ' + b.note : '')
+          await SupportMessage.create([{ ticket: g.ticket, from: 'system', kind: 'text', text }], { session })
+          await SupportTicket.updateOne({ _id: g.ticket }, { $set: { status: b.status === 'closed' ? 'closed' : 'answered', userUnread: true, lastMessageAt: new Date() } }, { session })
+        }
+        await audit(req, { action: 'gst.' + b.status, entityType: 'GstFiling', entityId: g.number, after: b }, session)
+        return doc
+      })
       notify(upd)
-      notifyUser(g.user, 'GST request ' + g.number, STATUS_TEXT[b.status] + (b.fee !== undefined ? '. Fee: ₹' + b.fee + ' + GST.' : '') + (b.note ? ' ' + b.note : ''), { kind: 'gst', id: g.number })
+      notifyUser(upd.user, 'GST request ' + upd.number, STATUS_TEXT[b.status] + (b.fee !== undefined ? '. Fee: ₹' + b.fee + ' + GST.' : '') + (b.note ? ' ' + b.note : ''), { kind: 'gst', id: upd.number })
       ok(res, gstView(await withTicket(upd), await getSettings()))
     },
   )

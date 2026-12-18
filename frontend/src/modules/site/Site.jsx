@@ -49,13 +49,14 @@ function Header() {
           <Link to="/app/new" className="hidden sm:inline-flex h-10 items-center px-4 rounded-[10px] bg-gold text-ink text-[14px] font-bold hover:bg-gold-dark">
             {t('Request an advocate')}
           </Link>
-          <button className="lg:hidden grid size-10 place-items-center rounded-lg border border-line" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <button type="button" className="lg:hidden grid size-10 place-items-center rounded-lg border border-line" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(!open)}>
             {open ? <X className="size-5" /> : <Menu className="size-5" />}
           </button>
         </div>
       </div>
       {open ? (
-        <div className="lg:hidden border-t border-line bg-white">
+        <EscapeCloser onClose={() => setOpen(false)}>
+          <div className="lg:hidden border-t border-line bg-white">
           <div className="wrap py-3 flex flex-col">
             {NAV.map((n) => (
               <NavLink key={n.to} to={n.to} className="py-3 text-[15px] font-semibold border-b border-line-soft">
@@ -71,10 +72,20 @@ function Header() {
               </Link>
             </div>
           </div>
-        </div>
+          </div>
+        </EscapeCloser>
       ) : null}
     </header>
   )
+}
+
+function EscapeCloser({ onClose, children }) {
+  useEffect(() => {
+    const onKey = (e) => e.key === 'Escape' && onClose()
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onClose])
+  return children
 }
 
 function Footer() {
@@ -146,8 +157,10 @@ export default function Site() {
     } catch {
       /* per-visitor convenience only */
     }
-    document.documentElement.lang = l
   }
+  useEffect(() => {
+    document.documentElement.lang = lang
+  }, [lang])
   return (
     <LangCtx.Provider value={{ lang, setLang }}>
       <ScrollTop />

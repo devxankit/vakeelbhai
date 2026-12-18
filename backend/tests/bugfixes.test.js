@@ -19,6 +19,7 @@ const { SOW_CATEGORIES } = await import('../src/modules/categories/sowCategories
 const { Settings } = await import('../src/modules/settings/settings.model.js')
 const { Otp } = await import('../src/modules/auth/otp.model.js')
 const { checkMoney } = await import('../src/modules/payments/moneyCheck.js')
+const { ChallanOrder } = await import('../src/modules/challans/challan.models.js')
 const DOCS = ['districtBar', 'stateBar', 'enrolment', 'aadhaarFront', 'aadhaarBack']
 
 async function setupAdvocate(phone = '9876511001', name = 'Rohan Malhotra', approve = true) {
@@ -267,6 +268,80 @@ describe('Regression fixes', () => {
     assert.equal(casesRes.meta.rating, 5)
     assert.equal(casesRes.meta.ratedCount, 1)
     assert.equal(casesRes.meta.counts.completed, 1)
+    assert.deepEqual((await checkMoney()).problems, [])
+  })
+
+  test('audit fixes: webhook retry after unconfirmed confirm, membership cashback rejected, GST update cancels open checkout, admin payments status=all & challan punctuation search', async () => {
+    // 1. Membership cashback rejected
+    await t.api().post('/api/admin/offers').set(bearer(admin)).send({
+      title: 'Bad Mem Cashback',
+      code: 'MEMCB',
+      kind: 'cashback',
+      valueType: 'flat',
+      value: 100,
+      scope: 'membership',
+      startAt: new Date(Date.now() - 86400000),
+      endAt: new Date(Date.now() + 86400000),
+    }).expect(422)
+
+    // 2. GST fee update cancels open checkout
+    const c = await setupClient('9876522006')
+    const g = (await t.api().post('/api/client/gst-filings').set(bearer(c.tok)).send({ returnType: 'GSTR-1', gstin: '23ABCDE1234F1Z5', period: 'Nov 2026' }).expect(201)).body.data
+    await t.api().post('/api/admin/gst-filings/' + g.id + '/update').set(bearer(admin)).send({ status: 'in_review', fee: 500 }).expect(200)
+    const co1 = (await t.api().post('/api/client/gst-filings/' + g.id + '/checkout').set(bearer(c.tok)).expect(201)).body.data
+    await t.api().post('/api/admin/gst-filings/' + g.id + '/update').set(bearer(admin)).send({ status: 'in_review', fee: 750 }).expect(200)
+    await t.api().post('/api/payments/' + co1.payment.id + '/verify').set(bearer(c.tok)).send({ orderId: co1.gateway.orderId, paymentId: 'pay_old', signature: 'sig_1234567890' }).expect(409)
+
+    // 3. Webhook confirm=false allows retry with same eventId
+    const co2 = (await t.api().post('/api/client/gst-filings/' + g.id + '/checkout').set(bearer(c.tok)).expect(201)).body.data
+    const orig = { ...sandbox }
+    try {
+      Object.assign(sandbox, {
+        name: 'razorpay',
+        verifyWebhook: () => true,
+        parseWebhook: () => ({ eventId: 'evt-retry-1', kind: 'paid', orderId: co2.gateway.orderId, paymentId: 'pay_retry_1' }),
+        confirm: async () => ({ ok: false, reason: 'authorized_only' }),
+      })
+      const r1 = (await t.api().post('/api/payments/webhook/razorpay').set('Content-Type', 'application/json').send('{}').expect(200)).body.data
+      assert.equal(r1.confirmed, false)
+
+      Object.assign(sandbox, {
+        confirm: async () => ({ ok: true, method: 'upi' }),
+      })
+      const r2 = (await t.api().post('/api/payments/webhook/razorpay').set('Content-Type', 'application/json').send('{}').expect(200)).body.data
+      assert.equal(r2.received, true)
+
+      const gPaid = (await t.api().get('/api/client/gst-filings/' + g.id).set(bearer(c.tok)).expect(200)).body.data
+      assert.equal(gPaid.paid, true)
+    } finally {
+      Object.assign(sandbox, orig)
+    }
+
+    // 4. Admin payments status=all & challan punctuation search does not match everything
+    const allPays = (await t.api().get('/api/admin/payments?status=all&limit=5').set(bearer(admin)).expect(200)).body
+    assert.ok(allPays.data.length >= 1)
+    assert.equal(allPays.meta.limit, 5)
+
+    await ChallanOrder.create({
+      number: 'EC-90001',
+      user: c.id,
+      vehicle: { plate: 'MP09AB1234', type: 'car' },
+      items: [{ challanNo: 'CH123456', offence: 'Speed', amountPaise: 50000 }],
+      amounts: { challanPaise: 50000, feePaise: 10000, gstPaise: 1800, totalPaise: 61800 },
+      status: 'processing',
+    })
+
+    const punctSearch = (await t.api().get('/api/admin/challans?status=all&q=---').set(bearer(admin)).expect(200)).body.data
+    assert.equal(punctSearch.length, 0)
+    const normalSearch = (await t.api().get('/api/admin/challans?status=all&q=MP09').set(bearer(admin)).expect(200)).body.data
+    assert.equal(normalSearch.length, 1)
+
+    // 5. Staff admins cannot resolve disputes or update public legal content / FAQs
+    await createAdmin({ email: 'staff2@test.local', role: 'staff' })
+    const staffTok = (await loginAdmin(t, 'staff2@test.local')).token
+    await t.api().put('/api/admin/content/faqs').set(bearer(staffTok)).send({ faqs: [{ q: 'Valid question?', a: 'Valid answer here.', audience: 'all' }] }).expect(403)
+    await t.api().put('/api/admin/content/terms').set(bearer(staffTok)).send({ title: 'Terms', body: ['Line 1'] }).expect(403)
+    await t.api().post('/api/admin/requests/VB-9999/resolve').set(bearer(staffTok)).send({ outcome: 'refund', note: 'Trying without super_admin role' }).expect(403)
     assert.deepEqual((await checkMoney()).problems, [])
   })
 })

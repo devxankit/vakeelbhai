@@ -19,7 +19,7 @@ import { User } from '../users/user.model.js'
 import { AdvocateProfile } from '../advocates/advocate.models.js'
 import { Message, ServiceRequest } from '../requests/request.models.js'
 import { notifyChange, notifyMessage, requestFor } from '../requests/request.service.js'
-import { Wallet, WalletTransaction } from '../wallet/wallet.models.js'
+import { TX_TYPES, Wallet, WalletTransaction } from '../wallet/wallet.models.js'
 import { getWallet, post, txView, walletView } from '../wallet/wallet.service.js'
 import { Payment, PayoutAccount, WebhookEvent, Withdrawal } from './payment.models.js'
 import { notifyUser } from '../notifications/notifications.js'
@@ -89,9 +89,15 @@ export function clientPaymentRoutes() {
     ok(res, { status: 'disputed' })
   })
 
-  r.get('/wallet', async (req, res) => {
-    const [w, tx] = await Promise.all([getWallet(req.auth.id, 'client'), WalletTransaction.find({ user: req.auth.id }).sort({ createdAt: -1 }).limit(100)])
-    ok(res, { ...walletView(w), tx: tx.map(txView) })
+  r.get('/wallet', validate({ query: z.object({ page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }), async (req, res) => {
+    const pg = pageArgs({ limit: 100, ...req.valid.query })
+    const filter = { user: req.auth.id }
+    const [w, tx, total] = await Promise.all([
+      getWallet(req.auth.id, 'client'),
+      WalletTransaction.find(filter).sort({ createdAt: -1 }).skip(pg.skip).limit(pg.limit),
+      WalletTransaction.countDocuments(filter),
+    ])
+    ok(res, { ...walletView(w), tx: tx.map(txView) }, pageMeta(pg, total))
   })
 
   return r
@@ -120,12 +126,18 @@ export function advocatePaymentRoutes() {
     ok(res, { status: 'done', autoConfirmAt: upd.autoConfirmAt })
   })
 
-  r.get('/wallet', async (req, res) => {
-    const [w, tx] = await Promise.all([getWallet(req.auth.id, 'advocate'), WalletTransaction.find({ user: req.auth.id }).sort({ createdAt: -1 }).limit(100)])
+  r.get('/wallet', validate({ query: z.object({ type: z.enum([...TX_TYPES, 'all']).optional(), page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }), async (req, res) => {
+    const pg = pageArgs({ limit: 100, ...req.valid.query })
+    const filter = { user: req.auth.id, ...(req.valid.query.type && req.valid.query.type !== 'all' ? { type: req.valid.query.type } : {}) }
+    const [w, tx, total] = await Promise.all([
+      getWallet(req.auth.id, 'advocate'),
+      WalletTransaction.find(filter).sort({ createdAt: -1 }).skip(pg.skip).limit(pg.limit),
+      WalletTransaction.countDocuments(filter),
+    ])
     const monthStart = istMonthStart()
     const month = await WalletTransaction.aggregate([{ $match: { user: new mongoose.Types.ObjectId(req.auth.id), type: 'earn', createdAt: { $gte: monthStart } } }, { $group: { _id: null, net: { $sum: '$amountPaise' }, n: { $sum: 1 } } }])
     const acct = await PayoutAccount.findOne({ user: req.auth.id }).lean()
-    ok(res, { ...walletView(w), month: { earned: toRupees(month[0]?.net ?? 0), cases: month[0]?.n ?? 0 }, account: accountView(acct), tx: tx.map(txView) })
+    ok(res, { ...walletView(w), month: { earned: toRupees(month[0]?.net ?? 0), cases: month[0]?.n ?? 0 }, account: accountView(acct), tx: tx.map(txView) }, pageMeta(pg, total))
   })
 
   r.get('/payout-account', async (req, res) => ok(res, accountView(await PayoutAccount.findOne({ user: req.auth.id }).lean())))
@@ -156,9 +168,14 @@ export function advocatePaymentRoutes() {
     },
   )
 
-  r.get('/withdrawals', async (req, res) => {
-    const list = await Withdrawal.find({ user: req.auth.id }).sort({ createdAt: -1 }).limit(100).lean()
-    ok(res, list.map((w) => ({ id: w.number, amount: toRupees(w.amountPaise), to: w.to, status: w.status, utr: w.utr ?? null, reason: w.reason ?? null, at: w.createdAt })))
+  r.get('/withdrawals', validate({ query: z.object({ page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }), async (req, res) => {
+    const pg = pageArgs({ limit: 100, ...req.valid.query })
+    const filter = { user: req.auth.id }
+    const [list, total] = await Promise.all([
+      Withdrawal.find(filter).sort({ createdAt: -1 }).skip(pg.skip).limit(pg.limit).lean(),
+      Withdrawal.countDocuments(filter),
+    ])
+    ok(res, list.map((w) => ({ id: w.number, amount: toRupees(w.amountPaise), to: w.to, status: w.status, utr: w.utr ?? null, reason: w.reason ?? null, at: w.createdAt })), pageMeta(pg, total))
   })
 
   /** Withdraw from the balance. The amount is reserved now; the admin approves and pays it. */
@@ -241,19 +258,18 @@ export function webhookRoutes() {
     const raw = req.body instanceof Buffer ? req.body.toString('utf8') : ''
     if (provider.name !== 'razorpay' || !provider.verifyWebhook(raw, req.get('x-razorpay-signature'))) return res.status(400).json({ success: false, error: { code: 'BAD_SIGNATURE', message: 'Invalid webhook signature' } })
     const ev = provider.parseWebhook(JSON.parse(raw), req.headers)
-    try {
-      await WebhookEvent.create({ _id: ev.eventId, provider: 'razorpay', kind: ev.kind, orderId: ev.orderId })
-    } catch (e) {
-      if (e?.code === 11000) return res.json({ success: true, data: { duplicate: true } })
-      throw e
-    }
+    if (await WebhookEvent.exists({ _id: ev.eventId })) return res.json({ success: true, data: { duplicate: true } })
+    let confirmed = true
     if (ev.kind !== 'ignore' && ev.orderId) {
       const p = await Payment.findOne({ orderId: ev.orderId })
       if (p && p.status === 'created') {
         if (ev.kind === 'paid') {
           const c = await provider.confirm({ paymentId: ev.paymentId, orderId: ev.orderId, amountPaise: p.amounts.totalPaise })
           if (c.ok) await finalizePaid(p._id, { gatewayPaymentId: ev.paymentId, method: c.method })
-          else logger.warn({ payment: p.number, reason: c.reason }, 'Webhook payment not confirmed')
+          else {
+            confirmed = false
+            logger.warn({ payment: p.number, reason: c.reason }, 'Webhook payment not confirmed')
+          }
         } else if (ev.kind === 'failed') await markFailed(p._id, ev.reason || 'Payment failed')
       } else if (p && ['failed', 'expired', 'cancelled'].includes(p.status) && ev.kind === 'paid') {
         const c = await provider.confirm({ paymentId: ev.paymentId, orderId: ev.orderId, amountPaise: p.amounts.totalPaise })
@@ -276,8 +292,18 @@ export function webhookRoutes() {
           })
           toAdmins('queue:update', { payment: p.number })
           logger.warn({ payment: p.number, prevStatus }, 'Late paid webhook captured')
+        } else {
+          confirmed = false
+          logger.warn({ payment: p.number, reason: c.reason }, 'Late webhook payment not confirmed')
         }
       }
+    }
+    if (!confirmed) return res.json({ success: true, data: { received: true, confirmed: false } })
+    try {
+      await WebhookEvent.create({ _id: ev.eventId, provider: 'razorpay', kind: ev.kind, orderId: ev.orderId })
+    } catch (e) {
+      if (e?.code === 11000) return res.json({ success: true, data: { duplicate: true } })
+      throw e
     }
     res.json({ success: true, data: { received: true } })
   })
@@ -292,16 +318,19 @@ export function adminMoneyRoutes() {
 
   r.get(
     '/payments',
-    validate({ query: z.object({ status: z.string().max(20).optional(), purpose: z.enum(['service', 'membership', 'challan', 'gst']).optional(), attention: z.enum(['1']).optional(), q: z.string().max(30).optional(), page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }),
+    validate({ query: z.object({ status: z.enum(['created', 'paid', 'failed', 'expired', 'cancelled', 'refunded', 'all']).optional(), purpose: z.enum(['service', 'membership', 'challan', 'gst']).optional(), attention: z.enum(['1']).optional(), q: z.string().trim().max(30).optional(), page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }),
     async (req, res) => {
       const q = req.valid.query
       const pg = pageArgs(q)
       const f = {}
-      if (q.status) f.status = q.status
+      if (q.status && q.status !== 'all') f.status = q.status
       else if (q.attention) f.status = { $ne: 'refunded' }
       if (q.purpose) f.purpose = q.purpose
       if (q.attention) f.needsAttention = { $ne: null }
-      if (q.q) f.number = new RegExp(escapeRegex(q.q), 'i')
+      if (q.q) {
+        const re = new RegExp(escapeRegex(q.q), 'i')
+        f.$or = [{ number: re }, { invoiceNo: re }]
+      }
       const [items, total] = await Promise.all([Payment.find(f).sort({ createdAt: -1 }).skip(pg.skip).limit(pg.limit).populate('user', 'name phone role').populate('request', 'number').populate('challanOrder', 'number').populate('gstFiling', 'number').lean(), Payment.countDocuments(f)])
       ok(
         res,
@@ -348,7 +377,7 @@ export function adminMoneyRoutes() {
   })
 
   /** Disputes: release the payment to the advocate, or refund the client in full. */
-  r.post('/requests/:number/resolve', validate({ params: numberParam, body: z.object({ outcome: z.enum(['release', 'refund']), note: z.string().trim().min(5, 'Explain the decision').max(500) }) }), async (req, res) => {
+  r.post('/requests/:number/resolve', requireAdmin('super_admin'), validate({ params: numberParam, body: z.object({ outcome: z.enum(['release', 'refund']), note: z.string().trim().min(5, 'Explain the decision').max(500) }) }), async (req, res) => {
     const doc = await ServiceRequest.findOne({ number: req.valid.params.number })
     if (!doc || doc.status !== 'disputed') throw conflict('Only disputed requests can be resolved here', 'NOT_DISPUTED')
     const { outcome, note } = req.valid.body
@@ -362,9 +391,14 @@ export function adminMoneyRoutes() {
     ok(res, { status: outcome === 'release' ? 'completed' : 'refunded' })
   })
 
-  r.get('/withdrawals', validate({ query: z.object({ status: z.enum(['requested', 'approved', 'paid', 'rejected']).optional(), page: z.coerce.number().int().min(1).optional() }) }), async (req, res) => {
-    const pg = pageArgs({ ...req.valid.query, limit: 25 })
+  r.get('/withdrawals', validate({ query: z.object({ status: z.enum(['requested', 'approved', 'paid', 'rejected']).optional(), q: z.string().trim().max(40).optional(), page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }), async (req, res) => {
+    const pg = pageArgs({ limit: 25, ...req.valid.query })
     const f = req.valid.query.status ? { status: req.valid.query.status } : {}
+    if (req.valid.query.q) {
+      const re = new RegExp(escapeRegex(req.valid.query.q), 'i')
+      const users = await User.find({ role: 'advocate', $or: [{ name: re }, { phone: re }] }).distinct('_id')
+      f.$or = [{ number: re }, ...(users.length ? [{ user: { $in: users } }] : [])]
+    }
     const [items, total] = await Promise.all([Withdrawal.find(f).sort({ createdAt: f.status === 'requested' ? 1 : -1 }).skip(pg.skip).limit(pg.limit).populate('user', 'name phone').lean(), Withdrawal.countDocuments(f)])
     ok(res, items.map((w) => ({ id: w.number, advocate: w.user?.name, advocateId: String(w.user?._id), amount: toRupees(w.amountPaise), to: w.to, status: w.status, utr: w.utr ?? null, reason: w.reason ?? null, at: w.createdAt, decidedAt: w.decidedAt ?? null })), pageMeta(pg, total))
   })
@@ -401,9 +435,9 @@ export function adminMoneyRoutes() {
     ok(res, { id: w.number, status: w.status })
   })
 
-  r.get('/wallet-transactions', validate({ query: z.object({ type: z.string().max(30).optional(), page: z.coerce.number().int().min(1).optional() }) }), async (req, res) => {
-    const pg = pageArgs({ ...req.valid.query, limit: 50 })
-    const f = req.valid.query.type ? { type: req.valid.query.type } : {}
+  r.get('/wallet-transactions', validate({ query: z.object({ type: z.enum([...TX_TYPES, 'all']).optional(), page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }), async (req, res) => {
+    const pg = pageArgs({ limit: 50, ...req.valid.query })
+    const f = req.valid.query.type && req.valid.query.type !== 'all' ? { type: req.valid.query.type } : {}
     const [items, total] = await Promise.all([WalletTransaction.find(f).sort({ createdAt: -1 }).skip(pg.skip).limit(pg.limit).populate('user', 'name phone role'), WalletTransaction.countDocuments(f)])
     ok(res, items.map((t) => ({ ...txView(t), who: t.user?.name || '+91 ' + t.user?.phone, role: t.user?.role })), pageMeta(pg, total))
   })

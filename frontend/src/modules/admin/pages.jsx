@@ -204,10 +204,10 @@ export function Categories() {
           rows={data.map((c, i) => ({
             cells: [
               <div key="o" className="flex gap-1">
-                <button disabled={busy || i === 0} onClick={() => move(i, -1)} aria-label={'Move ' + c.name + ' up'} className="grid size-8 place-items-center rounded-lg border border-line disabled:opacity-30">
+                <button type="button" disabled={busy || i === 0} onClick={() => move(i, -1)} aria-label={'Move ' + c.name + ' up'} className="grid size-8 place-items-center rounded-lg border border-line disabled:opacity-30">
                   <ArrowUp className="size-4" />
                 </button>
-                <button disabled={busy || i === data.length - 1} onClick={() => move(i, 1)} aria-label={'Move ' + c.name + ' down'} className="grid size-8 place-items-center rounded-lg border border-line disabled:opacity-30">
+                <button type="button" disabled={busy || i === data.length - 1} onClick={() => move(i, 1)} aria-label={'Move ' + c.name + ' down'} className="grid size-8 place-items-center rounded-lg border border-line disabled:opacity-30">
                   <ArrowDown className="size-4" />
                 </button>
               </div>,
@@ -280,14 +280,14 @@ function CategoryDrawer({ value, isSuper, onClose, onSaved }) {
   return (
     <Drawer
       open
-      onClose={onClose}
+      onClose={() => !busy && onClose()}
       title={isNew ? 'Add category' : 'Edit ' + value.name}
       footer={
         <>
-          <Button variant="line" onClick={onClose} className="flex-1">
+          <Button variant="line" disabled={busy} onClick={onClose} className="flex-1">
             Cancel
           </Button>
-          <Button onClick={save} loading={busy} disabled={!f.name || !f.short || (isNew && !f.key)} className="flex-1">
+          <Button onClick={save} loading={busy} disabled={f.name.trim().length < 2 || f.short.trim().length < 2 || (isNew && !/^[a-z][a-z0-9-]{1,39}$/.test(f.key))} className="flex-1">
             {isNew ? 'Add' : 'Save'}
           </Button>
         </>
@@ -354,18 +354,19 @@ const toForm = (s) => ({
 /** Only the fields that changed, in the API's units. */
 function settingsPatch(f, s) {
   const p = {}
-  const num = (k) => {
+  const num = (k, required = false) => {
     const v = numOrNull(f[k])
+    if (required && v == null) return
     if (v !== s[k]) p[k] = v
   }
-  num('commissionPercent')
-  num('gstPercent')
-  num('autoConfirmDays')
-  num('quoteValidityDays')
+  num('commissionPercent', true)
+  num('gstPercent', true)
+  num('autoConfirmDays', true)
+  num('quoteValidityDays', true)
   num('walletMaxUsePercent')
   num('minWithdrawal')
   num('challanFee')
-  num('challanPayHours')
+  num('challanPayHours', true)
   for (const k of ['districts', 'states', 'declineReasons']) {
     const list = [...new Set(f[k].split('\n').map((x) => x.trim()).filter(Boolean))]
     if (list.join('\n') !== (s[k] ?? []).join('\n')) p[k] = list
@@ -382,7 +383,8 @@ function settingsPatch(f, s) {
   const ref = {}
   if (f.refEnabled !== s.referral.enabled) ref.enabled = f.refEnabled
   if ((f.refType || null) !== s.referral.rewardType) ref.rewardType = f.refType || null
-  if (numOrNull(f.refValue) !== s.referral.rewardValue || 'rewardType' in ref) ref.rewardValue = numOrNull(f.refValue)
+  const rv = f.refType ? numOrNull(f.refValue) : null
+  if (rv !== s.referral.rewardValue || 'rewardType' in ref) ref.rewardValue = rv
   if (numOrNull(f.refCap) !== s.referral.monthlyCap) ref.monthlyCap = numOrNull(f.refCap)
   if (Object.keys(ref).length) p.referral = ref
   return p
@@ -480,7 +482,7 @@ export function SettingsPage() {
       <Section title="Refer and earn (clients)" sub="The referrer is rewarded when the referred client completes their first paid service.">
         <div className="flex items-center justify-between gap-3">
           <p className="text-[14px] font-semibold">Referral rewards on</p>
-          <Toggle checked={f.refEnabled} onChange={ro ? () => {} : set('refEnabled')} label="Referral rewards" />
+          <Toggle checked={f.refEnabled} disabled={ro} onChange={set('refEnabled')} label="Referral rewards" />
         </div>
         <div className="grid sm:grid-cols-3 gap-4">
           <Select label="Reward type" disabled={ro} value={f.refType} onChange={set('refType')} options={[{ value: '', label: 'Not set' }, { value: 'flat', label: 'Fixed amount (₹)' }, { value: 'percent', label: '% of first service fee' }]} />
@@ -493,10 +495,10 @@ export function SettingsPage() {
       {isSuper ? (
         <div className={cx('fixed bottom-0 inset-x-0 lg:left-[248px] z-20 border-t border-line bg-white px-4 sm:px-6 py-3 flex items-center justify-end gap-2 transition', dirty ? 'translate-y-0' : 'translate-y-full')}>
           <span className="mr-auto text-[13px] text-muted">Unsaved changes</span>
-          <Button variant="line" onClick={() => setF(toForm(data))}>
+          <Button variant="line" onClick={() => (setF(toForm(data)), setSaveError(''))}>
             Discard
           </Button>
-          <Button onClick={save} loading={busy}>
+          <Button onClick={save} loading={busy} disabled={f.commissionPercent === '' || f.gstPercent === '' || f.autoConfirmDays === '' || f.quoteValidityDays === '' || f.challanPayHours === ''}>
             Save changes
           </Button>
         </div>
@@ -591,11 +593,17 @@ function AddAdmin({ open, onClose, onAdded }) {
   const [f, setF] = useState({ name: '', email: '', role: 'staff', password: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  useEffect(() => {
+    if (!open) {
+      setF({ name: '', email: '', role: 'staff', password: '' })
+      setError('')
+    }
+  }, [open])
   const save = async () => {
     setBusy(true)
     setError('')
     try {
-      onAdded((await adminApi('/admin/users', { method: 'POST', body: f })).data)
+      onAdded((await adminApi('/admin/users', { method: 'POST', body: { ...f, name: f.name.trim(), email: f.email.trim() } })).data)
       setF({ name: '', email: '', role: 'staff', password: '' })
     } catch (e) {
       setError(errText(e))
@@ -606,10 +614,10 @@ function AddAdmin({ open, onClose, onAdded }) {
   return (
     <Drawer
       open={open}
-      onClose={onClose}
+      onClose={() => !busy && onClose()}
       title="Add admin"
       footer={
-        <Button className="flex-1" onClick={save} loading={busy} disabled={!f.name || !f.email || f.password.length < 10}>
+        <Button className="flex-1" onClick={save} loading={busy} disabled={f.name.trim().length < 2 || !f.email.trim() || f.password.length < 10}>
           Add admin
         </Button>
       }>
@@ -645,7 +653,7 @@ function ResetPassword({ admin, onClose, onDone }) {
   return (
     <Modal
       open={!!admin}
-      onClose={onClose}
+      onClose={() => !busy && onClose()}
       title={'Set a password for ' + (admin?.name ?? '')}
       footer={
         <Button onClick={save} loading={busy} disabled={pw.length < 10}>
@@ -712,8 +720,19 @@ const ACTIONS = {
 export function AuditLogPage() {
   const [page, setPage] = useState(1)
   const [entity, setEntity] = useState('')
+  const [actionInput, setActionInput] = useState('')
+  const [action, setAction] = useState('')
   const [open, setOpen] = useState(null)
-  const { data, meta, error, loading, reload } = useAdminData('/admin/audit-logs?limit=25&page=' + page + (entity ? '&entityType=' + entity : ''))
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (actionInput !== action) {
+        setAction(actionInput)
+        setPage(1)
+      }
+    }, 300)
+    return () => clearTimeout(t)
+  }, [actionInput, action])
+  const { data, meta, error, loading, reload } = useAdminData('/admin/audit-logs?limit=25&page=' + page + (entity ? '&entityType=' + entity : '') + (action.trim() ? '&action=' + encodeURIComponent(action.trim()) : ''))
 
   if (error) return <LoadError error={error} onRetry={reload} />
   return (
@@ -722,28 +741,38 @@ export function AuditLogPage() {
         title="Audit log"
         sub="Every admin change, with who made it and what it was before. Entries cannot be edited."
         right={
-          <Select
-            value={entity}
-            onChange={(e) => (setEntity(e.target.value), setPage(1))}
-            options={[
-              { value: '', label: 'Everything' },
-              { value: 'ServiceRequest', label: 'Requests' },
-              { value: 'Payment', label: 'Payments' },
-              { value: 'Withdrawal', label: 'Withdrawals' },
-              { value: 'User', label: 'Advocates and clients' },
-              { value: 'MembershipPlan', label: 'Plans' },
-              { value: 'ChallanOrder', label: 'e-Challans' },
-              { value: 'GstFiling', label: 'GST filings' },
-              { value: 'Offer', label: 'Offers' },
-              { value: 'Banner', label: 'Banners' },
-              { value: 'SupportTicket', label: 'Help desk' },
-              { value: 'Content', label: 'Content' },
-              { value: 'Notification', label: 'Broadcasts' },
-              { value: 'Settings', label: 'Settings' },
-              { value: 'Category', label: 'Categories' },
-              { value: 'AdminUser', label: 'Admin team' },
-            ]}
-          />
+          <div className="flex flex-wrap gap-2 items-center">
+            <input
+              value={actionInput}
+              maxLength={60}
+              onChange={(e) => setActionInput(e.target.value)}
+              placeholder="Action prefix (e.g. gst.)"
+              aria-label="Filter by action"
+              className="h-11 px-3 rounded-xl border border-line-strong bg-white text-[14px] w-full sm:w-48"
+            />
+            <Select
+              value={entity}
+              onChange={(e) => (setEntity(e.target.value), setPage(1))}
+              options={[
+                { value: '', label: 'Everything' },
+                { value: 'ServiceRequest', label: 'Requests' },
+                { value: 'Payment', label: 'Payments' },
+                { value: 'Withdrawal', label: 'Withdrawals' },
+                { value: 'User', label: 'Advocates and clients' },
+                { value: 'MembershipPlan', label: 'Plans' },
+                { value: 'ChallanOrder', label: 'e-Challans' },
+                { value: 'GstFiling', label: 'GST filings' },
+                { value: 'Offer', label: 'Offers' },
+                { value: 'Banner', label: 'Banners' },
+                { value: 'SupportTicket', label: 'Help desk' },
+                { value: 'Content', label: 'Content' },
+                { value: 'Notification', label: 'Broadcasts' },
+                { value: 'Settings', label: 'Settings' },
+                { value: 'Category', label: 'Categories' },
+                { value: 'AdminUser', label: 'Admin team' },
+              ]}
+            />
+          </div>
         }
       />
       {loading && !data ? (
@@ -762,7 +791,7 @@ export function AuditLogPage() {
       {meta && meta.pages > 1 ? (
         <div className="flex items-center justify-end gap-2">
           <span className="text-[13px] text-muted mr-2">
-            Page {meta.page} of {meta.pages}
+            Page {meta.page} of {meta.pages} · {meta.total} total
           </span>
           <Button size="sm" variant="line" disabled={page <= 1} onClick={() => setPage(page - 1)}>
             Previous

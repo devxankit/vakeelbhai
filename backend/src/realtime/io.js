@@ -44,3 +44,13 @@ export function toUser(userId, event, payload) {
 export function toAdmins(event, payload) {
   if (io) io.to('admins').emit(event, payload)
 }
+export function disconnectUser(userId) {
+  if (io && userId) io.in('user:' + String(userId)).disconnectSockets(true)
+}
+export async function disconnectAdmin(adminId) {
+  if (!io || !adminId) return
+  const sockets = await io.in('admins').fetchSockets()
+  for (const s of sockets) {
+    if (s.data?.auth?.id === String(adminId)) s.disconnect(true)
+  }
+}

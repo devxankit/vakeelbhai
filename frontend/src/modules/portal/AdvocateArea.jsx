@@ -39,9 +39,10 @@ const pct = (f) => Math.round(f * 10000) / 100 + '%'
 
 export default function AdvocateArea({ me, meta, onLogout, onDeleteAccount, onRefresh }) {
   const loc = useLocation()
+  const nav = useNavigate()
   const title = NAV.find((n) => (n.end ? loc.pathname === n.to : loc.pathname.startsWith(n.to)))?.label ?? 'Advocate'
   const cases = useCases()
-  const user = { name: 'Adv. ' + me.user.name, photo: null }
+  const user = { name: 'Adv. ' + me.user.name, photo: null, photoPath: me.hasPhoto ? '/advocate/photo' : null }
   return (
     <PortalShell nav={NAV} user={user} userId={me.user.id} title={title} roleLabel="Verified advocate" onLogout={onLogout}>
       <Routes>
@@ -53,7 +54,7 @@ export default function AdvocateArea({ me, meta, onLogout, onDeleteAccount, onRe
         <Route path="wallet" element={<WalletPage />} />
         <Route path="wallet/withdraw" element={<Withdraw meta={meta} />} />
         <Route path="wallet/bank" element={<Bank me={me} />} />
-        <Route path="membership/plans" element={<Plans me={me} meta={meta} renew onBack={() => window.history.back()} onPaid={onRefresh} />} />
+        <Route path="membership/plans" element={<Plans me={me} meta={meta} renew onBack={() => (window.history.length > 1 ? nav(-1) : nav('/advocate/membership'))} onPaid={onRefresh} />} />
         <Route path="invoices" element={<Invoices back="/advocate/profile" />} />
         <Route path="profile" element={<Profile me={me} meta={meta} onLogout={onLogout} onDeleteAccount={onDeleteAccount} />} />
         <Route path="help" element={<HelpDesk base="/advocate/help" wa={meta.supportWhatsApp} />} />
@@ -69,10 +70,11 @@ export default function AdvocateArea({ me, meta, onLogout, onDeleteAccount, onRe
 function useCases() {
   const [list, setList] = useState(null)
   const [stats, setStats] = useState(null)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
   const reload = useCallback(async () => {
     try {
-      const r = await userApi('/advocate/cases?tab=all')
+      const r = await userApi('/advocate/cases?tab=all&limit=50&page=1')
       setList(r.data)
       setStats(r.meta ?? null)
       setError('')
@@ -80,6 +82,23 @@ function useCases() {
       setError(errText(e))
     }
   }, [])
+  const loadMore = useCallback(async () => {
+    if (!stats || stats.page >= stats.pages || loadingMore) return
+    setLoadingMore(true)
+    try {
+      const r = await userApi('/advocate/cases?tab=all&limit=50&page=' + (stats.page + 1))
+      setList((prev) => {
+        const cur = prev ?? []
+        const seen = new Set(cur.map((x) => x.id))
+        return [...cur, ...r.data.filter((x) => !seen.has(x.id))]
+      })
+      setStats(r.meta ?? null)
+    } catch {
+      /* keep existing items */
+    } finally {
+      setLoadingMore(false)
+    }
+  }, [stats, loadingMore])
   useEffect(() => {
     reload()
   }, [reload])
@@ -88,7 +107,7 @@ function useCases() {
     const l = list ?? []
     return { new: l.filter((c) => c.status === 'new'), active: l.filter((c) => ACTIVE.includes(c.status)), done: l.filter((c) => ['completed', 'declined', 'refunded'].includes(c.status)) }
   }, [list])
-  return { list, groups, stats, error, reload }
+  return { list, groups, stats, loadingMore, loadMore, error, reload }
 }
 
 function ClientAvatar({ size = 38 }) {
@@ -130,18 +149,21 @@ function Dashboard({ me, meta, cases }) {
   const nav = useNavigate()
   const toast = useToast()
   const { w } = useAdvWallet()
+  const [accepting, setAccepting] = useState(null)
   const m = me.membership
   const { groups, stats } = cases
   const rated = (cases.list ?? []).filter((c) => c.rating)
   const avgRating = stats?.rating ?? (rated.length ? Number((rated.reduce((s, c) => s + c.rating, 0) / rated.length).toFixed(1)) : null)
   const ratedCount = stats?.ratedCount ?? rated.length
   const accept = async (id) => {
+    setAccepting(id)
     try {
       await userApi('/advocate/cases/' + id + '/accept', { method: 'POST' })
       cases.reload()
       nav('/advocate/cases/' + id)
     } catch (e) {
       toast(errText(e), 'red')
+      setAccepting(null)
     }
   }
   return (
@@ -195,7 +217,7 @@ function Dashboard({ me, meta, cases }) {
                   "{c.issue}" · {c.district} · {c.lang}
                 </p>
                 <div className="flex gap-2">
-                  <Button size="sm" className="flex-1" onClick={() => accept(c.id)}>
+                  <Button size="sm" className="flex-1" loading={accepting === c.id} disabled={!!accepting} onClick={() => accept(c.id)}>
                     Accept
                   </Button>
                   <Button size="sm" variant="line" onClick={() => nav('/advocate/cases/' + c.id)}>
@@ -230,19 +252,62 @@ function Dashboard({ me, meta, cases }) {
 
 function Cases({ meta, cases }) {
   const [tab, setTab] = useState('active')
-  const { groups, list, error, reload } = cases
-  const shown = groups[tab]
+  const [rows, setRows] = useState(null)
+  const [tabMeta, setTabMeta] = useState(null)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [error, setError] = useState('')
+  const apiTab = tab === 'done' ? 'completed' : tab
+
+  const reload = useCallback(async () => {
+    try {
+      const r = await userApi('/advocate/cases?tab=' + apiTab + '&limit=25&page=1')
+      setRows(r.data)
+      setTabMeta(r.meta ?? null)
+      setError('')
+    } catch (e) {
+      setError(errText(e))
+    }
+  }, [apiTab])
+
+  const loadMore = useCallback(async () => {
+    if (!tabMeta || tabMeta.page >= tabMeta.pages || loadingMore) return
+    setLoadingMore(true)
+    try {
+      const r = await userApi('/advocate/cases?tab=' + apiTab + '&limit=25&page=' + (tabMeta.page + 1))
+      setRows((prev) => {
+        const cur = prev ?? []
+        const seen = new Set(cur.map((x) => x.id))
+        return [...cur, ...r.data.filter((x) => !seen.has(x.id))]
+      })
+      setTabMeta(r.meta ?? null)
+    } catch {
+      /* keep loaded items */
+    } finally {
+      setLoadingMore(false)
+    }
+  }, [apiTab, tabMeta, loadingMore])
+
+  useEffect(() => {
+    setRows(null)
+    setTabMeta(null)
+    reload()
+  }, [reload])
+
+  useLive('user', { 'case:new': reload, 'request:update': reload, reconnect: reload })
+
+  const counts = tabMeta?.counts ?? cases.stats?.counts
+  const shown = rows ?? []
   return (
     <div className="flex flex-col gap-4">
       <PageHead title="Cases" />
       <div className="flex border-b border-line">
         {[
-          ['new', 'New'],
-          ['active', 'Active'],
-          ['done', 'Completed'],
-        ].map(([k, l]) => (
-          <button key={k} onClick={() => setTab(k)} className={cx('flex-1 h-[46px] text-[14px] font-semibold border-b-[3px]', tab === k ? 'border-gold text-ink' : 'border-transparent text-muted')}>
-            {l} ({groups[k].length})
+          ['new', 'New', counts?.new ?? cases.groups.new.length],
+          ['active', 'Active', counts?.active ?? cases.groups.active.length],
+          ['done', 'Completed', counts?.completed ?? cases.groups.done.length],
+        ].map(([k, l, n]) => (
+          <button key={k} type="button" onClick={() => setTab(k)} className={cx('flex-1 h-[46px] text-[14px] font-semibold border-b-[3px]', tab === k ? 'border-gold text-ink' : 'border-transparent text-muted')}>
+            {l} ({n})
           </button>
         ))}
       </div>
@@ -253,16 +318,23 @@ function Cases({ meta, cases }) {
             Try again
           </Button>
         </Card>
-      ) : list === null ? (
+      ) : rows === null ? (
         <PageLoader />
       ) : shown.length === 0 ? (
         <EmptyState icon={Briefcase} title="Nothing here yet" sub="Requests assigned by our team appear under New." />
       ) : (
-        shown.map((c) => (
-          <Card key={c.id} className="px-4 py-0.5">
-            <CaseRow c={c} meta={meta} />
-          </Card>
-        ))
+        <>
+          {shown.map((c) => (
+            <Card key={c.id} className="px-4 py-0.5">
+              <CaseRow c={c} meta={meta} />
+            </Card>
+          ))}
+          {tabMeta && tabMeta.page < tabMeta.pages ? (
+            <Button variant="line" loading={loadingMore} onClick={loadMore} className="self-center">
+              Load more
+            </Button>
+          ) : null}
+        </>
       )}
     </div>
   )
@@ -296,6 +368,7 @@ function CaseDetail({ meta, onChanged }) {
   const [declining, setDeclining] = useState(false)
   const [confirmDone, setConfirmDone] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [preview, setPreview] = useState(null)
 
   if (error === 'notfound') return <Navigate to="/advocate/cases" replace />
   if (error)
@@ -322,6 +395,7 @@ function CaseDetail({ meta, onChanged }) {
     setBusy(true)
     try {
       setC((await userApi('/advocate/cases/' + c.id + path, { method: 'POST', body })).data)
+      setDeclining(false)
       onChanged()
       if (msg) toast(msg, 'green')
     } catch (e) {
@@ -329,7 +403,6 @@ function CaseDetail({ meta, onChanged }) {
       load()
     } finally {
       setBusy(false)
-      setDeclining(false)
     }
   }
 
@@ -368,12 +441,20 @@ function CaseDetail({ meta, onChanged }) {
             <p className="text-[12px] text-muted">Assigned {c.assignedAt ? ago(new Date(c.assignedAt).getTime()) : ''}</p>
             {c.docs.length && c.status !== 'declined' ? (
               <div className="flex flex-wrap gap-2 mt-1">
-                {c.docs.map((d) => (
-                  <SecureImage key={d.id} load={userFileUrl} path={'/advocate/cases/' + c.id + '/attachments/' + d.id} alt="Client document" className="size-16 rounded-lg object-cover" />
-                ))}
+                {c.docs.map((d) => {
+                  const docPath = '/advocate/cases/' + c.id + '/attachments/' + d.id
+                  return (
+                    <button key={d.id} type="button" onClick={() => setPreview(docPath)} aria-label="View client document" className="rounded-lg overflow-hidden hover:opacity-90">
+                      <SecureImage load={userFileUrl} path={docPath} alt="Client document" className="size-16 rounded-lg object-cover" />
+                    </button>
+                  )
+                })}
               </div>
             ) : null}
           </Card>
+          <Modal open={!!preview} onClose={() => setPreview(null)} title="Client document">
+            {preview ? <SecureImage load={userFileUrl} path={preview} alt="Client document preview" className="w-full max-h-[75vh] object-contain rounded-lg" /> : null}
+          </Modal>
 
           {c.status !== 'declined' ? (
             <Card className="p-4">
@@ -414,7 +495,7 @@ function CaseDetail({ meta, onChanged }) {
               <p className="text-[14px] font-bold">Why are you declining?</p>
               <div className="flex flex-wrap gap-2">
                 {(meta?.declineReasons?.length ? meta.declineReasons : DECLINE_REASONS).map((x) => (
-                  <Chip key={x} onClick={() => !busy && act('/decline', { reason: x }, 'Declined. It went back to our team.')}>
+                  <Chip key={x} disabled={busy} onClick={() => !busy && act('/decline', { reason: x }, 'Declined. It went back to our team.')}>
                     {x}
                   </Chip>
                 ))}
@@ -454,7 +535,7 @@ function CaseDetail({ meta, onChanged }) {
             side="advocate"
             status={c.status}
             closed={['completed', 'refunded'].includes(c.status)}
-            onQuote={c.status === 'accepted' ? () => nav('/advocate/cases/' + c.id + '/quote') : undefined}
+            onQuote={['accepted', 'quoted'].includes(c.status) ? () => nav('/advocate/cases/' + c.id + '/quote') : undefined}
             headerSlot={
               <div className="flex items-center gap-3 px-4 py-3 border-b border-line">
                 <ClientAvatar size={36} />
@@ -502,11 +583,21 @@ function SendQuote({ meta, onChanged }) {
   const { id } = useParams()
   const nav = useNavigate()
   const toast = useToast()
-  const { c, error } = useCase(id)
+  const { c, error, load } = useCase(id)
   const [fee, setFee] = useState('')
   const [scope, setScope] = useState('')
   const [busy, setBusy] = useState(false)
-  if (error) return <Navigate to={'/advocate/cases/' + id} replace />
+  if (error === 'notfound') return <Navigate to="/advocate/cases" replace />
+  if (error)
+    return (
+      <Card className="p-6 flex flex-col items-start gap-3">
+        <p className="font-bold">Could not load this case</p>
+        <p className="text-[14px] text-muted">{error}</p>
+        <Button size="sm" variant="line" onClick={load}>
+          Try again
+        </Button>
+      </Card>
+    )
   if (!c) return <PageLoader />
   if (!['accepted', 'quoted'].includes(c.status)) return <Navigate to={'/advocate/cases/' + id} replace />
   const r = ratesFor(meta, c.category)
@@ -588,22 +679,44 @@ function MembershipCardPage({ me }) {
 /* ---------------- wallet + profile ---------------- */
 
 /** The advocate's wallet from the API, refreshed when cases change. */
-function useAdvWallet() {
+function useAdvWallet(type = 'all') {
   const [w, setW] = useState(null)
+  const [meta, setMeta] = useState(null)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
+  const qType = ['earn', 'hold', 'adjustment'].includes(type) ? type : 'all'
   const load = useCallback(async () => {
     try {
-      setW((await userApi('/advocate/wallet')).data)
+      const res = await userApi('/advocate/wallet?limit=25&page=1&type=' + qType)
+      setW(res.data)
+      setMeta(res.meta ?? null)
       setError('')
     } catch (e) {
       setError(errText(e))
     }
-  }, [])
+  }, [qType])
+  const loadMore = useCallback(async () => {
+    if (!meta || meta.page >= meta.pages || loadingMore) return
+    setLoadingMore(true)
+    try {
+      const res = await userApi('/advocate/wallet?limit=25&page=' + (meta.page + 1) + '&type=' + qType)
+      setW((prev) => {
+        if (!prev) return res.data
+        const seen = new Set(prev.tx.map((t) => t.id))
+        return { ...res.data, tx: [...prev.tx, ...res.data.tx.filter((t) => !seen.has(t.id))] }
+      })
+      setMeta(res.meta ?? null)
+    } catch {
+      /* keep current */
+    } finally {
+      setLoadingMore(false)
+    }
+  }, [meta, loadingMore, qType])
   useEffect(() => {
     load()
   }, [load])
   useLive('user', { 'request:update': load, notification: (n) => n?.link?.kind === 'wallet' && load(), reconnect: load })
-  return { w, error, load }
+  return { w, meta, loadingMore, loadMore, error, load }
 }
 
 const TX_FILTERS = [
@@ -619,9 +732,9 @@ const TX_FILTERS = [
 
 function WalletPage() {
   const nav = useNavigate()
-  const { w, error, load } = useAdvWallet()
   const [f, setF] = useState('all')
   const [open, setOpen] = useState(null)
+  const { w, meta, loadingMore, loadMore, error, load } = useAdvWallet(f)
   if (error)
     return (
       <Card className="p-6 flex flex-col items-start gap-3">
@@ -667,7 +780,13 @@ function WalletPage() {
       </div>
       <div className="flex flex-wrap gap-2">
         {TX_FILTERS.map(([k, l]) => (
-          <Chip key={k} active={f === k} onClick={() => setF(k)}>
+          <Chip
+            key={k}
+            active={f === k}
+            onClick={() => {
+              setF(k)
+              setOpen(null)
+            }}>
             {l}
           </Chip>
         ))}
@@ -675,34 +794,57 @@ function WalletPage() {
       {rows.length === 0 ? (
         <EmptyState title="Nothing here yet" />
       ) : (
-        rows.map((t) => {
-          const inc = t.amount > 0 && ['earn', 'withdraw_reversal', 'adjustment'].includes(t.type)
-          const shown = t.amount || t.hold
-          return (
-            <Card key={t.id} className={cx('p-4 flex flex-col gap-2', t.lines.length && 'cursor-pointer')} onClick={t.lines.length ? () => setOpen(open === t.id ? null : t.id) : undefined}>
-              <div className="flex items-center gap-3">
-                <span className={cx('grid size-10 place-items-center rounded-[10px]', inc ? 'bg-green-soft' : 'bg-surface-2')}>
-                  {inc ? <ArrowDownLeft className="size-[19px] text-green" /> : t.type === 'hold' ? <Clock className="size-[19px] text-text-2" /> : <ArrowUpRight className="size-[19px] text-text-2" />}
-                </span>
-                <div className="flex-1 min-w-0">
-                  <p className="text-[14px] font-bold">{t.title}</p>
-                  <p className="text-[12px] text-muted truncate">{(t.sub ? t.sub + ' · ' : '') + dateShort(new Date(t.at).getTime())}</p>
+        <>
+          {rows.map((t) => {
+            const inc = t.amount > 0 && ['earn', 'withdraw_reversal', 'adjustment'].includes(t.type)
+            const shown = t.amount || t.hold
+            return (
+              <Card
+                key={t.id}
+                role={t.lines.length ? 'button' : undefined}
+                tabIndex={t.lines.length ? 0 : undefined}
+                aria-expanded={t.lines.length ? open === t.id : undefined}
+                className={cx('p-4 flex flex-col gap-2', t.lines.length && 'cursor-pointer')}
+                onClick={t.lines.length ? () => setOpen(open === t.id ? null : t.id) : undefined}
+                onKeyDown={
+                  t.lines.length
+                    ? (e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          setOpen(open === t.id ? null : t.id)
+                        }
+                      }
+                    : undefined
+                }>
+                <div className="flex items-center gap-3">
+                  <span className={cx('grid size-10 place-items-center rounded-[10px]', inc ? 'bg-green-soft' : 'bg-surface-2')}>
+                    {inc ? <ArrowDownLeft className="size-[19px] text-green" /> : t.type === 'hold' ? <Clock className="size-[19px] text-text-2" /> : <ArrowUpRight className="size-[19px] text-text-2" />}
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-[14px] font-bold">{t.title}</p>
+                    <p className="text-[12px] text-muted truncate">{(t.sub ? t.sub + ' · ' : '') + dateShort(new Date(t.at).getTime())}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className={cx('text-[15px] font-extrabold', inc && 'text-green')}>{(inc ? '+' : '') + inr(shown)}</p>
+                    {t.status ? <p className="text-[11px] font-semibold text-muted">{t.status}</p> : null}
+                  </div>
                 </div>
-                <div className="text-right">
-                  <p className={cx('text-[15px] font-extrabold', inc && 'text-green')}>{(inc ? '+' : '') + inr(shown)}</p>
-                  {t.status ? <p className="text-[11px] font-semibold text-muted">{t.status}</p> : null}
-                </div>
-              </div>
-              {t.lines.length && open === t.id ? (
-                <div className="rounded-[10px] bg-page p-3 flex flex-col gap-1.5">
-                  {t.lines.map((l) => (
-                    <BillRow key={l.k} label={l.k} value={(l.v < 0 ? '−' : '') + inr(Math.abs(l.v))} />
-                  ))}
-                </div>
-              ) : null}
-            </Card>
-          )
-        })
+                {t.lines.length && open === t.id ? (
+                  <div className="rounded-[10px] bg-page p-3 flex flex-col gap-1.5">
+                    {t.lines.map((l) => (
+                      <BillRow key={l.k} label={l.k} value={(l.v < 0 ? '−' : '') + inr(Math.abs(l.v))} />
+                    ))}
+                  </div>
+                ) : null}
+              </Card>
+            )
+          })}
+          {meta && meta.page < meta.pages ? (
+            <Button variant="line" loading={loadingMore} onClick={loadMore} className="self-center">
+              Load more
+            </Button>
+          ) : null}
+        </>
       )}
     </div>
   )
@@ -713,9 +855,19 @@ function WalletPage() {
 function Withdraw({ meta }) {
   const nav = useNavigate()
   const toast = useToast()
-  const { w } = useAdvWallet()
+  const { w, error, load } = useAdvWallet()
   const [amt, setAmt] = useState(null)
   const [busy, setBusy] = useState(false)
+  if (error)
+    return (
+      <Card className="p-6 flex flex-col items-start gap-3">
+        <p className="font-bold">Could not load your wallet</p>
+        <p className="text-[14px] text-muted">{error}</p>
+        <Button size="sm" variant="line" onClick={load}>
+          Try again
+        </Button>
+      </Card>
+    )
   if (!w) return <PageLoader />
   if (!w.account) return <Navigate to="/advocate/wallet/bank" replace />
   const minW = meta?.minWithdrawal ?? null
@@ -779,16 +931,29 @@ function Bank({ me }) {
   const nav = useNavigate()
   const toast = useToast()
   const [cur, setCur] = useState(undefined)
+  const [loadErr, setLoadErr] = useState('')
   const [f, setF] = useState({ holder: '', account: '', ifsc: '', upi: '' })
   const [busy, setBusy] = useState(false)
-  useEffect(() => {
+  const load = useCallback(() => {
+    setLoadErr('')
     userApi('/advocate/payout-account')
       .then((j) => {
         setCur(j.data)
         setF({ holder: j.data?.holder || me.user.name, account: '', ifsc: j.data?.ifsc || '', upi: j.data?.upi || '' })
       })
-      .catch(() => setCur(null))
+      .catch((e) => setLoadErr(errText(e)))
   }, [me.user.name])
+  useEffect(load, [load])
+  if (loadErr)
+    return (
+      <Card className="p-6 flex flex-col items-start gap-3 max-w-xl">
+        <p className="font-bold">Could not load bank details</p>
+        <p className="text-[14px] text-muted">{loadErr}</p>
+        <Button size="sm" variant="line" onClick={load}>
+          Try again
+        </Button>
+      </Card>
+    )
   if (cur === undefined) return <PageLoader />
   const saved = !!cur?.accountLast4
   // The account number is never sent back to the browser: left empty, the saved one is kept.
@@ -801,7 +966,8 @@ function Bank({ me }) {
     try {
       await userApi('/advocate/payout-account', { method: 'PUT', body: { holder: f.holder.trim(), upi: f.upi, ifsc: f.ifsc, account: f.account } })
       toast('Saved', 'green')
-      nav(-1)
+      if (window.history.length > 1) nav(-1)
+      else nav('/advocate/wallet', { replace: true })
     } catch (e) {
       toast(errText(e), 'red')
       setBusy(false)
@@ -913,7 +1079,11 @@ function DocsList({ me }) {
         const [label, tone] = DOC_TONE[d.status] ?? [d.status || 'Uploaded', 'neutral']
         return (
           <div key={d.key} className="flex items-center gap-3 py-2.5 border-t border-line-soft">
-            <SecureImage load={userFileUrl} path={'/advocate/documents/' + d.key + '/file'} version={d.version} alt="" className="size-10 rounded-lg object-cover bg-surface-2" />
+            {d.status !== 'missing' ? (
+              <SecureImage load={userFileUrl} path={'/advocate/documents/' + d.key + '/file'} version={d.version} alt="" className="size-10 rounded-lg object-cover bg-surface-2" />
+            ) : (
+              <span className="size-10 rounded-lg bg-surface-2 grid place-items-center text-muted text-[11px]">—</span>
+            )}
             <span className="flex-1 text-[13px] font-semibold">{d.title}</span>
             <Pill tone={tone} dot={false}>
               {label}

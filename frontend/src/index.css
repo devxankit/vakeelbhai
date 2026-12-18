@@ -62,6 +62,10 @@
     outline: 2px solid var(--color-ink);
     outline-offset: 2px;
   }
+  .bg-ink :focus-visible,
+  .bg-ink-2 :focus-visible {
+    outline-color: var(--color-gold);
+  }
   button:not(:disabled),
   [role='button'] {
     cursor: pointer;

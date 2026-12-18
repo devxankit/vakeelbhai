@@ -7,7 +7,7 @@ import { useRefreshTarget } from './refresh';
  * Load one API path with loading and error state. Reloads when the screen comes back into
  * focus (so data is fresh after going back), and on reload(). `null` path: nothing loaded.
  */
-export function useApi<T = any>(path: string | null) {
+export function useApi<T = any>(path: string | null, opts?: { keepPrevious?: boolean }) {
   const [data, setData] = useState<T | null>(null);
   const [meta, setMeta] = useState<any>(null);
   const [failed, setFailed] = useState<{ path: string | null; text: string }>({ path: null, text: '' });
@@ -16,6 +16,7 @@ export function useApi<T = any>(path: string | null) {
   const [loading, setLoading] = useState(!!path);
   const live = useRef(true);
   const seq = useRef(0);
+  const keepPrevious = !!opts?.keepPrevious;
 
   const load = useCallback(async () => {
     if (!path) {
@@ -42,12 +43,12 @@ export function useApi<T = any>(path: string | null) {
 
   useEffect(() => {
     live.current = true;
-    setData(null);
+    if (!keepPrevious) setData(null);
     load();
     return () => {
       live.current = false;
     };
-  }, [load]);
+  }, [load, keepPrevious]);
 
   // Pull-to-refresh on this screen reloads it too.
   useRefreshTarget(load);

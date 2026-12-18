@@ -11,17 +11,18 @@ export { cx }
 
 const BTN = {
   gold: 'bg-gold text-ink hover:bg-gold-dark',
-  ink: 'bg-ink text-white hover:bg-ink-2',
+  ink: 'bg-ink text-white hover:bg-ink-2 focus-visible:outline-gold',
   line: 'bg-white text-text border border-line-strong hover:bg-page',
   ghost: 'text-gold-text hover:bg-gold-tint',
   danger: 'bg-white text-red border border-[#f3c7c2] hover:bg-red-soft',
   green: 'bg-green text-white hover:brightness-95',
 }
 
-export function Button({ variant = 'gold', size = 'md', icon: Icon, loading, className, children, ...rest }) {
+export function Button({ variant = 'gold', size = 'md', type = 'button', icon: Icon, loading, className, children, ...rest }) {
   const sz = size === 'sm' ? 'h-9 px-3 text-[13px] rounded-[10px]' : size === 'lg' ? 'h-[52px] px-6 text-[16px] rounded-xl' : 'h-11 px-4 text-[14px] rounded-xl'
   return (
     <button
+      type={type}
       {...rest}
       disabled={rest.disabled || loading}
       className={cx('inline-flex items-center justify-center gap-2 font-semibold transition disabled:opacity-100 disabled:bg-surface-2 disabled:text-faint disabled:border-transparent disabled:cursor-not-allowed', sz, BTN[variant], className)}>
@@ -126,22 +127,24 @@ export function Field({ label, hint, error, prefix, as = 'input', className, chi
 /** A password input with a show / hide button. Takes the same props as Field. */
 export function PasswordField({ label, hint, error, className, ...rest }) {
   const [show, setShow] = useState(false)
+  const id = useId()
   return (
-    <Field label={label} hint={hint} error={error} className={className}>
-      <input {...rest} type={show ? 'text' : 'password'} className="flex-1 min-w-0 bg-transparent px-3.5 outline-none text-[15px] placeholder:text-faint h-[46px]" />
-      <button
-        type="button"
-        onClick={(e) => {
-          e.preventDefault()
-          setShow((v) => !v)
-        }}
-        aria-label={show ? 'Hide password' : 'Show password'}
-        aria-pressed={show}
-        className="grid w-11 shrink-0 place-items-center text-muted hover:text-ink"
-      >
-        {show ? <EyeOff className="size-[18px]" /> : <Eye className="size-[18px]" />}
-      </button>
-    </Field>
+    <div className={cx('flex flex-col gap-1.5', className)}>
+      {label ? <label htmlFor={id} className="text-[13px] font-semibold text-text-2">{label}</label> : null}
+      <span className={cx('flex items-stretch rounded-xl border bg-white focus-within:border-ink focus-within:ring-1 focus-within:ring-ink', error ? 'border-red' : 'border-line-strong')}>
+        <input id={id} {...rest} type={show ? 'text' : 'password'} className="flex-1 min-w-0 bg-transparent px-3.5 outline-none text-[15px] placeholder:text-faint h-[46px] rounded-l-xl" />
+        <button
+          type="button"
+          onClick={() => setShow((v) => !v)}
+          aria-label={show ? 'Hide password' : 'Show password'}
+          aria-pressed={show}
+          className="grid w-11 shrink-0 place-items-center text-muted hover:text-ink rounded-r-xl focus-visible:outline-offset-[-2px]"
+        >
+          {show ? <EyeOff className="size-[18px]" /> : <Eye className="size-[18px]" />}
+        </button>
+      </span>
+      {error ? <span className="text-[12px] text-red">{error}</span> : hint ? <span className="text-[12px] text-muted">{hint}</span> : null}
+    </div>
   )
 }
 
@@ -162,15 +165,18 @@ export function Dropdown({ value, onChange, options, disabled, id, className, pl
   const listId = useId()
   const withSearch = searchable ?? items.length > 10
   const shown = q ? items.filter((o) => String(o.label).toLowerCase().includes(q.toLowerCase())) : items
+  const activeId = shown[active] ? listId + '-opt-' + active : undefined
 
   const place = useCallback(() => {
     const r = btn.current?.getBoundingClientRect()
     if (!r) return
-    const want = Math.min(320, 52 + items.length * 44)
+    const width = Math.min(Math.max(r.width, 200), window.innerWidth - 16)
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8))
+    const want = Math.min(320, 56 + shown.length * 44)
     const below = window.innerHeight - r.bottom - 8
     const up = below < Math.min(want, 220) && r.top > below
-    setPos({ left: r.left, width: Math.max(r.width, 200), ...(up ? { bottom: window.innerHeight - r.top + 6, maxHeight: Math.min(320, r.top - 16) } : { top: r.bottom + 6, maxHeight: Math.min(320, below) }) })
-  }, [items.length])
+    setPos({ left, width, ...(up ? { bottom: window.innerHeight - r.top + 6, maxHeight: Math.min(320, r.top - 16) } : { top: r.bottom + 6, maxHeight: Math.min(320, below) }) })
+  }, [shown.length])
 
   const show = () => {
     if (disabled) return
@@ -228,7 +234,10 @@ export function Dropdown({ value, onChange, options, disabled, id, className, pl
       e.preventDefault()
       if (shown[active]) pick(shown[active])
     } else if (e.key === 'Tab') {
-      close(false)
+      if (menu.current?.contains(e.target)) {
+        e.preventDefault()
+        close(true)
+      } else close(false)
     }
   }
 
@@ -244,6 +253,7 @@ export function Dropdown({ value, onChange, options, disabled, id, className, pl
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
+        aria-activedescendant={open ? activeId : undefined}
         aria-labelledby={labelledBy}
         aria-label={ariaLabel}
         className={cx('flex items-center gap-2 text-left disabled:opacity-60 disabled:cursor-not-allowed', className)}>
@@ -258,7 +268,7 @@ export function Dropdown({ value, onChange, options, disabled, id, className, pl
               style={{ position: 'fixed', left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxHeight }}
               className={cx('z-[70] flex flex-col rounded-xl border border-line bg-white text-text shadow-pop overflow-hidden', menuClassName)}>
               {withSearch ? (
-                <div className="flex items-center gap-2 border-b border-line px-3 h-11 shrink-0">
+                <div className="flex items-center gap-2 border-b border-line px-3 h-11 shrink-0 focus-within:bg-page">
                   <Search className="size-4 text-muted" />
                   <input
                     autoFocus
@@ -270,6 +280,7 @@ export function Dropdown({ value, onChange, options, disabled, id, className, pl
                     placeholder="Search"
                     aria-label="Search"
                     aria-controls={listId}
+                    aria-activedescendant={activeId}
                     className="flex-1 min-w-0 bg-transparent outline-none text-[14px] placeholder:text-faint"
                   />
                 </div>
@@ -280,6 +291,7 @@ export function Dropdown({ value, onChange, options, disabled, id, className, pl
                   const sel = o === current
                   return (
                     <li
+                      id={listId + '-opt-' + i}
                       key={String(o.value)}
                       role="option"
                       aria-selected={sel}
@@ -328,15 +340,23 @@ export function Select({ label, options, className, value, onChange, disabled, h
 
 export function Chip({ active, children, ...rest }) {
   return (
-    <button type="button" {...rest} aria-pressed={!!active} className={cx('h-9 px-3.5 rounded-full text-[13px] font-semibold border transition', active ? 'bg-ink text-white border-ink' : 'bg-white text-text border-line-strong hover:border-ink')}>
+    <button type="button" {...rest} aria-pressed={!!active} className={cx('h-9 px-3.5 rounded-full text-[13px] font-semibold border transition', active ? 'bg-ink text-white border-ink focus-visible:outline-gold' : 'bg-white text-text border-line-strong hover:border-ink')}>
       {children}
     </button>
   )
 }
 
-export function Toggle({ checked, onChange, label }) {
+export function Toggle({ checked, onChange, label, disabled }) {
   return (
-    <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)} className={cx('relative h-7 w-12 rounded-full transition shrink-0', checked ? 'bg-ink' : 'bg-line-strong')}>
+    <button
+      type="button"
+      role="switch"
+      disabled={disabled}
+      aria-disabled={disabled || undefined}
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => !disabled && onChange(!checked)}
+      className={cx('relative h-7 w-12 rounded-full transition shrink-0', checked ? 'bg-ink focus-visible:outline-gold' : 'bg-line-strong', disabled && 'opacity-60 cursor-not-allowed')}>
       <span className={cx('absolute top-[3px] size-[22px] rounded-full bg-white transition-all', checked ? 'left-[23px]' : 'left-[3px]')} />
     </button>
   )
@@ -369,7 +389,7 @@ export function SectionTitle({ title, action, onAction, className }) {
     <div className={cx('flex items-center justify-between gap-3', className)}>
       <h2 className="text-[17px] font-bold">{title}</h2>
       {action ? (
-        <button onClick={onAction} className="text-[13px] font-semibold text-gold-text hover:underline">
+        <button type="button" onClick={onAction} className="text-[13px] font-semibold text-gold-text hover:underline">
           {action}
         </button>
       ) : null}
@@ -446,7 +466,7 @@ export function Timeline({ steps }) {
 }
 
 export function Avatar({ photo, size = 40, ring, className }) {
-  const src = !photo ? null : photo.startsWith?.('data:') || photo.startsWith?.('/') || photo.startsWith?.('http') ? photo : PHOTOS[photo]
+  const src = !photo ? null : photo.startsWith?.('data:') || photo.startsWith?.('/') || photo.startsWith?.('http') || photo.startsWith?.('blob:') ? photo : PHOTOS[photo]
   return src ? (
     <img src={src} alt="" className={cx('rounded-full object-cover shrink-0 bg-surface-2', ring && 'ring-2 ring-gold', className)} style={{ width: size, height: size }} />
   ) : (
@@ -476,20 +496,64 @@ export function Wordmark({ dark = true, className = 'h-7' }) {
 
 /* ---------------- overlays ---------------- */
 
-export function Modal({ open, onClose, title, children, footer, wide }) {
+const dialogStack = []
+
+function useDialogA11y(open, onClose, boxRef) {
+  const id = useId()
+  // Read onClose through a ref: callers pass inline functions, and re-running this effect on
+  // every render would pull focus out of the field being typed in.
+  const closeRef = useRef(onClose)
+  useLayoutEffect(() => {
+    closeRef.current = onClose
+  })
   useEffect(() => {
     if (!open) return
-    const k = (e) => e.key === 'Escape' && onClose?.()
+    const prev = document.activeElement
+    dialogStack.push(id)
+    if (!boxRef.current?.contains(document.activeElement)) boxRef.current?.focus({ preventScroll: true })
+    const k = (e) => {
+      if (dialogStack[dialogStack.length - 1] !== id) return
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        closeRef.current?.()
+      } else if (e.key === 'Tab' && boxRef.current) {
+        const focusables = [...boxRef.current.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])')]
+        if (!focusables.length) {
+          e.preventDefault()
+          boxRef.current.focus()
+          return
+        }
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        if (e.shiftKey && (document.activeElement === first || document.activeElement === boxRef.current)) {
+          e.preventDefault()
+          last.focus()
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault()
+          first.focus()
+        }
+      }
+    }
     window.addEventListener('keydown', k)
-    return () => window.removeEventListener('keydown', k)
-  }, [open, onClose])
+    return () => {
+      const idx = dialogStack.lastIndexOf(id)
+      if (idx >= 0) dialogStack.splice(idx, 1)
+      window.removeEventListener('keydown', k)
+      if (prev && typeof prev.focus === 'function' && document.contains(prev)) prev.focus()
+    }
+  }, [open, id, boxRef])
+}
+
+export function Modal({ open, onClose, title, children, footer, wide }) {
+  const box = useRef(null)
+  useDialogA11y(open, onClose, box)
   if (!open) return null
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-ink/50 p-0 sm:p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
-      <div role="dialog" aria-modal="true" aria-label={title} className={cx('w-full bg-white rounded-t-2xl sm:rounded-2xl shadow-pop max-h-[92vh] flex flex-col', wide ? 'sm:max-w-3xl' : 'sm:max-w-lg')}>
+      <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className={cx('w-full bg-white rounded-t-2xl sm:rounded-2xl shadow-pop max-h-[92vh] flex flex-col outline-none', wide ? 'sm:max-w-3xl' : 'sm:max-w-lg')}>
         <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-line">
           <h3 className="text-[17px] font-bold">{title}</h3>
-          <button onClick={onClose} aria-label="Close" className="grid size-9 place-items-center rounded-lg hover:bg-page">
+          <button type="button" onClick={onClose} aria-label="Close" className="grid size-9 place-items-center rounded-lg hover:bg-page">
             <X className="size-5" />
           </button>
         </div>
@@ -501,13 +565,15 @@ export function Modal({ open, onClose, title, children, footer, wide }) {
 }
 
 export function Drawer({ open, onClose, title, children, footer }) {
+  const box = useRef(null)
+  useDialogA11y(open, onClose, box)
   if (!open) return null
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-ink/40" onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
-      <aside role="dialog" aria-modal="true" aria-label={title} className="h-full w-full max-w-[480px] bg-white shadow-pop flex flex-col">
+      <aside ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className="h-full w-full max-w-[480px] bg-white shadow-pop flex flex-col outline-none">
         <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-line">
           <h3 className="text-[17px] font-bold">{title}</h3>
-          <button onClick={onClose} aria-label="Close" className="grid size-9 place-items-center rounded-lg hover:bg-page">
+          <button type="button" onClick={onClose} aria-label="Close" className="grid size-9 place-items-center rounded-lg hover:bg-page">
             <X className="size-5" />
           </button>
         </div>
@@ -608,7 +674,22 @@ export function Table({ head, rows, empty = 'Nothing here yet', onRow, rowKey })
             </tr>
           ) : (
             rows.map((r, i) => (
-              <tr key={rowKey ? rowKey(r, i) : i} onClick={onRow ? () => onRow(r, i) : undefined} className={cx('border-b border-line-soft last:border-0', onRow && 'cursor-pointer hover:bg-gold-wash')}>
+              <tr
+                key={rowKey ? rowKey(r, i) : i}
+                tabIndex={onRow ? 0 : undefined}
+                role={onRow ? 'button' : undefined}
+                onClick={onRow ? () => onRow(r, i) : undefined}
+                onKeyDown={
+                  onRow
+                    ? (e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          onRow(r, i)
+                        }
+                      }
+                    : undefined
+                }
+                className={cx('border-b border-line-soft last:border-0', onRow && 'cursor-pointer hover:bg-gold-wash focus-visible:bg-gold-wash')}>
                 {r.cells.map((c, k) => (
                   <td key={k} className="px-3.5 py-3 text-[13.5px] whitespace-nowrap align-middle">
                     {c}
@@ -626,7 +707,7 @@ export function Table({ head, rows, empty = 'Nothing here yet', onRow, rowKey })
 export function Stat({ label, value, sub, onClick }) {
   const Tag = onClick ? 'button' : 'div'
   return (
-    <Tag onClick={onClick} className={cx('card p-4 text-left flex flex-col gap-1', onClick && 'hover:border-line-strong')}>
+    <Tag type={onClick ? 'button' : undefined} onClick={onClick} className={cx('card p-4 text-left flex flex-col gap-1', onClick && 'hover:border-line-strong')}>
       <span className="text-[12px] font-medium text-muted">{label}</span>
       <span className="text-[22px] font-extrabold tabular-nums">{value}</span>
       {sub ? <span className="text-[12px] text-muted">{sub}</span> : null}

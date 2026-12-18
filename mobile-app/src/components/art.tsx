@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { Image, View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { colors } from '../theme';
@@ -33,7 +33,8 @@ export function CategoryArt({ k, size = 72, radius, plain }: { k: string; size?:
   const key = k in ICONS ? k : 'other';
   const [a, b] = TINT[key];
   const r = radius ?? Math.round(size * 0.24);
-  const id = 'ct' + key;
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const id = 'ct_' + key + '_' + uid;
   return (
     <View style={{ width: size, height: size, borderRadius: r, overflow: 'hidden' }}>
       {!plain ? (
@@ -54,17 +55,18 @@ export function CategoryArt({ k, size = 72, radius, plain }: { k: string; size?:
 
 /** Soft fade from ink to transparent, for text over photos (no hard edges). */
 export function InkFade({ width, height, from = 0.42, to = 0.82, horizontal = true }: { width: number; height: number; from?: number; to?: number; horizontal?: boolean }) {
+  const id = 'fade_' + useId().replace(/[^a-zA-Z0-9_-]/g, '');
   return (
     <Svg width={width} height={height} style={{ position: 'absolute', left: 0, top: 0 }} pointerEvents="none">
       <Defs>
-        <LinearGradient id="fade" x1="0" y1="0" x2={horizontal ? '1' : '0'} y2={horizontal ? '0' : '1'}>
+        <LinearGradient id={id} x1="0" y1="0" x2={horizontal ? '1' : '0'} y2={horizontal ? '0' : '1'}>
           <Stop offset="0" stopColor={colors.ink} stopOpacity={1} />
           <Stop offset={String(from)} stopColor={colors.ink} stopOpacity={0.96} />
           <Stop offset={String(to)} stopColor={colors.ink} stopOpacity={0.25} />
           <Stop offset="1" stopColor={colors.ink} stopOpacity={0} />
         </LinearGradient>
       </Defs>
-      <Rect x={0} y={0} width={width} height={height} fill="url(#fade)" />
+      <Rect x={0} y={0} width={width} height={height} fill={'url(#' + id + ')'} />
     </Svg>
   );
 }
@@ -75,21 +77,24 @@ export function GlowArt({ keys, width, height }: { keys: string[]; width: number
   const icon = r * 1.5;
   const cx = width / 2;
   const cy = height / 2;
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const haloId = 'halo_' + uid;
+  const discId = 'disc_' + uid;
   return (
     <View style={{ width, height }}>
       <Svg width={width} height={height} style={{ position: 'absolute' }}>
         <Defs>
-          <RadialGradient id="halo" cx="50%" cy="50%" r="50%">
+          <RadialGradient id={haloId} cx="50%" cy="50%" r="50%">
             <Stop offset="0.6" stopColor={colors.gold} stopOpacity={0.35} />
             <Stop offset="1" stopColor={colors.gold} stopOpacity={0} />
           </RadialGradient>
-          <RadialGradient id="disc" cx="50%" cy="42%" r="60%">
+          <RadialGradient id={discId} cx="50%" cy="42%" r="60%">
             <Stop offset="0" stopColor="#FFFDF7" />
             <Stop offset="1" stopColor="#F3E6C4" />
           </RadialGradient>
         </Defs>
-        <Circle cx={cx} cy={cy} r={r * 1.28} fill="url(#halo)" />
-        <Circle cx={cx} cy={cy} r={r} fill="url(#disc)" />
+        <Circle cx={cx} cy={cy} r={r * 1.28} fill={'url(#' + haloId + ')'} />
+        <Circle cx={cx} cy={cy} r={r} fill={'url(#' + discId + ')'} />
       </Svg>
       <Image source={ICONS[keys[0]] ?? ICONS.other} style={{ position: 'absolute', width: icon, height: icon, left: cx - icon / 2, top: cy - icon / 2 }} resizeMode="contain" />
     </View>

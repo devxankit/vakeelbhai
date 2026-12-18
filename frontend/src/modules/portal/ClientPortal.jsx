@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Car, ChevronRight, Compass, FileText, Gift, Headset, House, MessageCircle, Plus, Receipt, ShieldCheck, Star, User, Wallet, X } from 'lucide-react'
 import { Button, Card, CategoryArt, Chip, GlowArt, EmptyState, Field, Modal, Note, PageLoader, Pill, REQ_STATUS, SectionTitle, Select, Timeline, Toggle, cx, useToast } from '@/components/ui'
@@ -57,7 +57,10 @@ export default function ClientPortal() {
   }, [])
 
   useEffect(() => {
-    userSession.onSignedOut(() => setAcct(null))
+    userSession.onSignedOut(() => {
+      closeLive('user')
+      setAcct(null)
+    })
     refreshUser()
       .then((d) => (d.user?.role === 'client' ? load() : setAcct(null)))
       .catch((e) => setAcct(e.code === 'ACCOUNT_BLOCKED' ? { blocked: true } : null))
@@ -78,8 +81,8 @@ export default function ClientPortal() {
   }
 
   const deleteAccount = async () => {
-    await userApi('/auth/account', { method: 'DELETE' })
     await unregisterFCMToken().catch(() => {})
+    await userApi('/auth/account', { method: 'DELETE' })
     userSession.clear()
     closeLive('user')
     setAcct(null)
@@ -200,20 +203,41 @@ function Setup({ acct, meta, onSaved, onLogout }) {
 /** My requests from the API, refreshed live. */
 function useMyRequests(tab) {
   const [list, setList] = useState(null)
+  const [meta, setMeta] = useState(null)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
   const load = useCallback(async () => {
     try {
-      setList((await userApi('/client/requests?tab=' + tab)).data)
+      const res = await userApi('/client/requests?tab=' + tab + '&limit=25&page=1')
+      setList(res.data)
+      setMeta(res.meta ?? null)
       setError('')
     } catch (e) {
       setError(errText(e))
     }
   }, [tab])
+  const loadMore = useCallback(async () => {
+    if (!meta || meta.page >= meta.pages || loadingMore) return
+    setLoadingMore(true)
+    try {
+      const res = await userApi('/client/requests?tab=' + tab + '&limit=25&page=' + (meta.page + 1))
+      setList((prev) => {
+        const cur = prev ?? []
+        const seen = new Set(cur.map((x) => x.id))
+        return [...cur, ...res.data.filter((x) => !seen.has(x.id))]
+      })
+      setMeta(res.meta ?? null)
+    } catch {
+      /* handled cleanly on retry */
+    } finally {
+      setLoadingMore(false)
+    }
+  }, [tab, meta, loadingMore])
   useEffect(() => {
     load()
   }, [load])
   useLive('user', { 'request:update': load, reconnect: load })
-  return { list, error, reload: load }
+  return { list, meta, loadingMore, loadMore, error, reload: load }
 }
 
 /* ---------------- home ---------------- */
@@ -234,28 +258,38 @@ function Home({ me, meta }) {
         <p className="text-[22px] font-bold">Namaste, {me.name.split(' ')[0]}</p>
         <p className="text-muted text-[14px]">{[me.city, me.state].filter(Boolean).join(', ')}</p>
       </div>
-      {b ? (
-        <button onClick={() => b.to && nav(b.to)} className="relative h-[190px] rounded-2xl overflow-hidden bg-ink text-left">
-          {b.img ? (
-            <>
-              <img src={b.img} alt="" className="absolute right-0 top-0 h-full w-[60%] object-cover" />
-              <div className="absolute inset-0 bg-gradient-to-r from-ink from-45% via-ink/70 via-60% to-transparent" />
-            </>
-          ) : b.art ? (
-            <GlowArt k={b.art} className="absolute right-[3%] top-1/2 -translate-y-1/2 h-[60%] sm:h-[84%] aspect-square" />
-          ) : null}
-          <div className="relative p-5 sm:p-6 flex flex-col gap-2 sm:gap-2.5 max-w-[62%] sm:max-w-[60%]">
-            <span className="self-start rounded-md bg-gold px-2 py-0.5 text-[11px] font-bold text-ink">{b.tag || 'Vakeel Bhai'}</span>
-            <p className="font-serif font-bold text-[19px] sm:text-[24px] leading-tight text-white">{b.title}</p>
-            <p className="text-[13px] text-on-ink">{b.sub}</p>
-          </div>
-          <div className="absolute bottom-3 left-6 flex gap-1.5">
-            {banners.map((x, k) => (
-              <span key={x.id} className={cx('h-1.5 rounded-full', k === i % banners.length ? 'w-5 bg-gold' : 'w-1.5 bg-white/40')} />
-            ))}
-          </div>
-        </button>
-      ) : null}
+      {b ? (() => {
+        const cls = 'relative h-[190px] rounded-2xl overflow-hidden bg-ink text-left block w-full'
+        const body = (
+          <>
+            {b.img ? (
+              <>
+                <img src={b.img} alt="" className="absolute right-0 top-0 h-full w-[60%] object-cover" />
+                <div className="absolute inset-0 bg-gradient-to-r from-ink from-45% via-ink/70 via-60% to-transparent" />
+              </>
+            ) : b.art ? (
+              <GlowArt k={b.art} className="absolute right-[3%] top-1/2 -translate-y-1/2 h-[60%] sm:h-[84%] aspect-square" />
+            ) : null}
+            <div className="relative p-5 sm:p-6 flex flex-col gap-2 sm:gap-2.5 max-w-[62%] sm:max-w-[60%]">
+              <span className="self-start rounded-md bg-gold px-2 py-0.5 text-[11px] font-bold text-ink">{b.tag || 'Vakeel Bhai'}</span>
+              <p className="font-serif font-bold text-[19px] sm:text-[24px] leading-tight text-white">{b.title}</p>
+              <p className="text-[13px] text-on-ink">{b.sub}</p>
+            </div>
+            <div className="absolute bottom-3 left-6 flex gap-1.5">
+              {banners.map((x, k) => (
+                <span key={x.id} className={cx('h-1.5 rounded-full', k === i % banners.length ? 'w-5 bg-gold' : 'w-1.5 bg-white/40')} />
+              ))}
+            </div>
+          </>
+        )
+        return b.to ? (
+          <button type="button" onClick={() => nav(b.to)} className={cls}>
+            {body}
+          </button>
+        ) : (
+          <div className={cls}>{body}</div>
+        )
+      })() : null}
 
       <section className="flex flex-col gap-3.5">
         <SectionTitle title="Legal services" />
@@ -349,7 +383,7 @@ function NewRequest({ me, meta }) {
   const nav = useNavigate()
   const toast = useToast()
   const [q] = useSearchParams()
-  const first = meta.categories.some((c) => c.key === q.get('category')) ? q.get('category') : meta.categories.find((c) => c.key === 'other')?.key ?? meta.categories[0]?.key
+  const first = meta.categories.some((c) => c.key === q.get('category')) ? q.get('category') : meta.categories.find((c) => c.key === 'other')?.key ?? meta.categories[0]?.key ?? ''
   const [cat, setCat] = useState(first)
   const [pickCat, setPickCat] = useState(false)
   const [issue, setIssue] = useState('')
@@ -357,9 +391,11 @@ function NewRequest({ me, meta }) {
   const [lang, setLang] = useState('Hindi')
   const [docs, setDocs] = useState([]) // { file, url }
   const [busy, setBusy] = useState(false)
+  const docsRef = useRef([])
+  docsRef.current = docs
   const c = catOf(meta, cat)
   const ok = issue.trim().length >= 15
-  useEffect(() => () => docs.forEach((d) => URL.revokeObjectURL(d.url)), [docs])
+  useEffect(() => () => docsRef.current.forEach((d) => URL.revokeObjectURL(d.url)), [])
 
   const addDoc = (e) => {
     const f = e.target.files?.[0]
@@ -433,7 +469,14 @@ function NewRequest({ me, meta }) {
             {docs.map((d, i) => (
               <span key={d.url} className="relative">
                 <img src={d.url} alt="" className="size-[76px] rounded-xl object-cover bg-surface-2" />
-                <button type="button" aria-label="Remove" onClick={() => setDocs(docs.filter((_, k) => k !== i))} className="absolute -top-1.5 -right-1.5 grid size-6 place-items-center rounded-full bg-ink text-white">
+                <button
+                  type="button"
+                  aria-label="Remove"
+                  onClick={() => {
+                    URL.revokeObjectURL(d.url)
+                    setDocs(docs.filter((_, k) => k !== i))
+                  }}
+                  className="absolute -top-1.5 -right-1.5 grid size-6 place-items-center rounded-full bg-ink text-white">
                   <X className="size-3.5" />
                 </button>
               </span>
@@ -492,7 +535,7 @@ function RequestSubmitted() {
 function Requests({ meta }) {
   const nav = useNavigate()
   const [tab, setTab] = useState('active')
-  const { list, error, reload } = useMyRequests(tab)
+  const { list, meta: pg, loadingMore, loadMore, error, reload } = useMyRequests(tab)
   return (
     <div className="flex flex-col gap-4">
       <PageHead
@@ -523,7 +566,14 @@ function Requests({ meta }) {
       ) : list === null ? (
         <PageLoader />
       ) : list.length ? (
-        list.map((r) => <RequestRow key={r.id} r={r} meta={meta} />)
+        <>
+          {list.map((r) => <RequestRow key={r.id} r={r} meta={meta} />)}
+          {pg && pg.page < pg.pages ? (
+            <Button variant="line" loading={loadingMore} onClick={loadMore} className="self-center">
+              Load more
+            </Button>
+          ) : null}
+        </>
       ) : (
         <EmptyState icon={FileText} title={tab === 'active' ? 'No active requests' : 'Nothing completed yet'} sub="Pick a legal service and describe your problem. A verified advocate will contact you here." action="Request an advocate" onAction={() => nav('/app/new')} />
       )}
@@ -569,6 +619,7 @@ function RequestDetail({ meta }) {
   const nav = useNavigate()
   const toast = useToast()
   const { r, error, load } = useClientRequest(id)
+  const [preview, setPreview] = useState(null)
 
   if (error === 'notfound') return <Navigate to="/app/requests" replace />
   if (error) return <LoadFail error={error} onRetry={load} />
@@ -604,17 +655,23 @@ function RequestDetail({ meta }) {
             </Note>
           )}
 
-          {r.status === 'quoted' && r.quote ? (
-            <Card className="p-4 border-[1.5px] border-ink flex flex-col gap-2.5">
-              <div className="flex justify-between">
-                <span className="text-[13px] font-bold text-gold-text">Fee quote</span>
-                <span className="text-[12px] text-muted">Valid till {dateShort(new Date(r.quote.validTill).getTime())}</span>
-              </div>
-              <p className="text-[26px] font-extrabold">{inr(r.quote.fee)}</p>
-              <p className="text-[13px] text-text-2">{r.quote.scope}</p>
-              <Button onClick={toCheckout}>Accept and pay</Button>
-            </Card>
-          ) : null}
+          {r.status === 'quoted' && r.quote ? (() => {
+            const quoteExpired = r.quote.validTill ? new Date(r.quote.validTill).getTime() < Date.now() : false
+            return (
+              <Card className="p-4 border-[1.5px] border-ink flex flex-col gap-2.5">
+                <div className="flex justify-between">
+                  <span className="text-[13px] font-bold text-gold-text">Fee quote</span>
+                  <span className={cx('text-[12px]', quoteExpired ? 'font-semibold text-red' : 'text-muted')}>{quoteExpired ? 'Expired ' : 'Valid till '}{dateShort(new Date(r.quote.validTill).getTime())}</span>
+                </div>
+                <p className="text-[26px] font-extrabold">{inr(r.quote.fee)}</p>
+                <p className="text-[13px] text-text-2">{r.quote.scope}</p>
+                <Button disabled={quoteExpired} onClick={toCheckout}>
+                  {quoteExpired ? 'Quote expired' : 'Accept and pay'}
+                </Button>
+                {quoteExpired ? <p className="text-[12px] text-muted">Ask your advocate in the chat to send a new quote.</p> : null}
+              </Card>
+            )
+          })() : null}
 
           {r.status === 'done' ? (
             <Card className="p-4 border-orange flex flex-col gap-2.5">
@@ -666,12 +723,20 @@ function RequestDetail({ meta }) {
             </p>
             {r.docs.length ? (
               <div className="flex flex-wrap gap-2 mt-1">
-                {r.docs.map((d) => (
-                  <SecureImage key={d.id} load={userFileUrl} path={'/client/requests/' + r.id + '/attachments/' + d.id} alt="Document" className="size-16 rounded-lg object-cover" />
-                ))}
+                {r.docs.map((d) => {
+                  const docPath = '/client/requests/' + r.id + '/attachments/' + d.id
+                  return (
+                    <button key={d.id} type="button" onClick={() => setPreview(docPath)} aria-label="View document" className="rounded-lg overflow-hidden hover:opacity-90">
+                      <SecureImage load={userFileUrl} path={docPath} alt="Document" className="size-16 rounded-lg object-cover" />
+                    </button>
+                  )
+                })}
               </div>
             ) : null}
           </Card>
+          <Modal open={!!preview} onClose={() => setPreview(null)} title="Document">
+            {preview ? <SecureImage load={userFileUrl} path={preview} alt="Document preview" className="w-full max-h-[75vh] object-contain rounded-lg" /> : null}
+          </Modal>
 
           {r.paid ? (
             <Card className="p-4 flex flex-col gap-2">
@@ -780,7 +845,7 @@ function Checkout({ meta }) {
   if (error === 'notfound') return <Navigate to="/app/requests" replace />
   if (error) return <LoadFail error={error} onRetry={load} />
   if (!r) return <PageLoader />
-  if (r.status !== 'quoted') return <Navigate to={'/app/requests/' + id} replace />
+  if (!paying && r.status !== 'quoted') return <Navigate to={'/app/requests/' + id} replace />
   const c = catOf(meta, r.category)
 
   const go = async () => {
@@ -895,11 +960,12 @@ function ConfirmPage() {
   const { id } = useParams()
   const nav = useNavigate()
   const toast = useToast()
-  const { r, error } = useClientRequest(id)
+  const { r, error, load } = useClientRequest(id)
   const [stars, setStars] = useState(5)
   const [review, setReview] = useState('')
   const [busy, setBusy] = useState(false)
-  if (error) return <Navigate to={'/app/requests/' + id} replace />
+  if (error === 'notfound') return <Navigate to="/app/requests" replace />
+  if (error) return <LoadFail error={error} onRetry={load} />
   if (!r) return <PageLoader />
   if (r.status !== 'done') return <Navigate to={'/app/requests/' + id} replace />
   const confirm = async () => {
@@ -945,9 +1011,14 @@ function DisputePage() {
   const { id } = useParams()
   const nav = useNavigate()
   const toast = useToast()
+  const { r, error, load } = useClientRequest(id)
   const [reason, setReason] = useState(DISPUTE_REASONS[0])
   const [detail, setDetail] = useState('')
   const [busy, setBusy] = useState(false)
+  if (error === 'notfound') return <Navigate to="/app/requests" replace />
+  if (error) return <LoadFail error={error} onRetry={load} />
+  if (!r) return <PageLoader />
+  if (!['paid', 'done'].includes(r.status)) return <Navigate to={'/app/requests/' + id} replace />
   const submit = async () => {
     setBusy(true)
     try {
@@ -983,15 +1054,36 @@ function DisputePage() {
 /** The app's ClientWallet, from the API. */
 function ClientWallet() {
   const [w, setW] = useState(null)
+  const [meta, setMeta] = useState(null)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
   const load = useCallback(async () => {
     try {
-      setW((await userApi('/client/wallet')).data)
+      const res = await userApi('/client/wallet?limit=25&page=1')
+      setW(res.data)
+      setMeta(res.meta ?? null)
       setError('')
     } catch (e) {
       setError(errText(e))
     }
   }, [])
+  const loadMore = async () => {
+    if (!meta || meta.page >= meta.pages || loadingMore) return
+    setLoadingMore(true)
+    try {
+      const res = await userApi('/client/wallet?limit=25&page=' + (meta.page + 1))
+      setW((prev) => {
+        if (!prev) return res.data
+        const seen = new Set(prev.tx.map((t) => t.id))
+        return { ...res.data, tx: [...prev.tx, ...res.data.tx.filter((t) => !seen.has(t.id))] }
+      })
+      setMeta(res.meta ?? null)
+    } catch {
+      /* kept clean */
+    } finally {
+      setLoadingMore(false)
+    }
+  }
   useEffect(() => {
     load()
   }, [load])
@@ -1011,16 +1103,23 @@ function ClientWallet() {
       </div>
       <SectionTitle title="History" />
       {w.tx.length ? (
-        w.tx.map((t) => (
-          <Card key={t.id} className="p-4 flex items-center gap-3">
-            <span className={cx('grid size-10 place-items-center rounded-[10px]', t.amount >= 0 ? 'bg-green-soft' : 'bg-surface-2')}>{t.amount >= 0 ? <Gift className="size-5 text-green" /> : <Receipt className="size-5" />}</span>
-            <div className="flex-1">
-              <p className="font-bold text-[14px]">{t.title}</p>
-              <p className="text-[12px] text-muted">{(t.sub ? t.sub + ' · ' : '') + dateShort(new Date(t.at).getTime())}</p>
-            </div>
-            <span className={cx('font-extrabold', t.amount >= 0 && 'text-green')}>{(t.amount >= 0 ? '+' : '') + inr(t.amount)}</span>
-          </Card>
-        ))
+        <>
+          {w.tx.map((t) => (
+            <Card key={t.id} className="p-4 flex items-center gap-3">
+              <span className={cx('grid size-10 place-items-center rounded-[10px]', t.amount >= 0 ? 'bg-green-soft' : 'bg-surface-2')}>{t.amount >= 0 ? <Gift className="size-5 text-green" /> : <Receipt className="size-5" />}</span>
+              <div className="flex-1">
+                <p className="font-bold text-[14px]">{t.title}</p>
+                <p className="text-[12px] text-muted">{(t.sub ? t.sub + ' · ' : '') + dateShort(new Date(t.at).getTime())}</p>
+              </div>
+              <span className={cx('font-extrabold', t.amount >= 0 && 'text-green')}>{(t.amount >= 0 ? '+' : '') + inr(t.amount)}</span>
+            </Card>
+          ))}
+          {meta && meta.page < meta.pages ? (
+            <Button variant="line" loading={loadingMore} onClick={loadMore} className="self-center">
+              Load more
+            </Button>
+          ) : null}
+        </>
       ) : (
         <EmptyState title="No transactions yet" />
       )}

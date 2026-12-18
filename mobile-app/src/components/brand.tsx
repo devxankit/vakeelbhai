@@ -7,7 +7,7 @@ import { Tone } from './ui';
 import { SecureImage } from './data';
 import { colors } from '../theme';
 import { categoryOf } from '../data/catalog';
-import type { AdvocateMe, CaseStatus, ReqStatus } from '../store/AppStore';
+import type { AdvocateMe, CaseStatus, Meta, ReqStatus } from '../store/AppStore';
 import { dateShort } from '../utils/format';
 import { qrMatrix } from '../utils/qr';
 import { tr } from '../i18n';
@@ -107,10 +107,12 @@ function QR({ text, size = 66 }: { text: string; size?: number }) {
   );
 }
 
-export function MembershipCard({ adv, planName, preview }: { adv: AdvocateMe; planName?: string; preview?: boolean }) {
+export function MembershipCard({ adv, planName, preview, meta }: { adv: AdvocateMe; planName?: string; preview?: boolean; meta?: Meta | null }) {
   const m = adv.membership;
-  const name = (planName ?? m?.planName ?? '').toUpperCase() + ' MEMBER';
-  const practice = adv.practice.length ? adv.practice.map(p => tr(categoryOf(p).short)).join(' · ') : tr('Practice areas');
+  const rawPlan = (planName ?? m?.planName ?? '').trim();
+  const badge = preview ? tr('PREVIEW') : rawPlan ? rawPlan.toUpperCase() + ' ' + tr('MEMBER') : tr('MEMBER');
+  const practice = adv.practice.length ? adv.practice.map(p => tr(categoryOf(p, meta).short)).join(' · ') : tr('Practice areas');
+  const sub = [practice, adv.district].filter(Boolean).join(' · ');
   return (
     <View style={{ height: 214, borderRadius: 18, backgroundColor: colors.ink, padding: 18, overflow: 'hidden', justifyContent: 'space-between' }}>
       <View style={{ position: 'absolute', right: -34, top: -14, opacity: 0.09 }}>
@@ -121,7 +123,7 @@ export function MembershipCard({ adv, planName, preview }: { adv: AdvocateMe; pl
         <Wordmark height={22} />
         <View style={{ backgroundColor: colors.gold, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 }}>
           <T w="bold" size={10.5} color={colors.ink} raw>
-            {preview ? tr('PREVIEW') : name}
+            {badge}
           </T>
         </View>
       </View>
@@ -132,15 +134,15 @@ export function MembershipCard({ adv, planName, preview }: { adv: AdvocateMe; pl
             {'Adv. ' + (adv.user.name || tr('Your name'))}
           </T>
           <T size={12} w="medium" color={colors.onInkSoft} raw numberOfLines={1}>
-            {practice + ' · ' + (adv.district || '')}
+            {sub}
           </T>
         </View>
-        {m ? <QR text={'VAKEELBHAI ' + m.memberId + (adv.enrolmentNumber ? ' ' + adv.enrolmentNumber : '')} /> : null}
+        {m?.active ? <QR text={'VAKEELBHAI ' + m.memberId + (adv.enrolmentNumber ? ' ' + adv.enrolmentNumber : '')} /> : null}
       </View>
       <View style={{ flexDirection: 'row', gap: 18 }}>
         <KV k="Enrolment no." v={adv.enrolmentNumber || '—'} />
         <KV k="Member ID" v={m?.memberId ?? tr('After payment')} />
-        <KV k="Valid till" v={m ? dateShort(new Date(m.endAt).getTime()) : '—'} gold />
+        <KV k="Valid till" v={m?.endAt ? dateShort(m.endAt) : '—'} gold />
       </View>
     </View>
   );
@@ -148,11 +150,11 @@ export function MembershipCard({ adv, planName, preview }: { adv: AdvocateMe; pl
 
 function KV({ k, v, gold }: { k: string; v: string; gold?: boolean }) {
   return (
-    <View>
-      <T size={10} w="medium" color="#8A857A">
+    <View style={{ flexShrink: 1 }}>
+      <T size={10} w="medium" color="#8A857A" numberOfLines={1}>
         {k}
       </T>
-      <T size={12} w="bold" color={gold ? colors.gold : colors.white} raw>
+      <T size={12} w="bold" color={gold ? colors.gold : colors.white} raw numberOfLines={1}>
         {v}
       </T>
     </View>

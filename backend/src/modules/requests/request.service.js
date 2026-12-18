@@ -156,7 +156,7 @@ export function notifyChange(r, extraUsers = []) {
 export function notifyMessage(r, m) {
   const payload = { number: r.number, message: messageView(m) }
   toUser(r.client, 'message', payload)
-  if (r.advocate && CHAT_OPEN.concat(['completed']).includes(r.status)) toUser(r.advocate, 'message', payload)
+  if (r.advocate && CHAT_OPEN.concat(['completed', 'refunded']).includes(r.status)) toUser(r.advocate, 'message', payload)
 }
 
 export const clientTabFilter = (tab) => (tab === 'completed' ? { status: { $in: ['completed', 'refunded'] } } : { status: { $in: ACTIVE_FOR_CLIENT } })

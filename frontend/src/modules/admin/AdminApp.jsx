@@ -5,6 +5,7 @@ import { Button, Field, Note, PasswordField, PageLoader, Wordmark, cx } from '@/
 import { IMG } from '@/lib/catalog'
 import { useTitle } from '@/lib/format'
 import { adminApi, adminSession, ApiError, refreshAdmin } from '@/lib/api'
+import { closeLive } from '@/lib/live'
 import { registerAdminFCMToken, setupForegroundNotificationHandler, unregisterAdminFCMToken } from '@/services/pushNotificationService'
 import { AdminCtx, useAdmin } from './context'
 import { Account, AuditLogPage, Categories, Dashboard, SettingsPage, Team } from './pages'
@@ -46,7 +47,10 @@ export default function AdminApp() {
   useTitle('Admin')
 
   useEffect(() => {
-    adminSession.onSignedOut(() => setAdmin(null))
+    adminSession.onSignedOut(() => {
+      closeLive('admin')
+      setAdmin(null)
+    })
     refreshAdmin()
       .then((d) => setAdmin(d.admin))
       .catch(() => setAdmin(null))
@@ -77,6 +81,7 @@ export default function AdminApp() {
       /* the session may already be gone */
     }
     adminSession.clear()
+    closeLive('admin')
     setAdmin(null)
   }, [])
 
@@ -181,8 +186,17 @@ function AdminShell({ children }) {
   const loc = useLocation()
   const [open, setOpen] = useState(false)
   const nav = NAV.filter((n) => !n.superOnly || isSuper)
-  const title = nav.find((n) => (n.end ? loc.pathname === n.to : loc.pathname.startsWith(n.to)))?.label ?? 'Admin'
+  const path = loc.pathname.replace(/\/+$/, '') || '/admin'
+  const title = nav.find((n) => (n.end ? path === n.to : path.startsWith(n.to)))?.label ?? 'Admin'
   useEffect(() => setOpen(false), [loc.pathname])
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
 
   const side = (
     <>
@@ -201,7 +215,7 @@ function AdminShell({ children }) {
           <p className="text-[13px] font-bold truncate">{admin.name}</p>
           <p className="text-[11px] text-on-ink-muted">{isSuper ? 'Super admin' : 'Staff'}</p>
         </div>
-        <button onClick={logout} aria-label="Log out" className="grid size-9 place-items-center rounded-lg hover:bg-ink-2">
+        <button type="button" onClick={logout} aria-label="Log out" className="grid size-9 place-items-center rounded-lg hover:bg-ink-2">
           <LogOut className="size-[18px]" />
         </button>
       </div>
@@ -210,16 +224,16 @@ function AdminShell({ children }) {
 
   return (
     <div className="min-h-screen bg-page lg:flex">
-      <aside className="hidden lg:flex w-[248px] shrink-0 flex-col bg-ink text-white sticky top-0 h-screen p-4 gap-1">{side}</aside>
+      <aside className="hidden lg:flex w-[248px] shrink-0 flex-col bg-ink text-white sticky top-0 h-screen overflow-y-auto thin-scroll p-4 gap-1">{side}</aside>
       {open ? (
         <div className="lg:hidden fixed inset-0 z-50 flex bg-ink/50" onMouseDown={(e) => e.target === e.currentTarget && setOpen(false)}>
-          <aside className="w-[260px] flex flex-col bg-ink text-white p-4 gap-1">{side}</aside>
+          <aside role="dialog" aria-modal="true" aria-label="Admin navigation" className="w-[260px] flex flex-col bg-ink text-white h-full overflow-y-auto thin-scroll p-4 gap-1">{side}</aside>
         </div>
       ) : null}
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="sticky top-0 z-30 bg-white border-b border-line">
           <div className="flex items-center gap-3 h-16 px-4 sm:px-6">
-            <button onClick={() => setOpen(!open)} aria-label="Menu" className="lg:hidden grid size-10 place-items-center rounded-xl border border-line">
+            <button type="button" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open} className="lg:hidden grid size-10 place-items-center rounded-xl border border-line">
               {open ? <X className="size-5" /> : <Menu className="size-5" />}
             </button>
             <h1 className="text-[18px] font-bold">{title}</h1>

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { Download, ImagePlus, Plus, Send, Trash2 } from 'lucide-react'
+import { Download, ImagePlus, Plus, Search, Send, Trash2 } from 'lucide-react'
 import { BillRow, Button, Card, Chip, Field, Modal, Note, PageLoader, Pill, Select, Table, Toggle, useConfirm, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { adminApi, adminFileUrl, errText, uploadForm } from '@/lib/api'
@@ -56,25 +56,66 @@ function OfferForm({ open, initial, categories, onClose, onSaved }) {
   if (!open) return null
   const set = (k) => (e) => setF({ ...f, [k]: e?.target ? (e.target.type === 'checkbox' ? e.target.checked : e.target.value) : e })
   const save = async () => {
+    if (f.title.trim().length < 3) {
+      toast('Enter an offer title (at least 3 characters)', 'red')
+      return
+    }
+    if (!f.startAt || !f.endAt) {
+      toast('Choose start and end dates', 'red')
+      return
+    }
+    if (f.endAt < f.startAt) {
+      toast('End date must be after start date', 'red')
+      return
+    }
+    const val = Number(f.value)
+    if (!Number.isFinite(val) || val <= 0 || (f.valueType === 'percent' && val > 100)) {
+      toast(f.valueType === 'percent' ? 'Percentage must be between 0.01 and 100' : 'Enter an amount greater than 0', 'red')
+      return
+    }
+    const maxVal = f.valueType === 'percent' && f.max !== '' ? Number(f.max) : null
+    if (maxVal != null && (!Number.isFinite(maxVal) || maxVal <= 0)) {
+      toast('Maximum cap must be greater than 0', 'red')
+      return
+    }
+    const minOrder = Number(f.minOrder || 0)
+    if (!Number.isFinite(minOrder) || minOrder < 0) {
+      toast('Minimum fee must be 0 or more', 'red')
+      return
+    }
+    const usageLimit = f.usageLimit === '' ? null : Number(f.usageLimit)
+    if (usageLimit != null && (!Number.isInteger(usageLimit) || usageLimit < 1)) {
+      toast('Total uses must be a whole number of at least 1', 'red')
+      return
+    }
+    const perUserLimit = Number(f.perUserLimit || 1)
+    if (!Number.isInteger(perUserLimit) || perUserLimit < 1) {
+      toast('Uses per user must be a whole number of at least 1', 'red')
+      return
+    }
+    if (!f.code.trim() && !f.autoApply) {
+      toast('Give a coupon code, or enable Apply automatically', 'red')
+      return
+    }
     setBusy(true)
     try {
       const body = {
-        title: f.title,
-        description: f.description,
+        title: f.title.trim(),
+        description: f.description.trim(),
         code: f.code.trim().toUpperCase(),
         autoApply: f.autoApply,
-        kind: f.kind,
+        kind: f.scope === 'membership' ? 'discount' : f.kind,
         valueType: f.valueType,
-        value: Number(f.value),
-        max: f.max === '' ? null : Number(f.max),
-        minOrder: Number(f.minOrder || 0),
+        value: val,
+        max: maxVal,
+        minOrder,
         scope: f.scope,
-        categories: f.categories,
-        firstServiceOnly: f.firstServiceOnly,
+        categories: f.scope === 'service' ? f.categories : [],
+        firstServiceOnly: f.scope === 'service' ? f.firstServiceOnly : false,
         startAt: new Date(f.startAt + 'T00:00:00+05:30').toISOString(),
         endAt: new Date(f.endAt + 'T23:59:59+05:30').toISOString(),
-        usageLimit: f.usageLimit === '' ? null : Number(f.usageLimit),
-        perUserLimit: Number(f.perUserLimit || 1),
+        usageLimit,
+        perUserLimit,
         active: f.active,
       }
       if (initial) await adminApi('/admin/offers/' + initial.id, { method: 'PUT', body })
@@ -88,16 +129,16 @@ function OfferForm({ open, initial, categories, onClose, onSaved }) {
     }
   }
   return (
-    <Modal open wide onClose={onClose} title={initial ? 'Edit offer' : 'New offer'} footer={<Button loading={busy} onClick={save}>Save offer</Button>}>
+    <Modal open wide onClose={() => !busy && onClose()} title={initial ? 'Edit offer' : 'New offer'} footer={<Button loading={busy} onClick={save}>Save offer</Button>}>
       <div className="grid sm:grid-cols-2 gap-4">
         <Field label="Title (shown to users)" value={f.title} onChange={set('title')} maxLength={80} placeholder="10% off your first consultation" />
         <Field label="Coupon code" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') })} maxLength={20} placeholder="FIRST10" hint="Leave empty for an automatic offer" />
         <Field className="sm:col-span-2" label="Description (optional)" value={f.description} onChange={set('description')} maxLength={300} />
-        <Select label="For" value={f.scope} onChange={set('scope')} options={[{ value: 'service', label: 'Legal services (clients)' }, { value: 'membership', label: 'Memberships (advocates)' }]} />
-        <Select label="Type" value={f.kind} onChange={set('kind')} options={[{ value: 'discount', label: 'Discount at checkout' }, { value: 'cashback', label: 'Cashback to wallet after completion' }]} />
+        <Select label="For" value={f.scope} onChange={(e) => setF({ ...f, scope: e.target.value, ...(e.target.value === 'membership' ? { kind: 'discount', firstServiceOnly: false, categories: [] } : {}) })} options={[{ value: 'service', label: 'Legal services (clients)' }, { value: 'membership', label: 'Memberships (advocates)' }]} />
+        <Select label="Type" value={f.kind} onChange={set('kind')} options={f.scope === 'membership' ? [{ value: 'discount', label: 'Discount at checkout' }] : [{ value: 'discount', label: 'Discount at checkout' }, { value: 'cashback', label: 'Cashback to wallet after completion' }]} />
         <Select label="Value is" value={f.valueType} onChange={set('valueType')} options={[{ value: 'percent', label: 'Percent of the fee' }, { value: 'flat', label: 'Fixed amount (₹)' }]} />
-        <Field label={f.valueType === 'percent' ? 'Value (%)' : 'Value (₹)'} type="number" min={0} value={f.value} onChange={set('value')} />
-        <Field label="Maximum (₹)" type="number" min={0} value={f.max} onChange={set('max')} hint="Cap for percent offers. Empty = no cap" />
+        <Field label={f.valueType === 'percent' ? 'Value (%)' : 'Value (₹)'} type="number" min={0.01} max={f.valueType === 'percent' ? 100 : undefined} step="0.01" value={f.value} onChange={set('value')} />
+        {f.valueType === 'percent' ? <Field label="Maximum (₹)" type="number" min={0.01} step="0.01" value={f.max} onChange={set('max')} hint="Cap for percent offers. Empty = no cap" /> : null}
         <Field label="Minimum fee (₹)" type="number" min={0} value={f.minOrder} onChange={set('minOrder')} />
         <Field label="Starts" type="date" value={f.startAt} onChange={set('startAt')} />
         <Field label="Ends" type="date" value={f.endAt} onChange={set('endAt')} />
@@ -120,9 +161,11 @@ function OfferForm({ open, initial, categories, onClose, onSaved }) {
         <label className="flex items-center gap-2 text-[14px] font-semibold">
           <Toggle checked={f.autoApply} onChange={(v) => setF({ ...f, autoApply: v })} label="Apply automatically" /> Apply automatically
         </label>
-        <label className="flex items-center gap-2 text-[14px] font-semibold">
-          <Toggle checked={f.firstServiceOnly} onChange={(v) => setF({ ...f, firstServiceOnly: v })} label="First paid service only" /> First paid service only
-        </label>
+        {f.scope === 'service' ? (
+          <label className="flex items-center gap-2 text-[14px] font-semibold">
+            <Toggle checked={f.firstServiceOnly} onChange={(v) => setF({ ...f, firstServiceOnly: v })} label="First paid service only" /> First paid service only
+          </label>
+        ) : null}
         <label className="flex items-center gap-2 text-[14px] font-semibold">
           <Toggle checked={f.active} onChange={(v) => setF({ ...f, active: v })} label="Active" /> Active
         </label>
@@ -148,9 +191,23 @@ export function OffersPage() {
   )
 }
 
+function Pager({ meta, page, setPage }) {
+  if (!meta || meta.pages <= 1) return null
+  return (
+    <div className="flex items-center justify-end gap-2">
+      <span className="text-[13px] text-muted mr-2">
+        Page {meta.page} of {meta.pages} · {meta.total} total
+      </span>
+      <Button size="sm" variant="line" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
+      <Button size="sm" variant="line" disabled={page >= meta.pages} onClick={() => setPage(page + 1)}>Next</Button>
+    </div>
+  )
+}
+
 function Offers() {
   const { isSuper } = useAdmin()
-  const { data, error, loading, reload } = useAdminData('/admin/offers')
+  const [page, setPage] = useState(1)
+  const { data, meta, error, loading, reload } = useAdminData('/admin/offers?limit=25&page=' + page)
   const cats = useAdminData('/admin/categories')
   const catName = Object.fromEntries((cats.data ?? []).map((c) => [c.key, c.short || c.name]))
   const [edit, setEdit] = useState(null)
@@ -177,12 +234,13 @@ function Offers() {
           ],
         }))}
       />
+      <Pager meta={meta} page={page} setPage={setPage} />
       <OfferForm open={!!edit} initial={edit === 'new' ? null : edit} categories={cats.data ?? []} onClose={() => setEdit(null)} onSaved={() => (setEdit(null), reload())} />
     </>
   )
 }
 
-function BannerForm({ open, initial, onClose, onSaved }) {
+function BannerForm({ open, initial, categories, onClose, onSaved }) {
   const toast = useToast()
   const [f, setF] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -191,11 +249,39 @@ function BannerForm({ open, initial, onClose, onSaved }) {
   }, [open, initial])
   if (!open || !f) return null
   const save = async () => {
+    if (f.title.trim().length < 3) {
+      toast('Enter a banner title (at least 3 characters)', 'red')
+      return
+    }
+    if (f.link.kind === 'category' && !f.link.value.trim()) {
+      toast('Choose which category the banner opens', 'red')
+      return
+    }
+    if (f.startAt && f.endAt && f.endAt < f.startAt) {
+      toast('End date must be after start date', 'red')
+      return
+    }
+    const order = f.order === '' ? 0 : Number(f.order)
+    if (!Number.isInteger(order) || order < 0 || order > 999) {
+      toast('Order must be a whole number from 0 to 999', 'red')
+      return
+    }
     setBusy(true)
     try {
-      const body = { title: f.title, sub: f.sub, tag: f.tag, link: f.link, audience: f.audience, startAt: f.startAt ? new Date(f.startAt + 'T00:00:00+05:30').toISOString() : null, endAt: f.endAt ? new Date(f.endAt + 'T23:59:59+05:30').toISOString() : null, active: f.active, order: Number(f.order) || 0 }
+      const body = {
+        title: f.title.trim(),
+        sub: f.sub.trim(),
+        tag: f.tag.trim(),
+        link: { kind: f.link.kind, value: f.link.kind === 'category' ? f.link.value.trim() : '' },
+        audience: f.audience,
+        startAt: f.startAt ? new Date(f.startAt + 'T00:00:00+05:30').toISOString() : null,
+        endAt: f.endAt ? new Date(f.endAt + 'T23:59:59+05:30').toISOString() : null,
+        active: f.active,
+        order,
+      }
       if (initial) await adminApi('/admin/banners/' + initial.id, { method: 'PUT', body })
       else await adminApi('/admin/banners', { method: 'POST', body })
+      toast('Banner saved', 'green')
       onSaved()
     } catch (e) {
       toast(errText(e), 'red')
@@ -204,17 +290,31 @@ function BannerForm({ open, initial, onClose, onSaved }) {
     }
   }
   return (
-    <Modal open onClose={onClose} title={initial ? 'Edit banner' : 'New banner'} footer={<Button loading={busy} onClick={save}>Save banner</Button>}>
+    <Modal open onClose={() => !busy && onClose()} title={initial ? 'Edit banner' : 'New banner'} footer={<Button loading={busy} onClick={save}>Save banner</Button>}>
       <Field label="Title" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} maxLength={70} />
       <Field label="Line under the title" value={f.sub} onChange={(e) => setF({ ...f, sub: e.target.value })} maxLength={100} />
       <div className="grid grid-cols-2 gap-3">
         <Field label="Tag" value={f.tag} onChange={(e) => setF({ ...f, tag: e.target.value })} maxLength={20} placeholder="New" />
         <Select label="Shown to" value={f.audience} onChange={(e) => setF({ ...f, audience: e.target.value })} options={[{ value: 'client', label: 'Clients' }, { value: 'advocate', label: 'Advocates' }, { value: 'all', label: 'Everyone' }]} />
-        <Select label="Tap opens" value={f.link.kind} onChange={(e) => setF({ ...f, link: { ...f.link, kind: e.target.value } })} options={[{ value: 'offers', label: 'Offers' }, { value: 'categories', label: 'Legal services' }, { value: 'category', label: 'One service' }, { value: 'challan', label: 'e-Challan' }, { value: 'gst', label: 'GST filing' }, { value: 'none', label: 'Nothing' }]} />
-        {f.link.kind === 'category' ? <Field label="Category key" value={f.link.value} onChange={(e) => setF({ ...f, link: { ...f.link, value: e.target.value } })} placeholder="criminal" /> : <span />}
+        <Select
+          label="Tap opens"
+          value={f.link.kind}
+          onChange={(e) => {
+            const kind = e.target.value
+            setF({ ...f, link: { kind, value: kind === 'category' ? f.link.value || categories[0]?.key || '' : '' } })
+          }}
+          options={[{ value: 'offers', label: 'Offers' }, { value: 'categories', label: 'Legal services' }, { value: 'category', label: 'One service' }, { value: 'challan', label: 'e-Challan' }, { value: 'gst', label: 'GST filing' }, { value: 'none', label: 'Nothing' }]}
+        />
+        {f.link.kind === 'category' ? (
+          categories.length ? (
+            <Select label="Category" value={f.link.value} onChange={(e) => setF({ ...f, link: { ...f.link, value: e.target.value } })} options={categories.map((c) => ({ value: c.key, label: c.name }))} />
+          ) : (
+            <Field label="Category key" value={f.link.value} onChange={(e) => setF({ ...f, link: { ...f.link, value: e.target.value } })} placeholder="criminal" />
+          )
+        ) : <span />}
         <Field label="Starts (optional)" type="date" value={f.startAt} onChange={(e) => setF({ ...f, startAt: e.target.value })} />
         <Field label="Ends (optional)" type="date" value={f.endAt} onChange={(e) => setF({ ...f, endAt: e.target.value })} />
-        <Field label="Order" type="number" value={f.order} onChange={(e) => setF({ ...f, order: e.target.value })} />
+        <Field label="Order" type="number" min={0} max={999} value={f.order} onChange={(e) => setF({ ...f, order: e.target.value })} />
         <label className="flex items-center gap-2 text-[14px] font-semibold self-end pb-3">
           <Toggle checked={f.active} onChange={(v) => setF({ ...f, active: v })} label="Active" /> Active
         </label>
@@ -227,29 +327,50 @@ function Banners() {
   const { isSuper } = useAdmin()
   const toast = useToast()
   const confirm = useConfirm()
-  const { data, error, loading, reload } = useAdminData('/admin/banners')
+  const [page, setPage] = useState(1)
+  const [uploadingId, setUploadingId] = useState('')
+  const [deletingId, setDeletingId] = useState('')
+  const { data, meta, error, loading, reload } = useAdminData('/admin/banners?limit=20&page=' + page)
+  const cats = useAdminData('/admin/categories')
   const [edit, setEdit] = useState(null)
   if (error) return <LoadError error={error} onRetry={reload} />
   if (loading && !data) return <PageLoader />
-  const upload = async (b, file) => {
+  const upload = async (b, e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
     if (!file) return
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 5 * 1024 * 1024) return toast('Choose a JPG, PNG or WebP photo up to 5 MB', 'red')
+    setUploadingId(b.id)
     try {
       await adminApi('/admin/banners/' + b.id + '/image', { method: 'PUT', body: uploadForm(file) })
+      toast('Banner image uploaded', 'green')
       reload()
-    } catch (e) {
-      toast(errText(e), 'red')
+    } catch (err) {
+      toast(errText(err), 'red')
+    } finally {
+      setUploadingId('')
     }
   }
   const remove = async (b) => {
+    if (deletingId) return
     if (!(await confirm({ title: 'Delete this banner?', body: '"' + b.title + '" is removed from the app and the website.', ok: 'Delete', danger: true }))) return
-    await adminApi('/admin/banners/' + b.id, { method: 'DELETE' }).then(reload, (e) => toast(errText(e), 'red'))
+    setDeletingId(b.id)
+    try {
+      await adminApi('/admin/banners/' + b.id, { method: 'DELETE' })
+      toast('Banner deleted', 'green')
+      reload()
+    } catch (e) {
+      toast(errText(e), 'red')
+    } finally {
+      setDeletingId('')
+    }
   }
   return (
     <>
       {isSuper ? <Button icon={Plus} className="self-start" onClick={() => setEdit('new')}>New banner</Button> : null}
       <Note tone="neutral">A wide picture (about 1200 × 500) works best. Without a picture the app shows its standard artwork.</Note>
       <div className="grid md:grid-cols-2 gap-4">
-        {data.length === 0 ? <p className="text-muted text-[14px]">No banners yet. The app shows its two standard banners until you add one.</p> : null}
+        {data.length === 0 ? <p className="text-muted text-[14px]">No banners yet. Create one to show it on the home screen.</p> : null}
         {data.map((b) => (
           <Card key={b.id} className="overflow-hidden">
             <div className="relative h-36 bg-ink">
@@ -266,11 +387,11 @@ function Banners() {
               {isSuper ? (
                 <span className="ml-auto flex gap-1">
                   <label className="grid size-9 place-items-center rounded-lg hover:bg-page cursor-pointer" aria-label="Upload picture">
-                    <ImagePlus className="size-4" />
-                    <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(e) => upload(b, e.target.files?.[0])} />
+                    <ImagePlus className={uploadingId === b.id ? 'size-4 animate-pulse text-gold-text' : 'size-4'} />
+                    <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" disabled={uploadingId === b.id} onChange={(e) => upload(b, e)} />
                   </label>
                   <Button size="sm" variant="line" onClick={() => setEdit(b)}>Edit</Button>
-                  <button onClick={() => remove(b)} className="grid size-9 place-items-center rounded-lg hover:bg-page text-red" aria-label="Delete banner">
+                  <button type="button" disabled={!!deletingId} onClick={() => remove(b)} className="grid size-9 place-items-center rounded-lg hover:bg-page text-red disabled:opacity-40 disabled:cursor-not-allowed" aria-label="Delete banner">
                     <Trash2 className="size-4" />
                   </button>
                 </span>
@@ -279,7 +400,8 @@ function Banners() {
           </Card>
         ))}
       </div>
-      <BannerForm open={!!edit} initial={edit === 'new' ? null : edit} onClose={() => setEdit(null)} onSaved={() => (setEdit(null), reload())} />
+      <Pager meta={meta} page={page} setPage={setPage} />
+      <BannerForm open={!!edit} initial={edit === 'new' ? null : edit} categories={cats.data ?? []} onClose={() => setEdit(null)} onSaved={() => (setEdit(null), reload())} />
     </>
   )
 }
@@ -291,13 +413,33 @@ const GST_STATUS = { requested: ['Requested', 'orange'], in_review: ['In review'
 export function GstFilings() {
   const nav = useNavigate()
   const [status, setStatus] = useState('open')
+  const [search, setSearch] = useState('')
+  const [q, setQ] = useState('')
   const [page, setPage] = useState(1)
-  const { data, meta, error, loading, reload } = useAdminData('/admin/gst-filings?status=' + status + '&page=' + page)
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (search !== q) {
+        setQ(search)
+        setPage(1)
+      }
+    }, 300)
+    return () => clearTimeout(t)
+  }, [search, q])
+  const { data, meta, error, loading, reload } = useAdminData('/admin/gst-filings?status=' + status + '&page=' + page + (q.trim() ? '&q=' + encodeURIComponent(q.trim()) : ''))
   useLive('admin', { 'gst:update': reload, reconnect: reload })
   if (error) return <LoadError error={error} onRetry={reload} />
   return (
     <div className="flex flex-col gap-5">
-      <PageHead title="GST filing" sub="Requests from clients. Set the fee, ask for documents, file, and record the ARN. The client chats with you on the linked help-desk ticket." />
+      <PageHead
+        title="GST filing"
+        sub="Requests from clients. Set the fee, ask for documents, file, and record the ARN. The client chats with you on the linked help-desk ticket."
+        right={
+          <label className="flex items-center gap-2 h-11 px-3 rounded-xl border border-line-strong bg-white w-full sm:w-64 focus-within:border-ink">
+            <Search className="size-4 text-muted" />
+            <input value={search} maxLength={30} onChange={(e) => setSearch(e.target.value)} placeholder="Request no. or GSTIN" className="flex-1 bg-transparent outline-none text-[14px]" aria-label="Search GST filings" />
+          </label>
+        }
+      />
       <div className="flex flex-wrap gap-2">
         {[['open', 'Open'], ['requested', 'New'], ['in_review', 'In review'], ['documents_needed', 'Documents needed'], ['filed', 'Filed'], ['closed', 'Closed'], ['all', 'All']].map(([k, l]) => (
           <Chip key={k} active={status === k} onClick={() => (setStatus(k), setPage(1))}>{l}</Chip>
@@ -319,7 +461,7 @@ export function GstFilings() {
               g.gstin || g.businessName || '—',
               g.period || '—',
               g.fee ? inr(g.fee.total) + (g.paid ? ' · paid' : g.refunded ? ' · refunded' : ' · unpaid') : 'Not set',
-              <Pill key="s" tone={GST_STATUS[g.status][1]}>{GST_STATUS[g.status][0]}</Pill>,
+              <Pill key="s" tone={GST_STATUS[g.status]?.[1] ?? 'neutral'}>{GST_STATUS[g.status]?.[0] ?? g.status}</Pill>,
             ],
           }))}
         />
@@ -346,9 +488,14 @@ export function GstFilingDetail() {
   const [f, setF] = useState({ status: 'in_review', fee: '', filedRef: '', note: '' })
   const [busy, setBusy] = useState(false)
   const [refunding, setRefunding] = useState(false)
-  useLive('admin', { 'gst:update': (p) => p.number === id && reload() })
+  const [previewDoc, setPreviewDoc] = useState(null)
+  const syncedId = useRef('')
+  useLive('admin', { 'gst:update': (p) => p.number === id && reload(), reconnect: reload })
   useEffect(() => {
-    if (g) setF({ status: g.status === 'requested' ? 'in_review' : g.status, fee: g.fee ? String(g.fee.fee) : '', filedRef: g.filedRef ?? '', note: '' })
+    if (g && syncedId.current !== g.id) {
+      syncedId.current = g.id
+      setF({ status: g.status === 'requested' ? 'in_review' : g.status, fee: g.fee ? String(g.fee.fee) : '', filedRef: g.filedRef ?? '', note: '' })
+    }
   }, [g])
   if (error) return <LoadError error={error} onRetry={reload} />
   if (loading && !g) return <PageLoader />
@@ -357,6 +504,7 @@ export function GstFilingDetail() {
     try {
       const body = { status: f.status, ...(f.note.trim() ? { note: f.note.trim() } : {}), ...(f.filedRef.trim() && f.status === 'filed' ? { filedRef: f.filedRef.trim() } : {}), ...(!g.paid && f.fee !== '' && Number(f.fee) !== g.fee?.fee ? { fee: Number(f.fee) } : {}) }
       await adminApi('/admin/gst-filings/' + id + '/update', { method: 'POST', body })
+      syncedId.current = ''
       toast('Updated. The client is notified.', 'green')
       reload()
     } catch (e) {
@@ -382,12 +530,17 @@ export function GstFilingDetail() {
             {g.docs.length ? (
               <div className="flex flex-wrap gap-3">
                 {g.docs.map((d) => (
-                  <SecureImage key={d.id} load={adminFileUrl} path={'/admin/gst-filings/' + g.id + '/documents/' + d.id} alt={d.name || 'Document'} className="size-28 rounded-lg object-cover border border-line" onClick={async () => window.open(await adminFileUrl('/admin/gst-filings/' + g.id + '/documents/' + d.id), '_blank')} />
+                  <button key={d.id} type="button" onClick={() => setPreviewDoc(d)} className="rounded-lg overflow-hidden border border-line hover:border-ink focus:outline-none">
+                    <SecureImage load={adminFileUrl} path={'/admin/gst-filings/' + g.id + '/documents/' + d.id} alt={d.name || 'Document'} className="size-28 object-cover" />
+                  </button>
                 ))}
               </div>
             ) : (
               <p className="text-[13px] text-muted">No documents yet. Ask for them by setting "Documents needed".</p>
             )}
+            <Modal open={!!previewDoc} wide onClose={() => setPreviewDoc(null)} title={previewDoc?.name || 'GST document'}>
+              {previewDoc ? <SecureImage load={adminFileUrl} path={'/admin/gst-filings/' + g.id + '/documents/' + previewDoc.id} alt={previewDoc.name || 'Document'} className="max-h-[75vh] w-auto mx-auto rounded-lg object-contain" /> : null}
+            </Modal>
           </Card>
           <Card className="p-5">
             <p className="font-bold mb-3">History</p>
@@ -401,7 +554,7 @@ export function GstFilingDetail() {
         <div className="flex flex-col gap-4">
           <Card className="p-4 flex flex-col gap-3">
             <p className="text-[12px] font-semibold text-muted">Status</p>
-            <Pill tone={GST_STATUS[g.status][1]}>{GST_STATUS[g.status][0]}</Pill>
+            <Pill tone={GST_STATUS[g.status]?.[1] ?? 'neutral'}>{GST_STATUS[g.status]?.[0] ?? g.status}</Pill>
             {g.fee ? <BillRow label={'Fee + GST ' + g.fee.gstPercent + '%'} value={inr(g.fee.total) + (g.paid ? ' · paid' : g.refunded ? ' · refunded' : ' · unpaid')} /> : null}
             {g.filedRef ? <BillRow label="ARN" value={g.filedRef} /> : null}
           </Card>
@@ -439,20 +592,24 @@ export function GstFilingDetail() {
 
 export function Reports() {
   const toast = useToast()
-  const today = new Date()
-  const localDay = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
-  const [from, setFrom] = useState(localDay(new Date(today.getFullYear(), today.getMonth() - 11, 1)))
-  const [to, setTo] = useState(localDay(today))
+  const istNow = new Date(Date.now() + 19800000)
+  const istDay = (d) => d.toISOString().slice(0, 10)
+  const [from, setFrom] = useState(istDay(new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth() - 11, 1))))
+  const [to, setTo] = useState(istDay(istNow))
   const [tab, setTab] = useState('summary')
-  const q = '?from=' + from + '&to=' + to
-  const { data, error, loading, reload } = useAdminData(tab === 'summary' ? '/admin/reports/summary' + q : '/admin/referrals')
-  const dl = (kind) => adminDownload('/admin/reports/' + kind + '.csv' + q, 'vakeel-bhai-' + kind + '-' + from + '-to-' + to + '.csv').catch((e) => toast(errText(e), 'red'))
+  const [refPage, setRefPage] = useState(1)
+  const validRange = /^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to)
+  const safeFrom = validRange ? from : istDay(new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth() - 11, 1)))
+  const safeTo = validRange ? to : istDay(istNow)
+  const q = '?from=' + safeFrom + '&to=' + safeTo
+  const { data, meta, error, loading, reload } = useAdminData(tab === 'summary' ? '/admin/reports/summary' + q : '/admin/referrals?limit=25&page=' + refPage)
+  const dl = (kind) => adminDownload('/admin/reports/' + kind + '.csv' + q, 'vakeel-bhai-' + kind + '-' + safeFrom + '-to-' + safeTo + '.csv').catch((e) => toast(errText(e), 'red'))
   return (
     <div className="flex flex-col gap-5">
       <PageHead title="Reports" sub="Earnings, commission, GST and memberships by month (India time). CSV files open in Excel." />
       <div className="flex flex-wrap items-end gap-3">
         <Chip active={tab === 'summary'} onClick={() => setTab('summary')}>Monthly summary</Chip>
-        <Chip active={tab === 'referrals'} onClick={() => setTab('referrals')}>Referrals</Chip>
+        <Chip active={tab === 'referrals'} onClick={() => (setTab('referrals'), setRefPage(1))}>Referrals</Chip>
         {tab === 'summary' ? (
           <>
             <Field label="From" type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="ml-auto" />
@@ -470,8 +627,8 @@ export function Reports() {
         <Table
           head={['Month', 'Collected', 'Service fees', 'Commission', 'Memberships', 'e-Challan charges', 'GST filing', 'Discounts', 'Cashback + referral', 'GST total', 'Refunds']}
           empty="No payments in this period"
-          rowKey={(_r, i) => data.months[i].month}
-          rows={data.months.map((m) => ({
+          rowKey={(_r, i) => (data?.months?.[i]?.month ?? i)}
+          rows={(Array.isArray(data?.months) ? data.months : []).map((m) => ({
             cells: [
               <span key="m" className="font-bold">{m.month}</span>,
               inr(m.services.collected + m.memberships.collected + m.challans.collected + m.gstFiling.collected),
@@ -488,11 +645,15 @@ export function Reports() {
           }))}
         />
       ) : (
-        <Table
-          head={['Referrer', 'Friend', 'Joined with code', 'Reward']}
-          empty="No referrals yet"
-          rows={data.map((r) => ({ cells: [r.referrer, r.friend, when(r.at), r.rewarded ? inr(r.reward) : 'Waiting for first paid service'] }))}
-        />
+        <>
+          <Table
+            head={['Referrer', 'Friend', 'Joined with code', 'Reward']}
+            empty="No referrals yet"
+            rowKey={(r, i) => (r.at ?? '') + '-' + i}
+            rows={(Array.isArray(data) ? data : []).map((r) => ({ cells: [r.referrer, r.friend, when(r.at), r.rewarded ? inr(r.reward) : 'Waiting for first paid service'] }))}
+          />
+          <Pager meta={meta} page={refPage} setPage={setRefPage} />
+        </>
       )}
       <Note tone="neutral">GST total = GST on service fees, memberships, e-Challan charges and GST filing fees, plus GST on the commission kept from advocates. The CA must confirm the treatment before filing.</Note>
     </div>
@@ -511,18 +672,29 @@ export function ContentPage() {
   const [doc, setDoc] = useState({ title: '', text: '' })
   const [busy, setBusy] = useState(false)
   const [b, setB] = useState({ audience: 'clients', title: '', body: '' })
+  const syncedData = useRef(null)
+  const docCache = useRef({})
   useEffect(() => {
     if (!data) return
-    setFaqs(data.faqs)
-    if (tab !== 'faqs' && tab !== 'broadcast') setDoc({ title: data[tab].title, text: data[tab].body.join('\n\n') })
+    if (syncedData.current !== data) {
+      syncedData.current = data
+      setFaqs(data.faqs.map((x, idx) => ({ ...x, _k: idx + '-' + x.q.slice(0, 12) })))
+    }
+    if (tab !== 'faqs' && tab !== 'broadcast') {
+      setDoc(docCache.current[tab] ?? { title: data[tab].title, text: data[tab].body.join('\n\n') })
+    }
   }, [data, tab])
   if (error) return <LoadError error={error} onRetry={reload} />
   if (loading && !data) return <PageLoader />
   const ro = !isSuper
   const saveFaqs = async () => {
+    if (faqs.some((x) => x.q.trim().length < 5 || x.a.trim().length < 5)) {
+      toast('Each question and answer must be at least 5 characters', 'red')
+      return
+    }
     setBusy(true)
     try {
-      await adminApi('/admin/content/faqs', { method: 'PUT', body: { faqs: faqs.filter((x) => x.q.trim() && x.a.trim()) } })
+      await adminApi('/admin/content/faqs', { method: 'PUT', body: { faqs: faqs.map(({ q: fq, a, audience }) => ({ q: fq.trim(), a: a.trim(), audience })) } })
       toast('FAQs saved', 'green')
       reload()
     } catch (e) {
@@ -532,9 +704,16 @@ export function ContentPage() {
     }
   }
   const saveDoc = async () => {
+    const title = doc.title.trim()
+    const body = doc.text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
+    if (title.length < 3 || body.length === 0) {
+      toast('Enter a title (at least 3 chars) and at least one paragraph', 'red')
+      return
+    }
     setBusy(true)
     try {
-      await adminApi('/admin/content/' + tab, { method: 'PUT', body: { title: doc.title, body: doc.text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean) } })
+      await adminApi('/admin/content/' + tab, { method: 'PUT', body: { title, body } })
+      delete docCache.current[tab]
       toast('Saved', 'green')
       reload()
     } catch (e) {
@@ -560,27 +739,35 @@ export function ContentPage() {
     <div className="flex flex-col gap-5">
       <PageHead title="Content" sub="FAQs and legal pages shown in the app and on the website, and notifications to everyone." />
       <div className="flex flex-wrap gap-2">
-        {[['faqs', 'FAQs'], ['terms', 'Terms'], ['privacy', 'Privacy'], ['refund', 'Refund policy'], ['broadcast', 'Send a notification']].map(([k, l]) => (
-          <Chip key={k} active={tab === k} onClick={() => setTab(k)}>{l}</Chip>
-        ))}
+          {[['faqs', 'FAQs'], ['terms', 'Terms'], ['privacy', 'Privacy'], ['refund', 'Refund policy'], ['broadcast', 'Send a notification']].map(([k, l]) => (
+            <Chip
+              key={k}
+              active={tab === k}
+              onClick={() => {
+                if (tab !== 'faqs' && tab !== 'broadcast') docCache.current[tab] = doc
+                setTab(k)
+              }}>
+              {l}
+            </Chip>
+          ))}
       </div>
       {ro ? <Note tone="neutral">Only a super admin can change content or send notifications.</Note> : null}
       {tab === 'faqs' ? (
         <Card className="p-5 flex flex-col gap-4">
           {data.faqsDraft ? <Note tone="gold">These are the draft FAQs. Saving makes them yours.</Note> : null}
           {faqs.map((x, i) => (
-            <div key={i} className="grid gap-2 border-b border-line-soft pb-4">
+            <div key={x._k ?? i} className="grid gap-2 border-b border-line-soft pb-4">
               <div className="flex gap-2 items-end">
                 <Field className="flex-1" label={'Question ' + (i + 1)} value={x.q} disabled={ro} onChange={(e) => setFaqs(faqs.map((y, k) => (k === i ? { ...y, q: e.target.value } : y)))} maxLength={200} />
                 <Select label="Shown to" value={x.audience} disabled={ro} onChange={(e) => setFaqs(faqs.map((y, k) => (k === i ? { ...y, audience: e.target.value } : y)))} options={[{ value: 'all', label: 'Everyone' }, { value: 'client', label: 'Clients' }, { value: 'advocate', label: 'Advocates' }]} />
-                {!ro ? <button onClick={() => setFaqs(faqs.filter((_, k) => k !== i))} className="grid size-11 place-items-center rounded-lg hover:bg-page text-red mb-0.5" aria-label="Remove"><Trash2 className="size-4" /></button> : null}
+                {!ro ? <button type="button" onClick={() => setFaqs(faqs.filter((_, k) => k !== i))} className="grid size-11 place-items-center rounded-lg hover:bg-page text-red mb-0.5" aria-label="Remove"><Trash2 className="size-4" /></button> : null}
               </div>
               <Field as="textarea" label="Answer" value={x.a} disabled={ro} onChange={(e) => setFaqs(faqs.map((y, k) => (k === i ? { ...y, a: e.target.value } : y)))} maxLength={1500} />
             </div>
           ))}
           {!ro ? (
             <div className="flex gap-2">
-              <Button variant="line" icon={Plus} onClick={() => setFaqs([...faqs, { q: '', a: '', audience: 'all' }])}>Add question</Button>
+              <Button variant="line" icon={Plus} onClick={() => setFaqs([...faqs, { _k: 'new-' + Date.now() + '-' + faqs.length, q: '', a: '', audience: 'all' }])}>Add question</Button>
               <Button loading={busy} onClick={saveFaqs}>Save FAQs</Button>
             </div>
           ) : null}

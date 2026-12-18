@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { BackHandler, TextInput, View } from 'react-native';
 import { toast, confirm, choose } from '../components/feedback';
 import { Bike, Bus, Camera, Car, CircleCheck, Clock, MessageCircle, Plus, Receipt, Search, Trash2, Truck, Upload, Image as ImageIcon } from 'lucide-react-native';
 import T from '../components/T';
@@ -123,13 +123,37 @@ export function Challan({ navigation }: P) {
   const [tab, setTab] = useState<'pending' | 'orders'>('pending');
   const list = vehicles.data ?? [];
   const v = list.find(x => x.id === vid) ?? list[0];
+  const [orderPage, setOrderPage] = useState(1);
+  const [orderItems, setOrderItems] = useState<Order[]>([]);
   const challans = useApi<{ challans: ChallanRow[] }>(v && tab === 'pending' && !adding ? '/client/vehicles/' + v.id + '/challans' : null);
-  const orders = useApi<Order[]>(tab === 'orders' ? '/client/challans/orders' : null);
+  const orders = useApi<Order[]>(tab === 'orders' ? '/client/challans/orders?limit=25&page=' + orderPage : null);
+  useEffect(() => {
+    if (!orders.data) return;
+    setOrderItems(prev => (orderPage === 1 ? orders.data! : [...prev, ...orders.data!.filter(x => !prev.some(p => p.id === x.id))]));
+  }, [orders.data, orderPage]);
   const [sel, setSel] = useState<string[]>([]);
   const [paying, setPaying] = useState(false);
   const { pay, sheet } = usePay();
-  useLive({ 'challan:update': () => { challans.reload(); orders.reload(); } });
+  useLive({
+    'challan:update': () => {
+      challans.reload();
+      if (orderPage === 1) orders.reload();
+      else setOrderPage(1);
+    },
+    reconnect: () => {
+      vehicles.reload();
+      challans.reload();
+    },
+  });
   useEffect(() => setSel([]), [v?.id]);
+  useEffect(() => {
+    if (!adding || !list.length) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setAdding(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [adding, list.length]);
 
   const cfg = meta?.challan;
   const hours = cfg?.payWithinHours ?? 24;
@@ -177,7 +201,7 @@ export function Challan({ navigation }: P) {
 
   if (!list.length || adding)
     return (
-      <Screen navigation={navigation}>
+      <Screen onBack={() => (adding && list.length ? setAdding(false) : navigation.goBack())}>
         <Body>
           {!cfg?.lookup ? <Note tone="orange">e-Challan lookup is not connected yet. It starts once the e-Challan provider is set up.</Note> : null}
           <T size={13.5} color={colors.text2} lh={20} raw>
@@ -199,7 +223,7 @@ export function Challan({ navigation }: P) {
   const VIcon = ICON[v.type] ?? Car;
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <AppBar title="e-Challan" onBack={() => navigation.goBack()} right={<Tap onPress={() => setAdding(true)} hitSlop={8} style={{ paddingHorizontal: 8 }}><Plus size={22} color={colors.text} /></Tap>} />
+      <AppBar title="e-Challan" onBack={() => navigation.goBack()} right={<Tap accessibilityLabel={tr('Add vehicle')} onPress={() => setAdding(true)} hitSlop={8} style={{ paddingHorizontal: 8 }}><Plus size={22} color={colors.text} /></Tap>} />
       <View style={{ backgroundColor: colors.white, paddingHorizontal: 16, paddingTop: 12 }}>
         <View style={{ backgroundColor: colors.ink, borderRadius: 14, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           <View style={{ width: 44, height: 44, borderRadius: 10, backgroundColor: colors.ink2, alignItems: 'center', justifyContent: 'center' }}>
@@ -216,7 +240,7 @@ export function Challan({ navigation }: P) {
             </T>
           </View>
           {list.length > 1 ? (
-            <Tap onPress={() => setVid(list[(list.indexOf(v) + 1) % list.length].id)} style={{ height: 36, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.inkBorder, justifyContent: 'center' }}>
+            <Tap accessibilityLabel={tr('Switch vehicle')} onPress={() => setVid(list[(list.indexOf(v) + 1) % list.length].id)} style={{ height: 36, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.inkBorder, justifyContent: 'center' }}>
               <T w="semibold" size={12} color={colors.white}>
                 Change
               </T>
@@ -277,34 +301,45 @@ export function Challan({ navigation }: P) {
                     ) : c.court ? (
                       <Pill label="Sent to court" tone="red" dot={false} />
                     ) : null}
+                    {c.order ? (
+                      <T size={12} w="semibold" color={colors.goldText}>
+                        View receipt ›
+                      </T>
+                    ) : null}
                   </View>
                 </Tap>
               );
             })
           )
-        ) : orders.error ? (
+        ) : orders.error && orderItems.length === 0 ? (
           <LoadError error={orders.error} onRetry={orders.reload} />
-        ) : !orders.data ? (
+        ) : !orders.data && orderItems.length === 0 ? (
           <Loading />
-        ) : orders.data.length === 0 ? (
+        ) : orderItems.length === 0 ? (
           <EmptyState icon={Receipt} title="No challan payments yet" />
         ) : (
-          orders.data.map(o => (
-            <Card key={o.id} onPress={() => navigation.navigate('ChallanReceipt', { id: o.id })} style={{ gap: 6 }}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                <T w="bold" size={14} raw>
-                  {o.vehicle.number + ' · ' + o.items.length + ' ' + tr(o.items.length === 1 ? 'challan' : 'challans')}
+          <>
+            {orderItems.map(o => (
+              <Card key={o.id} onPress={() => navigation.navigate('ChallanReceipt', { id: o.id })} style={{ gap: 6 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                  <T w="bold" size={14} raw>
+                    {o.vehicle.number + ' · ' + o.items.length + ' ' + tr(o.items.length === 1 ? 'challan' : 'challans')}
+                  </T>
+                  <T w="bold" size={14} raw>
+                    {inr(o.amounts.total)}
+                  </T>
+                </View>
+                <T size={12} color={colors.muted} raw>
+                  {o.id + ' · ' + tr('paid') + ' ' + when(o.paidAt)}
                 </T>
-                <T w="bold" size={14} raw>
-                  {inr(o.amounts.total)}
-                </T>
-              </View>
-              <T size={12} color={colors.muted} raw>
-                {o.id + ' · ' + tr('paid') + ' ' + when(o.paidAt)}
-              </T>
-              {ORDER_PILL[o.status] ? <Pill label={ORDER_PILL[o.status].label} tone={ORDER_PILL[o.status].tone} /> : null}
-            </Card>
-          ))
+                {ORDER_PILL[o.status] ? <Pill label={ORDER_PILL[o.status].label} tone={ORDER_PILL[o.status].tone} /> : null}
+              </Card>
+            ))}
+            {orders.error && orderItems.length > 0 ? <Note tone="orange">{orders.error}</Note> : null}
+            {orders.meta && orderPage < orders.meta.pages ? (
+              <Button title="Load more" small variant="line" loading={orders.loading} onPress={() => setOrderPage(p => p + 1)} />
+            ) : null}
+          </>
         )}
         {tab === 'pending' ? (
           <Tap onPress={remove} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'center', marginTop: 8 }}>
@@ -350,10 +385,10 @@ export function Challan({ navigation }: P) {
   );
 }
 
-function Screen({ navigation, children }: { navigation: any; children: React.ReactNode }) {
+function Screen({ navigation, onBack, children }: { navigation?: any; onBack?: () => void; children: React.ReactNode }) {
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <AppBar title="e-Challan" onBack={() => navigation.goBack()} />
+      <AppBar title="e-Challan" onBack={onBack ?? (() => navigation?.goBack())} />
       {children}
     </View>
   );
@@ -364,28 +399,43 @@ export function ChallanReceipt({ navigation, route }: P) {
   useLang();
   const id = route.params?.id;
   const { data: o, error, reload } = useApi<Order>('/client/challans/orders/' + id);
-  useLive({ 'challan:update': p => p.number === id && reload() });
+  useLive({ 'challan:update': p => p.number === id && reload(), reconnect: reload });
   if (error) return <Screen navigation={navigation}><LoadError error={error} onRetry={reload} /></Screen>;
   if (!o) return <Screen navigation={navigation}><Loading /></Screen>;
-  const steps = [
-    { title: 'Payment received', sub: when(o.paidAt), state: 'done' as const },
-    {
-      title: o.status === 'refunded' ? 'Could not be paid to the department' : 'Paying the traffic department',
-      sub: o.status === 'processing' ? tr('Within {h} hours · by {t}', { h: o.payWithinHours, t: when(o.dueBy) }) : o.status === 'completed' ? tr('Paid') + ' ' + when(o.completedAt) : o.note ?? '',
-      state: (o.status === 'processing' ? 'now' : 'done') as 'now' | 'done',
-    },
-    o.status === 'refunded'
-      ? { title: 'Refunded in full', sub: tr('Back to your original payment method. It can take 5 to 7 working days to show.'), state: 'done' as const }
-      : { title: 'Challan cleared', sub: o.departmentRef ? tr('Department receipt no.') + ' ' + o.departmentRef : tr('You get the department receipt here'), state: (o.status === 'completed' ? 'done' : 'todo') as 'done' | 'todo' },
-  ];
+  const paid = !['awaiting_payment', 'cancelled'].includes(o.status);
+  const steps = paid
+    ? [
+        { title: 'Payment received', sub: when(o.paidAt), state: 'done' as const },
+        {
+          title: o.status === 'refunded' ? 'Could not be paid to the department' : 'Paying the traffic department',
+          sub: o.status === 'processing' ? tr('Within {h} hours · by {t}', { h: o.payWithinHours, t: when(o.dueBy) }) : o.status === 'completed' ? tr('Paid') + ' ' + when(o.completedAt) : o.note ?? '',
+          state: (o.status === 'processing' ? 'now' : 'done') as 'now' | 'done',
+        },
+        o.status === 'refunded'
+          ? { title: 'Refunded in full', sub: tr('Back to your original payment method. It can take 5 to 7 working days to show.'), state: 'done' as const }
+          : { title: 'Challan cleared', sub: o.departmentRef ? tr('Department receipt no.') + ' ' + o.departmentRef : tr('You get the department receipt here'), state: (o.status === 'completed' ? 'done' : 'todo') as 'done' | 'todo' },
+      ]
+    : [{ title: o.status === 'cancelled' ? 'Payment cancelled' : 'Awaiting payment', sub: o.note || (o.status === 'cancelled' ? tr('This order was not completed.') : tr('Complete payment to process your challan.')), state: 'now' as const }];
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="e-Challan receipt" sub={o.id} onBack={() => navigation.goBack()} />
       <Body>
         <Card style={{ alignItems: 'center', gap: 8, paddingVertical: 22 }}>
-          <CircleCheck size={48} color={o.status === 'refunded' ? colors.orange : colors.green} />
+          {!paid ? (
+            <Clock size={48} color={o.status === 'cancelled' ? colors.muted : colors.orange} />
+          ) : (
+            <CircleCheck size={48} color={o.status === 'refunded' ? colors.orange : colors.green} />
+          )}
           <T w="bold" size={18}>
-            {o.status === 'completed' ? 'Challan paid' : o.status === 'refunded' ? 'Refunded' : 'Payment successful'}
+            {o.status === 'completed'
+              ? 'Challan paid'
+              : o.status === 'refunded'
+                ? 'Refunded'
+                : o.status === 'cancelled'
+                  ? 'Payment cancelled'
+                  : o.status === 'awaiting_payment'
+                    ? 'Awaiting payment'
+                    : 'Payment successful'}
           </T>
           <T w="extrabold" size={28} raw>
             {inr(o.amounts.total)}
@@ -423,7 +473,14 @@ export function ChallanReceipt({ navigation, route }: P) {
         </Tap>
       </Body>
       <BottomBar>
-        <Button title="Done" onPress={() => navigation.popTo('Challan')} />
+        <Button
+          title="Done"
+          onPress={() => {
+            if (navigation.getState?.()?.routes?.some((r: any) => r.name === 'Challan')) navigation.popTo('Challan');
+            else if (navigation.canGoBack()) navigation.goBack();
+            else navigation.navigate('ClientTabs');
+          }}
+        />
       </BottomBar>
     </View>
   );
@@ -468,10 +525,27 @@ function GstShell({ navigation, children }: { navigation: any; children: React.R
 export function GstFiling({ navigation }: P) {
   const { meta } = useApp();
   useLang();
-  const list = useApi<Gst[]>('/client/gst-filings');
-  useLive({ 'gst:update': list.reload });
-  const types: string[] = meta?.gstReturnTypes ?? ['GSTR-1', 'GSTR-3B', 'GSTR-9 (annual)', 'New GST registration'];
-  const [type, setType] = useState('GSTR-3B');
+  const [page, setPage] = useState(1);
+  const [gstItems, setGstItems] = useState<Gst[]>([]);
+  const list = useApi<Gst[]>('/client/gst-filings?limit=20&page=' + page);
+  useEffect(() => {
+    if (!list.data) return;
+    setGstItems(prev => (page === 1 ? list.data! : [...prev, ...list.data!.filter(x => !prev.some(p => p.id === x.id))]));
+  }, [list.data, page]);
+  useLive({
+    'gst:update': () => {
+      if (page === 1) list.reload();
+      else setPage(1);
+    },
+  });
+  const types: string[] = useMemo(
+    () => (meta?.gstReturnTypes?.length ? meta.gstReturnTypes : ['GSTR-1', 'GSTR-3B', 'GSTR-9 (annual)', 'New GST registration']),
+    [meta?.gstReturnTypes],
+  );
+  const [type, setType] = useState(() => (types.includes('GSTR-3B') ? 'GSTR-3B' : types[0]));
+  useEffect(() => {
+    if (types.length && !types.includes(type)) setType(types[0]);
+  }, [types, type]);
   const [gstin, setGstin] = useState('');
   const [business, setBusiness] = useState('');
   const [period, setPeriod] = useState('');
@@ -482,7 +556,7 @@ export function GstFiling({ navigation }: P) {
   const submit = async () => {
     setBusy(true);
     try {
-      const g = (await api('/client/gst-filings', { method: 'POST', body: { returnType: type, gstin: isReg ? '' : gstin, businessName: business.trim(), period: isReg ? '' : period.trim(), note: note.trim() } })).data;
+      const g = (await api('/client/gst-filings', { method: 'POST', body: { returnType: type, gstin: isReg ? '' : gstin, businessName: isReg ? business.trim() : '', period: isReg ? '' : period.trim(), note: note.trim() } })).data;
       setGstin('');
       setPeriod('');
       setNote('');
@@ -506,25 +580,29 @@ export function GstFiling({ navigation }: P) {
             Share your GSTIN and documents. Our team files your returns and you track every step here. The service fee is shown before we start.
           </T>
         </View>
-        {list.data?.length ? (
+        {gstItems.length ? (
           <View style={{ gap: 10 }}>
             <T w="bold" size={16}>
               Your requests
             </T>
-            {list.data.map(g => (
+            {gstItems.map(g => (
               <Card key={g.id} onPress={() => navigation.navigate('GstDetail', { id: g.id })} style={{ gap: 6 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                   <T w="bold" size={14} raw>
                     {g.id + ' · ' + g.returnType}
                   </T>
-                  <Pill label={GST_PILL[g.status].label} tone={GST_PILL[g.status].tone} />
+                  <Pill label={(GST_PILL[g.status] ?? { label: g.status, tone: 'neutral' as const }).label} tone={(GST_PILL[g.status] ?? { label: g.status, tone: 'neutral' as const }).tone} />
                 </View>
                 <T size={12.5} color={colors.muted} raw>
-                  {(g.gstin || g.businessName) + (g.period ? ' · ' + g.period : '') + ' · ' + dateShort(ts(g.createdAt))}
+                  {[g.gstin || g.businessName, g.period, dateShort(ts(g.createdAt))].filter(Boolean).join(' · ')}
                 </T>
                 {g.fee && !g.paid && g.status !== 'closed' ? <Pill label={tr('Pay') + ' ' + inr(g.fee.total)} tone="gold" dot={false} /> : null}
               </Card>
             ))}
+            {list.error && gstItems.length > 0 ? <Note tone="orange">{list.error}</Note> : null}
+            {list.meta && page < list.meta.pages ? (
+              <Button title="Load more" small variant="line" loading={list.loading} onPress={() => setPage(p => p + 1)} />
+            ) : null}
           </View>
         ) : null}
         <T w="bold" size={16}>
@@ -560,20 +638,21 @@ export function GstDetail({ navigation, route }: P) {
   const id: string = route.params?.id;
   const { data: g, error, reload } = useApi<Gst>('/client/gst-filings/' + id);
   const { pay, sheet } = usePay();
-  const [busy, setBusy] = useState(false);
-  useLive({ 'gst:update': p => p.number === id && reload() });
+  const [uploading, setUploading] = useState(false);
+  const [paying, setPaying] = useState(false);
+  useLive({ 'gst:update': p => p.number === id && reload(), reconnect: reload });
   if (error) return <GstShell navigation={navigation}><LoadError error={error} onRetry={reload} /></GstShell>;
   if (!g) return <GstShell navigation={navigation}><Loading /></GstShell>;
   const upload = async (uri: string | null) => {
     if (!uri) return;
-    setBusy(true);
+    setUploading(true);
     try {
       await api('/client/gst-filings/' + id + '/documents', { method: 'POST', form: photoForm(uri) });
       reload();
     } catch (e) {
       toast.error(tr('Not uploaded'), errText(e));
     } finally {
-      setBusy(false);
+      setUploading(false);
     }
   };
   const add = () =>
@@ -581,7 +660,7 @@ export function GstDetail({ navigation, route }: P) {
       if (pick) upload(pick === 'camera' ? await takePhoto() : await choosePhoto());
     });
   const payFee = async () => {
-    setBusy(true);
+    setPaying(true);
     try {
       const co = (await api('/client/gst-filings/' + id + '/checkout', { method: 'POST' })).data;
       await pay(co);
@@ -590,7 +669,7 @@ export function GstDetail({ navigation, route }: P) {
     } catch (e: any) {
       if (e?.code !== 'CANCELLED') toast.error(tr('Payment not completed'), errText(e));
     } finally {
-      setBusy(false);
+      setPaying(false);
     }
   };
   const closed = g.status === 'closed';
@@ -599,7 +678,7 @@ export function GstDetail({ navigation, route }: P) {
   const open = !filed && !closed;
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <AppBar title={g.id + ' · ' + g.returnType} sub={(g.gstin || g.businessName) + (g.period ? ' · ' + g.period : '')} onBack={() => navigation.goBack()} right={<Pill label={GST_PILL[g.status].label} tone={GST_PILL[g.status].tone} />} />
+      <AppBar title={g.id + ' · ' + g.returnType} sub={(g.gstin || g.businessName) + (g.period ? ' · ' + g.period : '')} onBack={() => navigation.goBack()} right={<Pill label={(GST_PILL[g.status] ?? { label: g.status, tone: 'neutral' as const }).label} tone={(GST_PILL[g.status] ?? { label: g.status, tone: 'neutral' as const }).tone} />} />
       <Body>
         {g.status === 'documents_needed' ? <Note tone="orange">Our team needs more documents. Add them below or check the chat.</Note> : null}
         {g.fee && !g.paid && g.status !== 'closed' ? (
@@ -611,7 +690,7 @@ export function GstDetail({ navigation, route }: P) {
             <BillRow label={tr('GST') + ' ' + g.fee.gstPercent + '%'} value={inr(g.fee.gst)} raw />
             <Divider />
             <BillRow label="To pay" value={inr(g.fee.total)} strong />
-            <Button title={tr('Pay') + ' ' + inr(g.fee.total)} loading={busy} onPress={payFee} />
+            <Button title={tr('Pay') + ' ' + inr(g.fee.total)} loading={paying} onPress={payFee} />
           </Card>
         ) : null}
         {g.filedRef ? <Note>{tr('Filed. Acknowledgement number (ARN):') + ' ' + g.filedRef}</Note> : null}
@@ -630,12 +709,12 @@ export function GstDetail({ navigation, route }: P) {
             <T w="bold" size={14} raw>
               {tr('Documents') + ' (' + g.docs.length + ')'}
             </T>
-            {open ? <Button title="Add photo" icon={Upload} small variant="line" loading={busy} onPress={add} /> : null}
+            {open ? <Button title="Add photo" icon={Upload} small variant="line" loading={uploading} onPress={add} /> : null}
           </View>
           {g.docs.length ? (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
               {g.docs.map(d => (
-                <SecureImage key={d.id} path={'/client/gst-filings/' + id + '/documents/' + d.id} fallback="image" style={{ width: 76, height: 76, borderRadius: 10 }} />
+                <SecureImage key={d.id} path={'/client/gst-filings/' + id + '/documents/' + d.id} fallback="image" previewable style={{ width: 76, height: 76, borderRadius: 10 }} />
               ))}
             </View>
           ) : (

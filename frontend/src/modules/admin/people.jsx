@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, CircleCheck, Pencil, Plus, RotateCw, Search, ZoomIn, ZoomOut } from 'lucide-react'
 import { Button, Card, Chip, Drawer, Field, Modal, Note, PageLoader, Pill, Select, Table, Toggle, cx, useToast } from '@/components/ui'
@@ -53,10 +53,19 @@ function Pager({ meta, page, setPage }) {
 
 function SearchBox({ value, onChange, placeholder, maxLength = 60 }) {
   const [v, setV] = useState(value)
+  const onChangeRef = useRef(onChange)
   useEffect(() => {
-    const t = setTimeout(() => v !== value && onChange(v), 350)
+    onChangeRef.current = onChange
+  }, [onChange])
+  useEffect(() => {
+    setV(value)
+  }, [value])
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (v !== value) onChangeRef.current(v)
+    }, 350)
     return () => clearTimeout(t)
-  }, [v, value, onChange])
+  }, [v, value])
   return (
     <label className="flex items-center gap-2 h-11 px-3 rounded-xl border border-line-strong bg-white w-full sm:w-72 focus-within:border-ink">
       <Search className="size-4 text-muted" />
@@ -90,7 +99,7 @@ function BlockModal({ target, kind, onClose, onDone }) {
   return (
     <Modal
       open
-      onClose={onClose}
+      onClose={() => !busy && onClose()}
       title={(blocking ? 'Block ' : 'Unblock ') + (target.name || '+91 ' + phonePretty(target.phone))}
       footer={
         <Button variant={blocking ? 'danger' : 'gold'} onClick={go} loading={busy} disabled={blocking && reason.trim().length < 3}>
@@ -161,7 +170,7 @@ export function Advocates() {
               </div>,
               a.district || '—',
               <span key="p" className="text-[13px]">{a.practice.map(catName).join(', ') || '—'}</span>,
-              a.status === 'blocked' ? <Pill tone="red">Blocked</Pill> : <Pill tone={VERIF[a.verification].tone}>{VERIF[a.verification].label}</Pill>,
+              a.status === 'blocked' ? <Pill tone="red">Blocked</Pill> : <Pill tone={VERIF[a.verification]?.tone ?? 'neutral'}>{VERIF[a.verification]?.label ?? a.verification}</Pill>,
               status === 'pending' && a.submittedAt ? ago(new Date(a.submittedAt).getTime()) : dateShort(new Date(a.joinedAt).getTime()),
             ],
           }))}
@@ -199,7 +208,10 @@ export function AdvocateDetail() {
       reload()
     } catch (e) {
       toast(errText(e), 'red')
-      if (e.code === 'NOT_PENDING') reload()
+      if (e.code === 'NOT_PENDING') {
+        setMode(null)
+        reload()
+      }
     } finally {
       setBusy(false)
     }
@@ -218,14 +230,20 @@ export function AdvocateDetail() {
         <ArrowLeft className="size-4" /> Advocates
       </Link>
       <div className="flex flex-wrap items-center gap-4">
-        {d.profile.hasPhoto ? <SecureImage load={adminFileUrl} path={'/admin/advocates/' + id + '/photo'} alt="Photo" className="size-20 rounded-full object-cover ring-2 ring-gold cursor-zoom-in" onClick={() => setViewer({ path: '/admin/advocates/' + id + '/photo', title: 'Profile photo' })} /> : <span className="size-20 rounded-full bg-surface-2" />}
+        {d.profile.hasPhoto ? (
+          <button type="button" onClick={() => setViewer({ path: '/admin/advocates/' + id + '/photo', title: 'Profile photo' })} className="rounded-full focus-visible:outline-gold" aria-label="Open profile photo">
+            <SecureImage load={adminFileUrl} path={'/admin/advocates/' + id + '/photo'} alt="Photo" className="size-20 rounded-full object-cover ring-2 ring-gold cursor-zoom-in" />
+          </button>
+        ) : (
+          <span className="size-20 rounded-full bg-surface-2" />
+        )}
         <div className="flex-1 min-w-0">
           <h1 className="text-[22px] font-bold">{d.user.name || 'No name yet'}</h1>
           <p className="text-[13.5px] text-muted">
             +91 {phonePretty(d.user.phone)} · {d.user.email || 'no email'} · joined {dateShort(new Date(d.user.createdAt).getTime())}
           </p>
           <div className="flex gap-2 mt-1.5">
-            <Pill tone={VERIF[v.status].tone}>{VERIF[v.status].label}</Pill>
+            <Pill tone={VERIF[v.status]?.tone ?? 'neutral'}>{VERIF[v.status]?.label ?? v.status}</Pill>
             {d.user.status === 'blocked' ? <Pill tone="red">Blocked</Pill> : null}
           </div>
         </div>
@@ -265,8 +283,8 @@ export function AdvocateDetail() {
                   </button>
                 )}
                 <p className="text-[12.5px] font-bold leading-tight">{doc.title}</p>
-                <Pill tone={DOC_STATUS[doc.status][0]} className="self-start">
-                  {DOC_STATUS[doc.status][1]}
+                <Pill tone={DOC_STATUS[doc.status]?.[0] ?? 'neutral'} className="self-start">
+                  {DOC_STATUS[doc.status]?.[1] ?? doc.status}
                   {doc.version > 1 ? ' · v' + doc.version : ''}
                 </Pill>
                 {doc.note ? <p className="text-[12px] text-orange">{doc.note}</p> : null}
@@ -343,11 +361,18 @@ export function AdvocateDetail() {
 function MembershipBox({ advocateId, membership: m, onDone }) {
   const { isSuper } = useAdmin()
   const toast = useToast()
-  const plans = useAdminData('/admin/plans').data ?? []
+  const plansQuery = useAdminData('/admin/plans')
+  const plans = plansQuery.data ?? []
   const [open, setOpen] = useState(false)
   const [planId, setPlanId] = useState('')
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!open) {
+      setPlanId('')
+      setReason('')
+    }
+  }, [open])
   const grant = async () => {
     setBusy(true)
     try {
@@ -362,7 +387,7 @@ function MembershipBox({ advocateId, membership: m, onDone }) {
       setBusy(false)
     }
   }
-  const chosen = planId || plans[0]?.id || ''
+  const chosen = planId || plans.find((p) => p.active)?.id || plans[0]?.id || ''
   return (
     <Card className="p-5 flex flex-wrap items-center gap-3">
       <div className="flex-1 min-w-[220px]">
@@ -382,10 +407,14 @@ function MembershipBox({ advocateId, membership: m, onDone }) {
           {m?.active ? 'Extend' : 'Grant membership'}
         </Button>
       ) : null}
-      {isSuper && !plans.length ? <p className="w-full text-[12px] text-muted">Create a plan under Membership plans first.</p> : null}
+      {isSuper && plansQuery.error ? (
+        <p className="w-full text-[12px] text-orange">Could not load plans ({plansQuery.error}).</p>
+      ) : isSuper && !plansQuery.loading && !plans.length ? (
+        <p className="w-full text-[12px] text-muted">Create a plan under Membership plans first.</p>
+      ) : null}
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={() => !busy && setOpen(false)}
         title={m?.active ? 'Extend membership' : 'Grant membership'}
         footer={
           <Button onClick={() => grant()} loading={busy} disabled={!chosen || reason.trim().length < 5}>
@@ -397,7 +426,7 @@ function MembershipBox({ advocateId, membership: m, onDone }) {
           label="Plan"
           value={chosen}
           onChange={(e) => setPlanId(e.target.value)}
-          options={plans.map((p) => ({ value: p.id, label: p.name + ' · ' + p.durationMonths + ' ' + (p.durationMonths === 1 ? 'month' : 'months') }))}
+          options={plans.map((p) => ({ value: p.id, label: p.name + ' · ' + p.durationMonths + ' ' + (p.durationMonths === 1 ? 'month' : 'months') + (p.active ? '' : ' (hidden)') }))}
         />
         <Field label="Reason (kept in the audit log)" as="textarea" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="e.g. Pilot advocate before online payments go live" />
       </Modal>
@@ -424,8 +453,8 @@ function DocViewer({ view, onClose }) {
         </Button>
         <span className="ml-auto self-center text-[12px] text-muted">{Math.round(zoom * 100)}%</span>
       </div>
-      <div className="overflow-auto thin-scroll bg-ink rounded-xl h-[60vh] grid place-items-center">
-        <SecureImage load={adminFileUrl} path={view.path} version={view.version} alt={view.title} className="max-w-none transition-transform" style={{ transform: 'scale(' + zoom + ') rotate(' + rot + 'deg)', maxHeight: '58vh' }} />
+      <div className="overflow-auto thin-scroll bg-ink rounded-xl h-[60vh] flex p-4">
+        <SecureImage load={adminFileUrl} path={view.path} version={view.version} alt={view.title} className="m-auto max-w-none transition-transform" style={{ transform: 'scale(' + zoom + ') rotate(' + rot + 'deg)', maxHeight: '56vh' }} />
       </div>
     </Modal>
   )
@@ -441,7 +470,7 @@ function RetakeDrawer({ open, docs, busy, onClose, onSubmit }) {
   return (
     <Drawer
       open
-      onClose={onClose}
+      onClose={() => !busy && onClose()}
       title="Ask for retakes"
       footer={
         <Button className="flex-1" onClick={() => onSubmit(Object.fromEntries(chosen.map(([k, n]) => [k, n.trim()])))} loading={busy} disabled={!valid}>
@@ -471,7 +500,7 @@ function RejectModal({ open, busy, onClose, onSubmit }) {
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={() => !busy && onClose()}
       title="Reject verification"
       footer={
         <Button variant="danger" onClick={() => onSubmit(reason.trim())} loading={busy} disabled={reason.trim().length < 5}>
@@ -625,7 +654,7 @@ function PlanDrawer({ value, onClose, onSaved }) {
   const save = async () => {
     setBusy(true)
     setError('')
-    const body = { name: f.name, durationMonths: Number(f.durationMonths), price: f.price === '' ? null : Number(f.price), benefits: f.benefits.split('\n').map((s) => s.trim()).filter(Boolean), note: f.note, highlight: f.highlight, active: f.active }
+    const body = { name: f.name.trim(), durationMonths: Number(f.durationMonths), price: f.price === '' ? null : Number(f.price), benefits: f.benefits.split('\n').map((s) => s.trim()).filter(Boolean), note: f.note.trim(), highlight: f.highlight, active: f.active }
     try {
       onSaved((await adminApi(isNew ? '/admin/plans' : '/admin/plans/' + value.id, { method: isNew ? 'POST' : 'PATCH', body })).data, isNew)
     } catch (e) {
@@ -634,13 +663,15 @@ function PlanDrawer({ value, onClose, onSaved }) {
       setBusy(false)
     }
   }
+  const months = Number(f.durationMonths)
+  const planValid = f.name.trim().length >= 2 && Number.isInteger(months) && months >= 1 && months <= 60
   return (
     <Drawer
       open
-      onClose={onClose}
+      onClose={() => !busy && onClose()}
       title={isNew ? 'Add plan' : 'Edit ' + value.name}
       footer={
-        <Button className="flex-1" onClick={save} loading={busy} disabled={!f.name || !f.durationMonths}>
+        <Button className="flex-1" onClick={save} loading={busy} disabled={!planValid}>
           {isNew ? 'Add plan' : 'Save'}
         </Button>
       }>

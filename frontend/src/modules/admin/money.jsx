@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Button, Card, Chip, Field, Modal, Note, PageLoader, Pill, Table, useToast } from '@/components/ui'
+import { Search } from 'lucide-react'
+import { Button, Card, Chip, Field, Modal, Note, PageLoader, Pill, Select, Table, useToast } from '@/components/ui'
 import { adminApi, errText } from '@/lib/api'
 import { inr } from '@/lib/money'
 import { ago, dateShort, time } from '@/lib/format'
@@ -74,7 +75,19 @@ export function Payments() {
 function PaymentList({ tab, page, setPage }) {
   const { isSuper } = useAdmin()
   const toast = useToast()
-  const q = tab === 'attention' ? '&attention=1' : tab ? '&status=' + tab : ''
+  const [purpose, setPurpose] = useState('')
+  const [search, setSearch] = useState('')
+  const [qStr, setQStr] = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (search !== qStr) {
+        setQStr(search)
+        setPage(1)
+      }
+    }, 300)
+    return () => clearTimeout(t)
+  }, [search, qStr, setPage])
+  const q = (tab === 'attention' ? '&attention=1' : tab ? '&status=' + tab : '') + (purpose ? '&purpose=' + purpose : '') + (qStr.trim() ? '&q=' + encodeURIComponent(qStr.trim()) : '')
   const { data, meta, error, loading, reload } = useAdminData('/admin/payments?limit=25&page=' + page + q)
   const [refund, setRefund] = useState(null)
   const [retrying, setRetrying] = useState('')
@@ -91,9 +104,28 @@ function PaymentList({ tab, page, setPage }) {
     }
   }
   if (error) return <LoadError error={error} onRetry={reload} />
-  if (loading && !data) return <PageLoader />
   return (
     <>
+      <div className="flex flex-wrap gap-2 items-center">
+        <Select
+          value={purpose}
+          onChange={(e) => (setPurpose(e.target.value), setPage(1))}
+          aria-label="Filter by payment purpose"
+          options={[
+            { value: '', label: 'All purposes' },
+            { value: 'service', label: 'Legal services' },
+            { value: 'membership', label: 'Memberships' },
+            { value: 'challan', label: 'e-Challans' },
+            { value: 'gst', label: 'GST filings' },
+          ]}
+        />
+        <label className="flex items-center gap-2 h-11 px-3 rounded-xl border border-line-strong bg-white w-full sm:w-64 focus-within:border-ink">
+          <Search className="size-4 text-muted" />
+          <input value={search} maxLength={30} onChange={(e) => setSearch(e.target.value)} placeholder="Payment or invoice no." className="flex-1 bg-transparent outline-none text-[14px]" aria-label="Search payments" />
+        </label>
+      </div>
+      {loading && !data ? <PageLoader /> : (
+      <>
       <Table
         head={['Payment', 'For', 'Who', 'Amount', 'GST', 'Commission', 'Status', '']}
         empty="No payments here"
@@ -104,7 +136,9 @@ function PaymentList({ tab, page, setPage }) {
               <p className="font-bold">{p.id}</p>
               <p className="text-[12px] text-muted">{when(p.paidAt ?? p.at)}</p>
             </div>,
-            p.purpose === 'service' ? (
+            p.purpose !== 'membership' && !p.request ? (
+              '—'
+            ) : p.purpose === 'service' ? (
               <Link key="r" to={'/admin/requests/' + p.request} className="font-semibold text-gold-text hover:underline">
                 {p.request}
               </Link>
@@ -117,9 +151,9 @@ function PaymentList({ tab, page, setPage }) {
                 e-Challan · {p.request}
               </Link>
             ) : (
-              'Membership · ' + p.plan
+              'Membership · ' + (p.plan || '—')
             ),
-            p.who + (p.role ? ' (' + p.role + ')' : ''),
+            (p.who || '—') + (p.role ? ' (' + p.role + ')' : ''),
             <span key="a" className="font-semibold">
               {inr(p.total + p.wallet)}
               {p.wallet ? <span className="block text-[11.5px] text-muted font-normal">{inr(p.wallet)} from wallet</span> : null}
@@ -133,17 +167,17 @@ function PaymentList({ tab, page, setPage }) {
             </span>,
             <span key="x" className="flex gap-2 justify-end">
               {p.invoiceNo ? (
-                <Button size="sm" variant="line" onClick={() => adminDownload('/admin/payments/' + p.id + '/invoice', 'invoice-' + p.invoiceNo.replaceAll('/', '-') + '.pdf')}>
+                <Button size="sm" variant="line" onClick={() => adminDownload('/admin/payments/' + p.id + '/invoice', 'invoice-' + p.invoiceNo.replaceAll('/', '-') + '.pdf').catch((e) => toast(errText(e), 'red'))}>
                   Invoice
                 </Button>
               ) : null}
               {p.status === 'refunded' && p.refund?.status === 'failed' && isSuper ? (
-                <Button size="sm" variant="line" loading={retrying === p.id} onClick={() => retryRefund(p)}>
+                <Button size="sm" variant="line" loading={retrying === p.id} disabled={!!retrying} onClick={() => retryRefund(p)}>
                   Retry refund
                 </Button>
               ) : null}
               {p.needsAttention && p.status !== 'refunded' && isSuper ? (
-                <Button size="sm" variant="danger" onClick={() => setRefund(p)}>
+                <Button size="sm" variant="danger" disabled={!!retrying} onClick={() => setRefund(p)}>
                   Refund
                 </Button>
               ) : null}
@@ -152,6 +186,8 @@ function PaymentList({ tab, page, setPage }) {
         }))}
       />
       <Pager meta={meta} page={page} setPage={setPage} />
+      </>
+      )}
       <ReasonModal
         open={!!refund}
         title={'Refund ' + (refund?.id ?? '')}
@@ -172,12 +208,22 @@ function PaymentList({ tab, page, setPage }) {
 const TX_LABEL = { spend: 'Wallet used', spend_release: 'Wallet returned', refund: 'Refund to wallet', hold: 'On hold', hold_release: 'Hold removed', earn: 'Earning credited', withdraw: 'Withdrawal', withdraw_reversal: 'Withdrawal returned', adjustment: 'Adjustment', referral: 'Referral', cashback: 'Cashback' }
 
 function Ledger({ page, setPage }) {
-  const { data, meta, error, loading, reload } = useAdminData('/admin/wallet-transactions?page=' + page)
+  const [type, setType] = useState('')
+  const { data, meta, error, loading, reload } = useAdminData('/admin/wallet-transactions?page=' + page + (type ? '&type=' + type : ''))
   if (error) return <LoadError error={error} onRetry={reload} />
-  if (loading && !data) return <PageLoader />
   return (
     <>
-      <Note tone="neutral">Every change to any wallet, newest first. Balances only ever change through these entries.</Note>
+      <div className="flex flex-wrap gap-3 items-center justify-between">
+        <Note tone="neutral" className="flex-1">Every change to any wallet, newest first. Balances only ever change through these entries.</Note>
+        <Select
+          value={type}
+          onChange={(e) => (setType(e.target.value), setPage(1))}
+          aria-label="Filter wallet entry type"
+          options={[{ value: '', label: 'All entry types' }, ...Object.entries(TX_LABEL).map(([value, label]) => ({ value, label }))]}
+        />
+      </div>
+      {loading && !data ? <PageLoader /> : (
+      <>
       <Table
         head={['When', 'Who', 'Entry', 'Balance change', 'Hold change', 'Details']}
         empty="No wallet entries yet"
@@ -185,7 +231,7 @@ function Ledger({ page, setPage }) {
         rows={data.map((t) => ({
           cells: [
             when(t.at),
-            t.who + ' (' + t.role + ')',
+            (t.who || '—') + (t.role ? ' (' + t.role + ')' : ''),
             <div key="e">
               <p className="font-semibold">{TX_LABEL[t.type] ?? t.type}</p>
               <p className="text-[12px] text-muted">{t.title}</p>
@@ -200,6 +246,8 @@ function Ledger({ page, setPage }) {
         }))}
       />
       <Pager meta={meta} page={page} setPage={setPage} />
+      </>
+      )}
     </>
   )
 }
@@ -212,23 +260,48 @@ export function Withdrawals() {
   const { isSuper } = useAdmin()
   const toast = useToast()
   const [status, setStatus] = useState('requested')
+  const [search, setSearch] = useState('')
+  const [q, setQ] = useState('')
   const [page, setPage] = useState(1)
-  const { data, meta, error, loading, reload } = useAdminData('/admin/withdrawals?page=' + page + (status ? '&status=' + status : ''))
   const [paying, setPaying] = useState(null)
   const [rejecting, setRejecting] = useState(null)
+  const [approving, setApproving] = useState('')
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (search !== q) {
+        setQ(search)
+        setPage(1)
+      }
+    }, 300)
+    return () => clearTimeout(t)
+  }, [search, q])
+  const { data, meta, error, loading, reload } = useAdminData('/admin/withdrawals?page=' + page + (status ? '&status=' + status : '') + (q.trim() ? '&q=' + encodeURIComponent(q.trim()) : ''))
   if (error) return <LoadError error={error} onRetry={reload} />
   const approve = async (w) => {
+    if (approving) return
+    setApproving(w.id)
     try {
       await adminApi('/admin/withdrawals/' + w.id + '/approve', { method: 'POST' })
       toast(w.id + ' approved. Transfer the money, then mark it paid.', 'green')
       reload()
     } catch (e) {
       toast(errText(e), 'red')
+    } finally {
+      setApproving('')
     }
   }
   return (
     <div className="flex flex-col gap-5">
-      <PageHead title="Withdrawals" sub="The amount already left the advocate's balance when they asked. Transfer it, then mark it paid with the bank reference. Rejecting returns it to their wallet." />
+      <PageHead
+        title="Withdrawals"
+        sub="The amount already left the advocate's balance when they asked. Transfer it, then mark it paid with the bank reference. Rejecting returns it to their wallet."
+        right={
+          <label className="flex items-center gap-2 h-11 px-3 rounded-xl border border-line-strong bg-white w-full sm:w-64 focus-within:border-ink">
+            <Search className="size-4 text-muted" />
+            <input value={search} maxLength={40} onChange={(e) => setSearch(e.target.value)} placeholder="WD no. or advocate" className="flex-1 bg-transparent outline-none text-[14px]" aria-label="Search withdrawals" />
+          </label>
+        }
+      />
       <div className="flex flex-wrap gap-2">
         {[
           ['requested', 'Requested'],
@@ -256,9 +329,13 @@ export function Withdrawals() {
                 <p className="font-bold">{w.id}</p>
                 <p className="text-[12px] text-muted">{ago(new Date(w.at).getTime())}</p>
               </div>,
-              <Link key="a" to={'/admin/advocates/' + w.advocateId} className="font-semibold text-gold-text hover:underline">
-                Adv. {w.advocate}
-              </Link>,
+              w.advocate ? (
+                <Link key="a" to={'/admin/advocates/' + w.advocateId} className="font-semibold text-gold-text hover:underline">
+                  Adv. {w.advocate}
+                </Link>
+              ) : (
+                '—'
+              ),
               <span key="m" className="font-bold">
                 {inr(w.amount)}
               </span>,
@@ -271,14 +348,14 @@ export function Withdrawals() {
               isSuper && ['requested', 'approved'].includes(w.status) ? (
                 <div key="x" className="flex gap-2 justify-end">
                   {w.status === 'requested' ? (
-                    <Button size="sm" variant="line" onClick={() => approve(w)}>
+                    <Button size="sm" variant="line" loading={approving === w.id} disabled={!!approving} onClick={() => approve(w)}>
                       Approve
                     </Button>
                   ) : null}
-                  <Button size="sm" onClick={() => setPaying(w)}>
+                  <Button size="sm" disabled={!!approving} onClick={() => setPaying(w)}>
                     Mark paid
                   </Button>
-                  <Button size="sm" variant="danger" onClick={() => setRejecting(w)}>
+                  <Button size="sm" variant="danger" disabled={!!approving} onClick={() => setRejecting(w)}>
                     Reject
                   </Button>
                 </div>
@@ -341,7 +418,11 @@ export function ReasonModal({ open, title, intro, label = 'Reason (kept in the a
   return (
     <Modal
       open
-      onClose={() => (setText(''), onClose())}
+      onClose={() => {
+        if (busy) return
+        setText('')
+        onClose()
+      }}
       title={title}
       footer={
         <Button variant={danger ? 'danger' : 'gold'} loading={busy} disabled={text.trim().length < minLength} onClick={go}>

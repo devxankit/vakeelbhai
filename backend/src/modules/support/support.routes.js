@@ -6,7 +6,7 @@ import { singleImage } from '../../middleware/upload.js'
 import { withTransaction } from '../../config/db.js'
 import { notFound } from '../../utils/errors.js'
 import { created, escapeRegex, ok, pageArgs, pageMeta } from '../../utils/http.js'
-import { savePrivate, sendPrivate } from '../../providers/storage/privateFiles.js'
+import { removePrivate, savePrivate, sendPrivate } from '../../providers/storage/privateFiles.js'
 import { toAdmins, toUser } from '../../realtime/io.js'
 import { audit } from '../audit/audit.service.js'
 import { nextSeq } from '../common/counter.model.js'
@@ -63,9 +63,15 @@ export function supportRoutes() {
     return t
   }
 
-  r.get('/tickets', async (req, res) => {
-    const list = await SupportTicket.find({ user: req.auth.id }).sort({ lastMessageAt: -1 }).limit(100).lean()
-    ok(res, list.map((t) => ({ ...ticketView(t), unread: t.userUnread })))
+  r.get('/tickets', validate({ query: z.object({ status: z.enum([...TICKET_STATUS, 'all']).optional(), page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }), async (req, res) => {
+    const q = req.valid.query
+    const pg = pageArgs({ limit: 100, ...q })
+    const filter = { user: req.auth.id, ...(q.status && q.status !== 'all' ? { status: q.status } : {}) }
+    const [list, total] = await Promise.all([
+      SupportTicket.find(filter).sort({ lastMessageAt: -1 }).skip(pg.skip).limit(pg.limit).lean(),
+      SupportTicket.countDocuments(filter),
+    ])
+    ok(res, list.map((t) => ({ ...ticketView(t), unread: t.userUnread })), pageMeta(pg, total))
   })
 
   r.post(
@@ -88,7 +94,7 @@ export function supportRoutes() {
 
   r.get('/tickets/:number', validate({ params: numberParam }), async (req, res) => {
     const t = await own(req)
-    const msgs = await SupportMessage.find({ ticket: t._id }).sort({ createdAt: 1, _id: 1 }).limit(500)
+    const msgs = (await SupportMessage.find({ ticket: t._id }).sort({ createdAt: -1, _id: -1 }).limit(500)).reverse()
     if (t.userUnread) await SupportTicket.updateOne({ _id: t._id }, { $set: { userUnread: false } })
     ok(res, { ...ticketView(t), messages: msgs.map(messageView) })
   })
@@ -103,7 +109,13 @@ export function supportRoutes() {
   r.post('/tickets/:number/messages/image', validate({ params: numberParam }), singleImage('file'), async (req, res) => {
     const t = await own(req)
     const saved = await savePrivate(req.file.buffer, String(t._id))
-    const out = await addMessage(t, { from: 'user', sender: req.auth.id, kind: 'image', file: { ...saved, mime: req.file.mime, uploadedAt: new Date() } }, 'user')
+    let out
+    try {
+      out = await addMessage(t, { from: 'user', sender: req.auth.id, kind: 'image', file: { ...saved, mime: req.file.mime, uploadedAt: new Date() } }, 'user')
+    } catch (e) {
+      await removePrivate(saved.path)
+      throw e
+    }
     notify(out.t, out.m)
     pushToSupport(out.t, null, false)
     created(res, messageView(out.m))
@@ -141,10 +153,10 @@ export function adminSupportRoutes() {
 
   r.get(
     '/',
-    validate({ query: z.object({ status: z.enum([...TICKET_STATUS, 'all']).default('open'), role: z.enum(['client', 'advocate']).optional(), topic: z.enum(SUPPORT_TOPICS).optional(), q: z.string().trim().max(40).optional(), page: z.coerce.number().int().min(1).optional() }) }),
+    validate({ query: z.object({ status: z.enum([...TICKET_STATUS, 'all']).default('open'), role: z.enum(['client', 'advocate']).optional(), topic: z.enum(SUPPORT_TOPICS).optional(), q: z.string().trim().max(40).optional(), page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }),
     async (req, res) => {
       const q = req.valid.query
-      const pg = pageArgs({ ...q, limit: 25 })
+      const pg = pageArgs({ limit: 25, ...q })
       const f = {}
       if (q.status !== 'all') f.status = q.status
       if (q.role) f.role = q.role
@@ -159,7 +171,10 @@ export function adminSupportRoutes() {
 
   r.get('/:number', validate({ params: numberParam }), async (req, res) => {
     const t = await load(req)
-    const [msgs, u] = await Promise.all([SupportMessage.find({ ticket: t._id }).sort({ createdAt: 1, _id: 1 }).limit(1000), User.findById(t.user).select('name phone role status').lean()])
+    const [msgs, u] = await Promise.all([
+      SupportMessage.find({ ticket: t._id }).sort({ createdAt: -1, _id: -1 }).limit(1000).then((l) => l.reverse()),
+      User.findById(t.user).select('name phone role status').lean(),
+    ])
     if (t.adminUnread) await SupportTicket.updateOne({ _id: t._id }, { $set: { adminUnread: false } })
     ok(res, { ...ticketView(t), role: t.role, user: u ? { id: String(u._id), name: u.name, phone: u.phone, role: u.role, status: u.status } : null, messages: msgs.map(messageView) })
   })

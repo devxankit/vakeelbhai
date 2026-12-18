@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Copy, FileText, Gift, MessageCircle, Receipt, Share2, Tag, Upload } from 'lucide-react'
-import { BillRow, Button, Card, EmptyState, Field, Note, PageLoader, Pill, Select, Timeline, useToast } from '@/components/ui'
+import { BillRow, Button, Card, EmptyState, Field, Modal, Note, PageLoader, Pill, Select, Timeline, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { errText, publicApi, uploadForm, userApi, userFileUrl } from '@/lib/api'
 import { useLive } from '@/lib/live'
@@ -17,6 +17,45 @@ import { PageHead } from './common'
  */
 const when = (d) => (d ? dateShort(new Date(d).getTime()) + ', ' + time(new Date(d).getTime()) : '')
 const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+
+function usePagedApi(path, pageSize = 25) {
+  const [data, setData] = useState(null)
+  const [meta, setMeta] = useState(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [n, setN] = useState(0)
+  useEffect(() => {
+    if (!path) return
+    let live = true
+    setLoading(true)
+    const sep = path.includes('?') ? '&' : '?'
+    userApi(path + sep + 'limit=' + pageSize + '&page=1')
+      .then((j) => live && (setData(j.data), setMeta(j.meta ?? null), setError(''), setLoading(false)))
+      .catch((e) => live && (setData(null), setMeta(null), setError(errText(e)), setLoading(false)))
+    return () => {
+      live = false
+    }
+  }, [path, pageSize, n])
+  const loadMore = useCallback(() => {
+    if (!path || !meta || meta.page >= meta.pages || loadingMore) return
+    setLoadingMore(true)
+    const sep = path.includes('?') ? '&' : '?'
+    userApi(path + sep + 'limit=' + pageSize + '&page=' + (meta.page + 1))
+      .then((j) => {
+        setData((prev) => {
+          const cur = prev ?? []
+          const keyOf = (x) => x.id ?? x.payment
+          const seen = new Set(cur.map(keyOf))
+          return [...cur, ...j.data.filter((x) => !seen.has(keyOf(x)))]
+        })
+        setMeta(j.meta ?? null)
+      })
+      .catch(() => {})
+      .finally(() => setLoadingMore(false))
+  }, [path, pageSize, meta, loadingMore])
+  return { data, meta, error, loading, loadingMore, loadMore, reload: useCallback(() => setN((x) => x + 1), []) }
+}
 
 function useApi(path) {
   const [s, setS] = useState({ data: null, error: '', loading: true })
@@ -113,7 +152,10 @@ export function OffersPage({ meta }) {
                 </p>
                 <div className="flex items-center justify-between">
                   {o.code ? (
-                    <button onClick={() => navigator.clipboard?.writeText(o.code).then(() => toast('Code copied', 'green'))} className="flex items-center gap-2 rounded-lg border border-dashed border-gold bg-gold-wash px-3 py-1.5 font-extrabold text-gold-text tracking-wide">
+                    <button
+                      type="button"
+                      onClick={() => navigator.clipboard?.writeText(o.code).then(() => toast('Code copied', 'green')).catch(() => toast('Could not copy', 'red'))}
+                      className="flex items-center gap-2 rounded-lg border border-dashed border-gold bg-gold-wash px-3 py-1.5 font-extrabold text-gold-text tracking-wide">
                       {o.code} <Copy className="size-3.5" />
                     </button>
                   ) : (
@@ -162,10 +204,13 @@ export function ReferPage() {
         <Gift className="size-10 text-gold" />
         <p className="font-serif font-bold text-[24px] text-white">Earn {reward} for every friend</p>
         <p className="text-[13.5px] text-on-ink">When a friend joins with your code and completes their first paid service, the reward lands in your wallet.{r.monthlyCap ? ' Up to ' + inr(r.monthlyCap) + ' a month.' : ''}</p>
-        <button onClick={() => navigator.clipboard?.writeText(r.code).then(() => toast('Code copied', 'green'))} className="flex items-center gap-2 rounded-xl border-[1.5px] border-dashed border-gold px-5 py-2.5 text-[20px] font-extrabold tracking-wider text-gold">
+        <button
+          type="button"
+          onClick={() => navigator.clipboard?.writeText(r.code).then(() => toast('Code copied', 'green')).catch(() => toast('Could not copy', 'red'))}
+          className="flex items-center gap-2 rounded-xl border-[1.5px] border-dashed border-gold px-5 py-2.5 text-[20px] font-extrabold tracking-wider text-gold">
           {r.code} <Copy className="size-4" />
         </button>
-        <Button icon={Share2} onClick={() => (navigator.share ? navigator.share({ text: share }).catch(() => {}) : navigator.clipboard?.writeText(share).then(() => toast('Message copied', 'green')))}>Share my code</Button>
+        <Button icon={Share2} onClick={() => (navigator.share ? navigator.share({ text: share }).catch(() => {}) : navigator.clipboard?.writeText(share).then(() => toast('Message copied', 'green')).catch(() => toast('Could not copy', 'red')))}>Share my code</Button>
       </div>
       {!r.enabled ? <Note tone="orange">Refer and earn is paused right now. Your code still works; rewards are paid while it is on.</Note> : null}
       {r.canApplyCode ? (
@@ -196,9 +241,9 @@ const GST_STATUS = { requested: ['Requested', 'neutral'], in_review: ['In review
 export function GstFilingPage({ meta }) {
   const nav = useNavigate()
   const toast = useToast()
-  const list = useApi('/client/gst-filings')
-  const types = meta.gstReturnTypes ?? ['GSTR-1', 'GSTR-3B']
-  const [f, setF] = useState({ returnType: 'GSTR-3B', gstin: '', businessName: '', period: '', note: '' })
+  const list = usePagedApi('/client/gst-filings', 20)
+  const types = meta.gstReturnTypes?.length ? meta.gstReturnTypes : ['GSTR-1', 'GSTR-3B']
+  const [f, setF] = useState(() => ({ returnType: types.includes('GSTR-3B') ? 'GSTR-3B' : types[0], gstin: '', businessName: '', period: '', note: '' }))
   const [busy, setBusy] = useState(false)
   useLive('user', { 'gst:update': list.reload })
   const isReg = f.returnType === 'New GST registration'
@@ -207,7 +252,18 @@ export function GstFilingPage({ meta }) {
     e.preventDefault()
     setBusy(true)
     try {
-      const g = (await userApi('/client/gst-filings', { method: 'POST', body: { returnType: f.returnType, gstin: isReg ? '' : f.gstin, businessName: f.businessName.trim(), period: f.period.trim(), note: f.note.trim() } })).data
+      const g = (
+        await userApi('/client/gst-filings', {
+          method: 'POST',
+          body: {
+            returnType: f.returnType,
+            gstin: isReg ? '' : f.gstin,
+            businessName: isReg ? f.businessName.trim() : '',
+            period: isReg ? '' : f.period.trim(),
+            note: f.note.trim(),
+          },
+        })
+      ).data
       nav('/app/gst/' + g.id)
     } catch (err) {
       toast(errText(err), 'red')
@@ -227,9 +283,14 @@ export function GstFilingPage({ meta }) {
                 <span className="block text-[12px] text-muted">{(g.gstin || g.businessName) + (g.period ? ' · ' + g.period : '')}</span>
               </span>
               {g.fee && !g.paid ? <Pill tone="gold">Pay {inr(g.fee.total)}</Pill> : null}
-              <Pill tone={GST_STATUS[g.status][1]}>{GST_STATUS[g.status][0]}</Pill>
+              <Pill tone={GST_STATUS[g.status]?.[1] ?? 'neutral'}>{GST_STATUS[g.status]?.[0] ?? g.status}</Pill>
             </Link>
           ))}
+          {list.meta && list.meta.page < list.meta.pages ? (
+            <Button variant="line" size="sm" loading={list.loadingMore} onClick={list.loadMore} className="self-center">
+              Load more
+            </Button>
+          ) : null}
         </div>
       ) : null}
       <form onSubmit={submit} className="card p-5 flex flex-col gap-4">
@@ -256,8 +317,10 @@ export function GstFilingDetailPage() {
   const toast = useToast()
   const { data: g, error, reload } = useApi('/client/gst-filings/' + id)
   const { pay, dialog } = useGatewayPay()
-  const [busy, setBusy] = useState(false)
-  useLive('user', { 'gst:update': (p) => p.number === id && reload() })
+  const [uploading, setUploading] = useState(false)
+  const [paying, setPaying] = useState(false)
+  const [previewDoc, setPreviewDoc] = useState(null)
+  useLive('user', { 'gst:update': (p) => p.number === id && reload(), reconnect: reload })
   if (error) return <Failed error={error} onRetry={reload} />
   if (!g) return <PageLoader />
   const upload = async (e) => {
@@ -265,7 +328,7 @@ export function GstFilingDetailPage() {
     e.target.value = ''
     if (!file) return
     if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 5 * 1024 * 1024) return toast('Choose a JPG, PNG or WebP photo up to 5 MB', 'red')
-    setBusy(true)
+    setUploading(true)
     try {
       const fd = uploadForm(file)
       fd.append('name', file.name)
@@ -274,11 +337,11 @@ export function GstFilingDetailPage() {
     } catch (err) {
       toast(errText(err), 'red')
     } finally {
-      setBusy(false)
+      setUploading(false)
     }
   }
   const payFee = async () => {
-    setBusy(true)
+    setPaying(true)
     try {
       const co = (await userApi('/client/gst-filings/' + id + '/checkout', { method: 'POST' })).data
       await pay(co, { description: 'GST filing ' + id })
@@ -287,15 +350,16 @@ export function GstFilingDetailPage() {
     } catch (err) {
       if (err.code !== 'CANCELLED') toast(errText(err), 'red')
     } finally {
-      setBusy(false)
+      setPaying(false)
     }
   }
   const closed = g.status === 'closed'
   const reviewed = !!(g.fee || g.paid || g.filedRef || ['in_review', 'documents_needed', 'filed'].includes(g.status))
   const filed = g.status === 'filed' || !!g.filedRef
+  const gstSt = GST_STATUS[g.status] ?? [g.status, 'neutral']
   return (
     <div className="flex flex-col gap-4 max-w-2xl">
-      <PageHead back="/app/gst" title={g.id + ' · ' + g.returnType} sub={(g.gstin || g.businessName) + (g.period ? ' · ' + g.period : '')} right={<Pill tone={GST_STATUS[g.status][1]}>{GST_STATUS[g.status][0]}</Pill>} />
+      <PageHead back="/app/gst" title={g.id + ' · ' + g.returnType} sub={(g.gstin || g.businessName) + (g.period ? ' · ' + g.period : '')} right={<Pill tone={gstSt[1]}>{gstSt[0]}</Pill>} />
       {g.status === 'documents_needed' ? <Note tone="orange">Our team needs more documents. Add them below or check the chat.</Note> : null}
       {g.fee && !g.paid && g.status !== 'closed' ? (
         <Card className="p-5 flex flex-col gap-2.5 border-ink border-[1.5px]">
@@ -303,7 +367,7 @@ export function GstFilingDetailPage() {
           <BillRow label="GST filing fee" value={inr(g.fee.fee)} />
           <BillRow label={'GST ' + g.fee.gstPercent + '%'} value={inr(g.fee.gst)} />
           <BillRow label="To pay" value={inr(g.fee.total)} strong />
-          <Button size="lg" loading={busy} onClick={payFee}>Pay {inr(g.fee.total)}</Button>
+          <Button size="lg" loading={paying} onClick={payFee}>Pay {inr(g.fee.total)}</Button>
         </Card>
       ) : null}
       {g.filedRef ? <Note>Filed. Acknowledgement number (ARN): <b>{g.filedRef}</b></Note> : null}
@@ -323,19 +387,24 @@ export function GstFilingDetailPage() {
           {!['filed', 'closed'].includes(g.status) ? (
             <label className="inline-flex items-center gap-2 rounded-xl border border-line-strong px-3 h-10 text-[13px] font-semibold cursor-pointer">
               <Upload className="size-4" /> Add photo
-              <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={upload} disabled={busy} />
+              <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={upload} disabled={uploading} />
             </label>
           ) : null}
         </div>
         {g.docs.length ? (
           <div className="flex flex-wrap gap-3">
             {g.docs.map((d) => (
-              <SecureImage key={d.id} load={userFileUrl} path={'/client/gst-filings/' + id + '/documents/' + d.id} alt={d.name || 'Document'} className="size-24 rounded-lg object-cover border border-line" />
+              <button key={d.id} type="button" onClick={() => setPreviewDoc(d)} className="rounded-lg overflow-hidden border border-line hover:border-ink">
+                <SecureImage load={userFileUrl} path={'/client/gst-filings/' + id + '/documents/' + d.id} alt={d.name || 'Document'} className="size-24 object-cover" />
+              </button>
             ))}
           </div>
         ) : (
           <p className="text-[13px] text-muted">Add your sales and purchase invoices, bank statements or registration papers.</p>
         )}
+        <Modal open={!!previewDoc} wide onClose={() => setPreviewDoc(null)} title={previewDoc?.name || 'Document'}>
+          {previewDoc ? <SecureImage load={userFileUrl} path={'/client/gst-filings/' + id + '/documents/' + previewDoc.id} alt={previewDoc.name || 'Document'} className="max-h-[75vh] w-auto mx-auto rounded-lg object-contain" /> : null}
+        </Modal>
       </Card>
       {g.ticket ? (
         <Link to={'/app/help/' + g.ticket} className="card p-4 flex items-center gap-3 hover:border-line-strong">
@@ -355,7 +424,7 @@ const PURPOSE = { service: 'Legal service', membership: 'Membership', challan: '
 
 export function Invoices({ back = '/app/profile' }) {
   const toast = useToast()
-  const { data, error, reload } = useApi('/invoices')
+  const { data, meta, error, loadingMore, loadMore, reload } = usePagedApi('/invoices', 25)
   if (error) return <Failed error={error} onRetry={reload} />
   if (!data) return <PageLoader />
   return (
@@ -372,6 +441,11 @@ export function Invoices({ back = '/app/profile' }) {
           <span className="font-bold">{inr(x.total)}</span>
         </button>
       ))}
+      {meta && meta.page < meta.pages ? (
+        <Button variant="line" size="sm" loading={loadingMore} onClick={loadMore} className="self-center">
+          Load more
+        </Button>
+      ) : null}
     </div>
   )
 }
