@@ -57,7 +57,7 @@ function Hero() {
         </div>
         <div className="flex-[1_1_380px] min-w-0 relative">
           <img src={IMG.heroAdvocate} alt={t('An advocate at his desk')} className="w-full aspect-[4/3.2] object-cover rounded-[20px]" />
-          <div className="absolute left-4 bottom-4 bg-white rounded-2xl px-3.5 py-3 flex items-center gap-2.5 shadow-pop">
+          <div className="absolute left-3 right-3 sm:right-auto sm:left-4 bottom-3 sm:bottom-4 bg-white rounded-2xl px-3.5 py-3 flex items-center gap-2.5 shadow-pop">
             <img src={PHOTOS.imran} alt="" className="size-10 rounded-full object-cover" />
             <div>
               <p className="text-[14px] font-bold text-text">{t('Bar Council-verified advocate')}</p>

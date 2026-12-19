@@ -633,7 +633,7 @@ export function ItrFilingDetailPage({ meta, apiBase = '/client', base = '/app/it
 
       {isDraft ? (
         <Card className="p-4 flex flex-col gap-3 border-orange/40 bg-orange/5">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="font-bold text-[14px]">Draft application — not submitted yet</p>
             {!editingDraft ? (
               <Button size="sm" variant="line" icon={Pencil} onClick={openDraftEditor}>
@@ -822,9 +822,9 @@ export function ItrFilingDetailPage({ meta, apiBase = '/client', base = '/app/it
 
       {g.ticket ? (
         <Link to={helpBase + '/' + g.ticket} className="card p-4 flex items-center gap-3 hover:border-line-strong">
-          <MessageCircle className="size-5 text-gold-text" />
-          <span className="flex-1 font-semibold text-[14px]">Chat with our ITR team</span>
-          <span className="text-[12px] text-muted">{g.ticket}</span>
+          <MessageCircle className="size-5 text-gold-text shrink-0" />
+          <span className="flex-1 min-w-0 font-semibold text-[14px]">Chat with our ITR team</span>
+          <span className="text-[12px] text-muted shrink-0">{g.ticket}</span>
         </Link>
       ) : null}
 

@@ -423,9 +423,9 @@ export function SectionTitle({ title, action, onAction, className }) {
 
 export function BillRow({ label, value, strong, tone }) {
   return (
-    <div className={cx('flex justify-between gap-3', strong ? 'text-[16px] font-extrabold text-ink' : 'text-[14px] font-medium text-text-2', tone === 'green' && 'text-green')}>
-      <span>{label}</span>
-      <span className="font-semibold tabular-nums">{value}</span>
+    <div className={cx('flex justify-between items-start gap-3', strong ? 'text-[16px] font-extrabold text-ink' : 'text-[14px] font-medium text-text-2', tone === 'green' && 'text-green')}>
+      <span className="shrink-0">{label}</span>
+      <span className="font-semibold tabular-nums text-right min-w-0 break-words">{value}</span>
     </div>
   )
 }

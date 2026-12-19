@@ -678,9 +678,9 @@ export function GstFilingDetailPage({ meta }) {
       />
       {g.ticket ? (
         <Link to={'/app/help/' + g.ticket} className="card p-4 flex items-center gap-3 hover:border-line-strong">
-          <MessageCircle className="size-5 text-gold-text" />
-          <span className="flex-1 font-semibold text-[14px]">Chat with our GST team</span>
-          <span className="text-[12px] text-muted">{g.ticket}</span>
+          <MessageCircle className="size-5 text-gold-text shrink-0" />
+          <span className="flex-1 min-w-0 font-semibold text-[14px]">Chat with our GST team</span>
+          <span className="text-[12px] text-muted shrink-0">{g.ticket}</span>
         </Link>
       ) : null}
       {dialog}
@@ -703,12 +703,12 @@ export function Invoices({ back = '/app/profile' }) {
       {data.length === 0 ? <EmptyState icon={Receipt} title="No invoices yet" /> : null}
       {data.map((x) => (
         <button key={x.payment} onClick={() => openInvoice(x.payment).catch((e) => toast(errText(e), 'red'))} className="card p-4 flex items-center gap-3 text-left hover:border-line-strong">
-          <FileText className="size-5 text-gold-text" />
-          <span className="flex-1">
-            <span className="block font-bold text-[14px]">{x.invoiceNo}</span>
+          <FileText className="size-5 text-gold-text shrink-0" />
+          <span className="flex-1 min-w-0">
+            <span className="block font-bold text-[14px] truncate">{x.invoiceNo}</span>
             <span className="block text-[12px] text-muted">{PURPOSE[x.purpose]} · {dateShort(new Date(x.paidAt).getTime())}{x.status === 'refunded' ? ' · refunded' : ''}</span>
           </span>
-          <span className="font-bold">{inr(x.total)}</span>
+          <span className="font-bold tabular-nums shrink-0">{inr(x.total)}</span>
         </button>
       ))}
       {meta && meta.page < meta.pages ? (
