@@ -12,6 +12,7 @@ const iso = (d) => (d ? new Date(d).toISOString() : null)
 const dateLabel = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : '')
 
 export const ADVOCATE_CASE_FILE_STATUSES = ['accepted', 'quoted', 'paid', 'done', 'disputed']
+export const CLOSED_CASE_STATUSES = ['completed', 'refunded', 'cancelled']
 
 export function parseDateField(v, { allowNull = false } = {}) {
   if (v === undefined) return undefined
@@ -125,12 +126,13 @@ export async function getCaseFilePayload(r, viewerRole, viewerUserId) {
 }
 
 export async function addCaseEntry({ req, r, authorRole, authorId, authorName, body, file }) {
+  if (CLOSED_CASE_STATUSES.includes(r.status)) {
+    throw conflict('This case is closed and cannot receive case-file updates', 'CASE_CLOSED')
+  }
   if (authorRole === 'advocate') {
     if (String(r.advocate) !== String(authorId) || !ADVOCATE_CASE_FILE_STATUSES.includes(r.status)) {
       throw conflict('Case updates can only be posted on your active accepted cases', 'CANNOT_UPDATE_CASE_FILE')
     }
-  } else if (authorRole === 'admin') {
-    if (r.status === 'cancelled') throw conflict('Cancelled requests cannot receive case updates')
   }
 
   const eventDate = parseDateField(body.eventDate) ?? new Date()
@@ -174,11 +176,22 @@ export async function addCaseEntry({ req, r, authorRole, authorId, authorName, b
       if (caseNumber) setMeta['caseMeta.caseNumber'] = caseNumber
       if (nextHearingAt) setMeta['caseMeta.nextHearingAt'] = nextHearingAt
 
-      updatedReq = await ServiceRequest.findByIdAndUpdate(
-        r._id,
+      const reqFilter =
+        authorRole === 'advocate'
+          ? { _id: r._id, advocate: authorId, status: { $in: ADVOCATE_CASE_FILE_STATUSES } }
+          : { _id: r._id, status: { $nin: CLOSED_CASE_STATUSES } }
+      updatedReq = await ServiceRequest.findOneAndUpdate(
+        reqFilter,
         { $set: setMeta, $inc: { 'caseMeta.updateCount': 1 } },
         { new: true, session },
       )
+      if (!updatedReq) {
+        const latest = await ServiceRequest.findById(r._id).select('status').session(session).lean()
+        if (latest && CLOSED_CASE_STATUSES.includes(latest.status)) {
+          throw conflict('This case is closed and cannot receive case-file updates', 'CASE_CLOSED')
+        }
+        throw conflict('Case updates can only be posted on your active accepted cases', 'CANNOT_UPDATE_CASE_FILE')
+      }
 
       if (CHAT_OPEN.includes(r.status)) {
         const snippet = body.summary.length > 140 ? body.summary.slice(0, 137).trimEnd() + '…' : body.summary

@@ -21,7 +21,7 @@ import { CASE_ENTRY_STAGES, CaseEntry, Message, ServiceRequest } from './request
 import { Payment } from '../payments/payment.models.js'
 import { cancelOpenForRequest } from '../payments/payment.service.js'
 import { post } from '../wallet/wallet.service.js'
-import { addCaseEntry, getCaseFilePayload, parseDateField } from './caseFile.service.js'
+import { CLOSED_CASE_STATUSES, addCaseEntry, getCaseFilePayload, parseDateField } from './caseFile.service.js'
 import {
   CHAT_OPEN,
   advocateCard,
@@ -615,6 +615,9 @@ export function adminRequestRoutes() {
     }),
     async (req, res) => {
       const doc = await requestFor(req.valid.params.number, req.auth)
+      if (CLOSED_CASE_STATUSES.includes(doc.status)) {
+        throw conflict('This case is closed and case details cannot be edited', 'CASE_CLOSED')
+      }
       const b = req.valid.body
       const set = {}
       if (b.courtName !== undefined) set['caseMeta.courtName'] = b.courtName
@@ -622,7 +625,12 @@ export function adminRequestRoutes() {
       if (b.nextHearingAt !== undefined) set['caseMeta.nextHearingAt'] = parseDateField(b.nextHearingAt, { allowNull: true })
       if (!Object.keys(set).length) return ok(res, caseMetaView(doc))
       const upd = await withTransaction(async (session) => {
-        const u = await ServiceRequest.findByIdAndUpdate(doc._id, { $set: set }, { new: true, session })
+        const u = await ServiceRequest.findOneAndUpdate(
+          { _id: doc._id, status: { $nin: CLOSED_CASE_STATUSES } },
+          { $set: set },
+          { new: true, session },
+        )
+        if (!u) throw conflict('This case is closed and case details cannot be edited', 'CASE_CLOSED')
         await audit(req, { action: 'request.case_meta_updated', entityType: 'ServiceRequest', entityId: doc.number, before: caseMetaView(doc), after: caseMetaView(u) }, session)
         return u
       })

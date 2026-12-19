@@ -57,6 +57,8 @@ const toYmd = (iso) => {
 const fmtDate = (iso) => (iso ? dateShort(new Date(iso).getTime()) : '—')
 const fmtDateTime = (iso) => (iso ? dateShort(new Date(iso).getTime()) + ', ' + time(new Date(iso).getTime()) : '—')
 
+const CLOSED_CASE_STATUSES = ['completed', 'refunded', 'cancelled']
+
 const STAGE_TONE = {
   'Hearing attended': 'blue',
   'Filing / Drafting': 'gold',
@@ -122,6 +124,9 @@ export function CaseFileSection({
   const meta = caseFile?.caseMeta ?? {}
   const entries = caseFile?.entries ?? []
   const milestones = caseFile?.milestones ?? []
+  const isClosed = CLOSED_CASE_STATUSES.includes(caseFile?.status)
+  const allowAdd = !isClosed && canAdd && !!onAddEntry
+  const allowEditMeta = !isClosed && isAdmin && !!onUpdateMeta
 
   // Merge lifecycle milestones + visible hearing updates into one chronological Full History
   const merged = [
@@ -154,12 +159,12 @@ export function CaseFileSection({
           </Pill>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {isAdmin && onUpdateMeta ? (
+          {allowEditMeta ? (
             <Button size="sm" variant="line" icon={Pencil} onClick={() => setEditingMeta(true)}>
               Edit case details
             </Button>
           ) : null}
-          {canAdd && onAddEntry ? (
+          {allowAdd ? (
             <Button size="sm" icon={Plus} onClick={() => setAdding(true)}>
               {addLabel}
             </Button>
@@ -199,9 +204,11 @@ export function CaseFileSection({
       {view === 'updates' ? (
         entries.length === 0 ? (
           <p className="text-[13px] text-muted">
-            {canAdd
+            {allowAdd
               ? 'No hearing or progress updates yet. Log an update after every hearing or court filing.'
-              : 'No hearing or progress updates posted yet. Updates added by your advocate appear here automatically.'}
+              : isClosed
+                ? 'This case is closed. No hearing or progress updates were logged.'
+                : 'No hearing or progress updates posted yet. Updates added by your advocate appear here automatically.'}
           </p>
         ) : (
           <div className="flex flex-col gap-3">

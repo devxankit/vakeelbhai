@@ -206,6 +206,8 @@ export function CaseFileCard({
   const cm = caseFile?.caseMeta;
   const entries = caseFile?.entries ?? [];
   const milestones = caseFile?.milestones ?? [];
+  const isClosed = ['completed', 'refunded', 'cancelled'].includes(caseFile?.status ?? '');
+  const allowAdd = !isClosed && canAdd && !!postPath;
   const merged = [
     ...milestones.map((m, idx) => ({ id: 'm-' + idx + '-' + m.key, kind: 'milestone' as const, sortAt: ts(m.at), m })),
     ...entries.map(e => ({ id: 'e-' + e.id, kind: 'entry' as const, sortAt: ts(e.eventDate || e.createdAt), e })),
@@ -220,7 +222,7 @@ export function CaseFileCard({
             Case file & hearing history
           </T>
         </View>
-        {canAdd && postPath ? <Button title="Add update" icon={Plus} small onPress={openModal} /> : null}
+        {allowAdd ? <Button title="Add update" icon={Plus} small onPress={openModal} /> : null}
       </View>
 
       {cm && (cm.courtName || cm.caseNumber || cm.nextHearingAt) ? (
@@ -254,9 +256,11 @@ export function CaseFileCard({
       {tab === 'updates' ? (
         entries.length === 0 ? (
           <T size={13} color={colors.muted} lh={19}>
-            {canAdd
+            {allowAdd
               ? 'No hearing or progress updates yet. Tap "Add update" after every hearing or court filing.'
-              : 'No hearing or progress updates yet. Updates posted by your advocate appear here.'}
+              : isClosed
+                ? 'This case is closed. No hearing or progress updates were logged.'
+                : 'No hearing or progress updates yet. Updates posted by your advocate appear here.'}
           </T>
         ) : (
           <View style={{ gap: 10 }}>

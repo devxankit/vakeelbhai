@@ -7,7 +7,7 @@ import { PNG, bearer, clearDb, createAdmin, loginAdmin, loginUser, startTestServ
 let t
 let admin
 let planId
-before(async () => (t = await startTestServer()))
+before(async () => (t = await startTestServer({ PAYMENT_PROVIDER: 'sandbox' })))
 after(async () => t.stop())
 beforeEach(async () => {
   await clearDb()
@@ -428,5 +428,75 @@ describe('case file & hearing history', () => {
     // Check meta endpoint exposes caseStages
     const meta = (await t.api().get('/api/meta').expect(200)).body.data
     assert.ok(Array.isArray(meta.caseStages) && meta.caseStages.includes('Hearing attended'))
+  })
+
+  test('closed cases (completed, refunded, cancelled) block advocate/admin updates and metadata edits while preserving history and moderation', async () => {
+    const { ServiceRequest } = await import('../src/modules/requests/request.models.js')
+    const c = await client('9876500190', 'Closed Test Client')
+    const a = await advocate('9876500090', { name: 'Closed Test Adv' })
+
+    const payAndSettle = async (issue) => {
+      const r = (await newRequest(c.tok, { issue }).expect(201)).body.data
+      await t.api().post('/api/admin/requests/' + r.id + '/assign').set(bearer(admin)).send({ advocateId: a.id }).expect(200)
+      await t.api().post('/api/advocate/cases/' + r.id + '/accept').set(bearer(a.tok)).expect(200)
+      // Active updates work for both advocate & admin before closure
+      const entry = (
+        await t.api().post('/api/advocate/cases/' + r.id + '/case-file').set(bearer(a.tok)).send({ stage: 'Filing / Drafting', summary: 'Initial draft prepared.' }).expect(201)
+      ).body.data.entry
+      await t.api().post('/api/admin/requests/' + r.id + '/case-file').set(bearer(admin)).send({ stage: 'Admin note', summary: 'Active admin check.' }).expect(201)
+      await t.api().patch('/api/admin/requests/' + r.id + '/case-meta').set(bearer(admin)).send({ courtName: 'Indore High Court', caseNumber: 'MP/101/2026' }).expect(200)
+      await t.api().post('/api/advocate/cases/' + r.id + '/quote').set(bearer(a.tok)).send({ fee: 2000, scope: 'Representation' }).expect(200)
+      const co = (await t.api().post('/api/client/requests/' + r.id + '/checkout').set(bearer(c.tok)).send({ useWallet: false }).expect(201)).body.data
+      const g = (await t.api().post('/api/payments/' + co.payment.id + '/sandbox-pay').set(bearer(c.tok)).expect(200)).body.data
+      await t.api().post('/api/payments/' + co.payment.id + '/verify').set(bearer(c.tok)).send(g).expect(200)
+      return { id: r.id, entryId: entry.id }
+    }
+
+    // 1. Completed case
+    const comp = await payAndSettle('Completed matter needing read-only lock.')
+    await t.api().post('/api/advocate/cases/' + comp.id + '/done').set(bearer(a.tok)).expect(200)
+    await t.api().post('/api/client/requests/' + comp.id + '/confirm').set(bearer(c.tok)).send({ rating: 5 }).expect(200)
+
+    const advComp = await t.api().post('/api/advocate/cases/' + comp.id + '/case-file').set(bearer(a.tok)).send({ stage: 'Other update', summary: 'Post-close adv update' }).expect(409)
+    assert.equal(advComp.body.error.code, 'CASE_CLOSED')
+    const admComp = await t.api().post('/api/admin/requests/' + comp.id + '/case-file').set(bearer(admin)).send({ stage: 'Admin note', summary: 'Post-close admin update' }).expect(409)
+    assert.equal(admComp.body.error.code, 'CASE_CLOSED')
+    const metaComp = await t.api().patch('/api/admin/requests/' + comp.id + '/case-meta').set(bearer(admin)).send({ courtName: 'Changed Court' }).expect(409)
+    assert.equal(metaComp.body.error.code, 'CASE_CLOSED')
+
+    // Hide / unhide moderation still works & history stays accessible
+    const hiddenRes = (
+      await t.api().post('/api/admin/requests/' + comp.id + '/case-file/' + comp.entryId + '/visibility').set(bearer(admin)).send({ hidden: true, reason: 'Sensitive info' }).expect(200)
+    ).body.data
+    assert.equal(hiddenRes.entries.find((e) => e.id === comp.entryId).hidden, true)
+    const unhiddenRes = (
+      await t.api().post('/api/admin/requests/' + comp.id + '/case-file/' + comp.entryId + '/visibility').set(bearer(admin)).send({ hidden: false, reason: 'Restored after redaction' }).expect(200)
+    ).body.data
+    assert.equal(unhiddenRes.entries.find((e) => e.id === comp.entryId).hidden, false)
+    assert.ok((await t.api().get('/api/client/requests/' + comp.id + '/case-file').set(bearer(c.tok)).expect(200)).body.data.milestones.length >= 6)
+    assert.ok((await t.api().get('/api/advocate/cases/' + comp.id + '/case-file').set(bearer(a.tok)).expect(200)).body.data.entries.length >= 2)
+
+    // 2. Refunded case
+    const ref = await payAndSettle('Refunded matter needing read-only lock.')
+    await t.api().post('/api/client/requests/' + ref.id + '/dispute').set(bearer(c.tok)).send({ reason: 'Did not proceed with filing' }).expect(200)
+    await t.api().post('/api/admin/requests/' + ref.id + '/resolve').set(bearer(admin)).send({ outcome: 'refund', note: 'Client refund approved for unfiled work.' }).expect(200)
+
+    const advRef = await t.api().post('/api/advocate/cases/' + ref.id + '/case-file').set(bearer(a.tok)).send({ stage: 'Other update', summary: 'Post-refund adv update' }).expect(409)
+    assert.equal(advRef.body.error.code, 'CASE_CLOSED')
+    const admRef = await t.api().post('/api/admin/requests/' + ref.id + '/case-file').set(bearer(admin)).send({ stage: 'Admin note', summary: 'Post-refund admin update' }).expect(409)
+    assert.equal(admRef.body.error.code, 'CASE_CLOSED')
+    const metaRef = await t.api().patch('/api/admin/requests/' + ref.id + '/case-meta').set(bearer(admin)).send({ caseNumber: 'MP/999/2026' }).expect(409)
+    assert.equal(metaRef.body.error.code, 'CASE_CLOSED')
+    await t.api().post('/api/admin/requests/' + ref.id + '/case-file/' + ref.entryId + '/visibility').set(bearer(admin)).send({ hidden: true, reason: 'Archive moderation' }).expect(200)
+    assert.ok((await t.api().get('/api/admin/requests/' + ref.id + '/case-file').set(bearer(admin)).expect(200)).body.data.milestones.length >= 5)
+
+    // 3. Cancelled case
+    const can = (await newRequest(c.tok, { issue: 'Cancelled matter needing read-only lock.' }).expect(201)).body.data
+    await ServiceRequest.updateOne({ number: can.id }, { $set: { status: 'cancelled', completedAt: new Date() } })
+    const admCan = await t.api().post('/api/admin/requests/' + can.id + '/case-file').set(bearer(admin)).send({ stage: 'Admin note', summary: 'Post-cancel admin update' }).expect(409)
+    assert.equal(admCan.body.error.code, 'CASE_CLOSED')
+    const metaCan = await t.api().patch('/api/admin/requests/' + can.id + '/case-meta').set(bearer(admin)).send({ courtName: 'Cancelled Court' }).expect(409)
+    assert.equal(metaCan.body.error.code, 'CASE_CLOSED')
+    assert.ok((await t.api().get('/api/client/requests/' + can.id + '/case-file').set(bearer(c.tok)).expect(200)).body.data.milestones.length >= 1)
   })
 })
