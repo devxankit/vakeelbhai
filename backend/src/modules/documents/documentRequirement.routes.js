@@ -50,10 +50,10 @@ const createSchema = z.object({
   active: fields.active.optional().default(true),
 })
 
-/** Client route: always fetches live active document requirements (no browser/proxy caching). */
-export function clientDocumentRoutes() {
+/** Authenticated client/advocate route: fetches live active document requirements (no caching). */
+function documentRoutesFor(role) {
   const r = Router()
-  r.use(requireUser('client'))
+  r.use(requireUser(role))
 
   r.get('/document-requirements', validate({ query: z.object({ service: z.enum(['gst', 'itr']).optional() }) }), async (req, res) => {
     res.set('Cache-Control', 'no-store')
@@ -65,6 +65,9 @@ export function clientDocumentRoutes() {
 
   return r
 }
+
+export const clientDocumentRoutes = () => documentRoutesFor('client')
+export const advocateDocumentRoutes = () => documentRoutesFor('advocate')
 
 /** Admin CRUD for shared GST/ITR document requirements. */
 export function adminDocumentRoutes() {

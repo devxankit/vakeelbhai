@@ -421,6 +421,27 @@ export function GstFilingPage({ meta, acct }) {
           </>
         )}
         <Field label="Anything we should know? (optional)" as="textarea" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} maxLength={1000} />
+        {(() => {
+          const base = meta.gstPricing?.fees?.[f.returnType]
+          const pf = meta.gstPricing?.platformFee ?? 0
+          const gstPct = Math.round((meta.rates?.gst ?? 0.18) * 10000) / 100
+          if (base == null && pf <= 0) return null
+          const estGst = base != null ? Math.round((base + pf) * (meta.rates?.gst ?? 0.18) * 100) / 100 : null
+          const estTotal = base != null ? Math.round((base + pf + estGst) * 100) / 100 : null
+          return (
+            <div className="rounded-xl border border-line bg-surface-2/60 p-3.5 flex flex-col gap-1.5">
+              <p className="text-[12px] font-bold text-text-2">Pricing for {f.returnType}</p>
+              {base != null ? <BillRow label="Service charge" value={inr(base)} /> : <BillRow label="Service charge" value="Quoted after review" />}
+              {pf > 0 ? <BillRow label="Platform charges" value={inr(pf)} /> : null}
+              {estTotal != null ? (
+                <>
+                  <BillRow label={'GST ' + gstPct + '%'} value={inr(estGst)} />
+                  <BillRow label="Estimated total" value={estTotal === 0 ? 'Waived (₹0)' : inr(estTotal)} strong />
+                </>
+              ) : null}
+            </div>
+          )
+        })()}
         {isReg ? (
           <ChecklistStager
             items={gstDocs}
@@ -546,6 +567,7 @@ export function GstFilingDetailPage({ meta }) {
         <Card className="p-5 flex flex-col gap-2.5 border-ink border-[1.5px]">
           <p className="font-bold">Service fee</p>
           <BillRow label="GST filing fee" value={inr(g.fee.fee)} />
+          {(g.fee.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(g.fee.platformFee)} /> : null}
           <BillRow label={'GST ' + g.fee.gstPercent + '%'} value={inr(g.fee.gst)} />
           <BillRow label="To pay" value={inr(g.fee.total)} strong />
           <Button size="lg" loading={paying} disabled={docsBlocked} onClick={payFee}>Pay {inr(g.fee.total)}</Button>

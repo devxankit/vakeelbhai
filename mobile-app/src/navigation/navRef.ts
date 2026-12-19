@@ -16,6 +16,7 @@ export function navigateToNoticeLink(
   else if (kind === 'challan' && id) navigationRef.navigate('ChallanReceipt', { id });
   else if (kind === 'gst' && id) navigationRef.navigate('GstDetail', { id });
   else if (kind === 'itr' && id) navigationRef.navigate('ItrDetail', { id });
+  else if (kind === 'transfer') navigationRef.navigate('CaseTransfers', { role: role === 'advocate' ? 'advocate' : 'client' });
   else if (kind === 'wallet') navigationRef.navigate(role === 'advocate' ? 'AdvTabs' : 'ClientTabs', { screen: role === 'advocate' ? 'AdvWallet' : 'Wallet' });
   else if (kind === 'membership') navigationRef.navigate('MembershipCard');
   else if (kind === 'verification') navigationRef.reset({ index: 0, routes: [{ name: 'Splash' }] });

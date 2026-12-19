@@ -5,7 +5,7 @@ import { withTransaction } from '../../config/db.js'
 import { validate } from '../../middleware/validate.js'
 import { requireAdmin, requireUser } from '../../middleware/auth.js'
 import { singleImage } from '../../middleware/upload.js'
-import { badRequest, conflict, forbidden, notFound } from '../../utils/errors.js'
+import { AppError, badRequest, conflict, forbidden, notFound } from '../../utils/errors.js'
 import { created, escapeRegex, ok, pageArgs, pageMeta } from '../../utils/http.js'
 import { toPaise, toRupees, twoDp } from '../../utils/money.js'
 import { sendPrivate } from '../../providers/storage/privateFiles.js'
@@ -13,8 +13,8 @@ import { gateway } from '../../providers/payments/index.js'
 import { toAdmins, toUser } from '../../realtime/io.js'
 import { audit } from '../audit/audit.service.js'
 import { nextSeq } from '../common/counter.model.js'
-import { getSettings } from '../settings/settings.service.js'
-import { membershipTotal } from '../pricing/pricing.js'
+import { defaultServiceFeePaise, getSettings } from '../settings/settings.service.js'
+import { filingTotal } from '../pricing/pricing.js'
 import { User } from '../users/user.model.js'
 import { Payment } from '../payments/payment.models.js'
 import { cancelOpenForItr, paymentView, refundPayment } from '../payments/payment.service.js'
@@ -22,7 +22,8 @@ import { SupportMessage, SupportTicket } from '../support/support.models.js'
 import { notifyUser } from '../notifications/notifications.js'
 import { snapshotChecklistFor } from '../documents/documentRequirement.service.js'
 import { FILING_MAX_DOCS, deleteFilingDoc, hasDocOverride, missingRequiredDocs, replaceOrAddFilingDoc, startLockedFilingCheckout } from '../documents/filingHelpers.js'
-import { ITR_FILING_TYPES, ITR_INCOME_RANGES, ITR_INCOME_SOURCES, ITR_STATUS, ITR_TAX_REGIMES, ItrFiling } from './itrfiling.models.js'
+import { ITR_CAPITAL_GAINS_TYPES, ITR_FILING_TYPES, ITR_INCOME_RANGES, ITR_INCOME_SOURCES, ITR_STATUS, ITR_TAX_REGIMES, ItrFiling } from './itrfiling.models.js'
+import { evaluateItrEligibility } from './itrEligibility.js'
 
 const numberParam = z.object({ number: z.string().regex(/^ITR-\d{4,9}$/, 'Invalid ITR request') })
 const MAX_DOCS = FILING_MAX_DOCS
@@ -42,8 +43,10 @@ const STATUS_TEXT = {
 export function itrView(g, settings) {
   const gstBp = settings?.gstBp ?? 1800
   const paidAmt = g.paidAt && g.paidPayment?.amounts
-  const feePaise = paidAmt ? paidAmt.basePaise : g.feePaise
-  const t = feePaise != null ? membershipTotal(feePaise, paidAmt ? (g.paidPayment.rates?.gstBp ?? gstBp) : gstBp) : null
+  const feePaise = paidAmt ? paidAmt.feePaise : g.feePaise
+  const platformFeePaise = paidAmt ? (paidAmt.platformFeePaise ?? 0) : (g.platformFeePaise ?? 0)
+  const effectiveGstBp = paidAmt ? (g.paidPayment.rates?.gstBp ?? gstBp) : gstBp
+  const t = feePaise != null ? filingTotal({ feePaise, platformFeePaise, gstBp: effectiveGstBp }) : null
   const refunded = g.paidPayment?.status === 'refunded'
   const missing = missingRequiredDocs(g)
   return {
@@ -55,6 +58,14 @@ export function itrView(g, settings) {
     contactPhone: g.contactPhone,
     contactEmail: g.contactEmail,
     incomeSources: g.incomeSources ?? [],
+    capitalGainsType: g.capitalGainsType ?? 'unsure',
+    eligibility: evaluateItrEligibility({
+      assessmentYear: g.assessmentYear,
+      filingType: g.filingType,
+      incomeSources: g.incomeSources ?? [],
+      annualIncomeRange: g.annualIncomeRange,
+      capitalGainsType: g.capitalGainsType,
+    }),
     annualIncomeRange: g.annualIncomeRange,
     taxRegime: g.taxRegime ?? 'unsure',
     note: g.note ?? '',
@@ -74,12 +85,10 @@ export function itrView(g, settings) {
       at: iso(d.createdAt),
     })),
     status: g.status,
-    fee: paidAmt
-      ? { fee: toRupees(paidAmt.basePaise), gst: toRupees(paidAmt.gstPaise), total: toRupees(paidAmt.basePaise + paidAmt.gstPaise), gstPercent: (g.paidPayment.rates?.gstBp ?? gstBp) / 100 }
-      : t
-        ? { fee: toRupees(t.basePaise), gst: toRupees(t.gstPaise), total: toRupees(t.totalPaise), gstPercent: gstBp / 100 }
-        : null,
-    feeWaived: g.feePaise === 0 && !g.paidAt,
+    fee: t
+      ? { fee: toRupees(t.feePaise), platformFee: toRupees(t.platformFeePaise), gst: toRupees(t.gstPaise), total: toRupees(t.totalPaise), gstPercent: effectiveGstBp / 100 }
+      : null,
+    feeWaived: g.feePaise === 0 && (g.platformFeePaise ?? 0) === 0 && !g.paidAt,
     paid: !!g.paidAt && !refunded,
     refunded,
     paidAt: iso(g.paidAt),
@@ -103,11 +112,11 @@ async function withTicket(g) {
   return Object.assign(g, { ticketNumber: t?.number ?? null, paidPayment: p })
 }
 
-/* ================================================================== client */
+/* ================================================================== client & advocate */
 
-export function clientItrRoutes() {
+function itrRoutesFor(role) {
   const r = Router()
-  r.use(requireUser('client'))
+  r.use(requireUser(role))
 
   const own = async (req) => {
     const g = await ItrFiling.findOne({ number: req.valid.params.number, user: req.auth.id })
@@ -142,6 +151,7 @@ export function clientItrRoutes() {
         contactPhone: z.string().trim().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit mobile number'),
         contactEmail: z.string().trim().toLowerCase().email('Enter a valid email address').max(120),
         incomeSources: z.array(z.enum(ITR_INCOME_SOURCES)).min(1, 'Select at least one income source').max(ITR_INCOME_SOURCES.length),
+        capitalGainsType: z.enum(ITR_CAPITAL_GAINS_TYPES).default('unsure'),
         annualIncomeRange: z.enum(ITR_INCOME_RANGES),
         taxRegime: z.enum(ITR_TAX_REGIMES).default('unsure'),
         note: z.string().trim().max(1000).default(''),
@@ -149,7 +159,13 @@ export function clientItrRoutes() {
     }),
     async (req, res) => {
       const b = req.valid.body
-      const docChecklist = await snapshotChecklistFor('itr')
+      const incomeSources = [...new Set(b.incomeSources)]
+      const capitalGainsType = incomeSources.includes('Capital Gains') ? b.capitalGainsType : 'unsure'
+      const elig = evaluateItrEligibility({ ...b, incomeSources, capitalGainsType })
+      if (!elig.eligible) throw new AppError(400, elig.code || 'INCOMPATIBLE_INCOME_SOURCES', elig.error, { recommendedFilingTypes: elig.recommendedFilingTypes })
+      const [docChecklist, settings] = await Promise.all([snapshotChecklistFor('itr'), getSettings()])
+      const defaultFee = defaultServiceFeePaise(settings.itrTypeFees, b.filingType)
+      const defaultPlatform = settings.itrPlatformFeePaise ?? 0
       const needsDocs = docChecklist.some((c) => c.required)
       const g = await withTransaction(async (session) => {
         const number = 'ITR-' + (await nextSeq('itrFiling', 1000, session))
@@ -157,7 +173,7 @@ export function clientItrRoutes() {
         if (!needsDocs) {
           const tnum = 'HD-' + (await nextSeq('supportTicket', 1000, session))
           const [t] = await SupportTicket.create(
-            [{ number: tnum, user: req.auth.id, role: 'client', topic: 'itr', subject: 'ITR AY ' + b.assessmentYear + ' · ' + b.pan + ' (' + number + ')', ref: number }],
+            [{ number: tnum, user: req.auth.id, role, topic: 'itr', subject: 'ITR AY ' + b.assessmentYear + ' · ' + b.pan + ' (' + number + ')', ref: number }],
             { session },
           )
           await SupportMessage.create(
@@ -168,19 +184,95 @@ export function clientItrRoutes() {
         }
         const initialStatus = needsDocs ? 'draft' : 'requested'
         const [doc] = await ItrFiling.create(
-          [{ number, user: req.auth.id, ...b, docChecklist, status: initialStatus, ticket: ticketId, events: [{ status: initialStatus, at: new Date(), ...(needsDocs ? { note: 'Draft created; upload required documents to submit' } : {}) }] }],
+          [
+            {
+              number,
+              user: req.auth.id,
+              ...b,
+              incomeSources,
+              capitalGainsType,
+              docChecklist,
+              feePaise: defaultFee,
+              platformFeePaise: defaultPlatform,
+              status: initialStatus,
+              ticket: ticketId,
+              events: [{ status: initialStatus, at: new Date(), ...(needsDocs ? { note: 'Draft created; upload required documents to submit' } : {}) }],
+            },
+          ],
           { session },
         )
         return doc
       })
       if (!needsDocs) notify(g)
-      created(res, itrView(await withTicket(g), await getSettings()))
+      created(res, itrView(await withTicket(g), settings))
+    },
+  )
+
+  r.patch(
+    '/:number',
+    validate({
+      params: numberParam,
+      body: z.object({
+        assessmentYear: z.string().trim().regex(/^\d{4}-\d{2}$/, 'Choose a valid assessment year (e.g. 2026-27)').optional(),
+        filingType: z.enum(ITR_FILING_TYPES).optional(),
+        applicantName: z.string().trim().min(2, 'Enter applicant full name').max(120).optional(),
+        pan: z.string().trim().toUpperCase().regex(/^[A-Z]{5}[0-9]{4}[A-Z]$/, 'Enter a valid 10-character PAN (e.g. ABCDE1234F)').optional(),
+        contactPhone: z.string().trim().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit mobile number').optional(),
+        contactEmail: z.string().trim().toLowerCase().email('Enter a valid email address').max(120).optional(),
+        incomeSources: z.array(z.enum(ITR_INCOME_SOURCES)).min(1, 'Select at least one income source').max(ITR_INCOME_SOURCES.length).optional(),
+        capitalGainsType: z.enum(ITR_CAPITAL_GAINS_TYPES).optional(),
+        annualIncomeRange: z.enum(ITR_INCOME_RANGES).optional(),
+        taxRegime: z.enum(ITR_TAX_REGIMES).optional(),
+        note: z.string().trim().max(1000).optional(),
+      }),
+    }),
+    async (req, res) => {
+      const g = await own(req)
+      if (g.status !== 'draft') throw conflict('Only draft applications can be edited', 'ALREADY_SUBMITTED')
+      const b = req.valid.body
+      const incomeSources = b.incomeSources ? [...new Set(b.incomeSources)] : [...(g.incomeSources ?? [])]
+      const assessmentYear = b.assessmentYear ?? g.assessmentYear
+      const filingType = b.filingType ?? g.filingType
+      const annualIncomeRange = b.annualIncomeRange ?? g.annualIncomeRange
+      const capitalGainsType = incomeSources.includes('Capital Gains') ? (b.capitalGainsType ?? g.capitalGainsType ?? 'unsure') : 'unsure'
+      const elig = evaluateItrEligibility({ assessmentYear, filingType, incomeSources, annualIncomeRange, capitalGainsType })
+      if (!elig.eligible) throw new AppError(400, elig.code || 'INCOMPATIBLE_INCOME_SOURCES', elig.error, { recommendedFilingTypes: elig.recommendedFilingTypes })
+      const settings = await getSettings()
+      const set = {
+        ...(b.assessmentYear !== undefined ? { assessmentYear } : {}),
+        ...(b.filingType !== undefined ? { filingType } : {}),
+        ...(b.applicantName !== undefined ? { applicantName: b.applicantName } : {}),
+        ...(b.pan !== undefined ? { pan: b.pan } : {}),
+        ...(b.contactPhone !== undefined ? { contactPhone: b.contactPhone } : {}),
+        ...(b.contactEmail !== undefined ? { contactEmail: b.contactEmail } : {}),
+        ...(b.incomeSources !== undefined ? { incomeSources } : {}),
+        capitalGainsType,
+        ...(b.annualIncomeRange !== undefined ? { annualIncomeRange } : {}),
+        ...(b.taxRegime !== undefined ? { taxRegime: b.taxRegime } : {}),
+        ...(b.note !== undefined ? { note: b.note } : {}),
+      }
+      if (b.filingType !== undefined && b.filingType !== g.filingType && !g.paidAt && !g.docOverride) {
+        set.feePaise = defaultServiceFeePaise(settings.itrTypeFees, filingType)
+        set.platformFeePaise = settings.itrPlatformFeePaise ?? 0
+      }
+      const upd = await ItrFiling.findOneAndUpdate({ _id: g._id, status: 'draft' }, { $set: set }, { new: true })
+      if (!upd) throw conflict('Only draft applications can be edited', 'ALREADY_SUBMITTED')
+      notify(upd)
+      ok(res, itrView(await withTicket(upd), settings))
     },
   )
 
   r.post('/:number/submit', validate({ params: numberParam }), async (req, res) => {
     const g = await own(req)
     if (g.status !== 'draft') throw conflict('This application has already been submitted', 'ALREADY_SUBMITTED')
+    const elig = evaluateItrEligibility({
+      assessmentYear: g.assessmentYear,
+      filingType: g.filingType,
+      incomeSources: g.incomeSources,
+      annualIncomeRange: g.annualIncomeRange,
+      capitalGainsType: g.capitalGainsType,
+    })
+    if (!elig.eligible) throw new AppError(400, elig.code || 'INCOMPATIBLE_INCOME_SOURCES', elig.error, { recommendedFilingTypes: elig.recommendedFilingTypes })
     const missing = missingRequiredDocs(g)
     if (missing.length) throw conflict('Upload required documents before submitting: ' + missing.map((m) => m.name).join(', '), 'INCOMPLETE_DOCUMENTS')
     const upd = await withTransaction(async (session) => {
@@ -192,7 +284,7 @@ export function clientItrRoutes() {
       if (!ticketId) {
         const tnum = 'HD-' + (await nextSeq('supportTicket', 1000, session))
         const [t] = await SupportTicket.create(
-          [{ number: tnum, user: req.auth.id, role: 'client', topic: 'itr', subject: 'ITR AY ' + fresh.assessmentYear + ' · ' + fresh.pan + ' (' + fresh.number + ')', ref: fresh.number }],
+          [{ number: tnum, user: req.auth.id, role, topic: 'itr', subject: 'ITR AY ' + fresh.assessmentYear + ' · ' + fresh.pan + ' (' + fresh.number + ')', ref: fresh.number }],
           { session },
         )
         await SupportMessage.create(
@@ -258,18 +350,18 @@ export function clientItrRoutes() {
     await sendPrivate(res, d.file)
   })
 
-  /** Pay the fee set by the admin (fee + GST). */
+  /** Pay the fee set by the admin (service charge + platform charge + GST). */
   r.post('/:number/checkout', validate({ params: numberParam }), async (req, res) => {
     const g = await own(req)
     if (g.status === 'draft') throw conflict('Submit your application before paying', 'DRAFT_APPLICATION')
     if (missingRequiredDocs(g).length && !hasDocOverride(g)) throw conflict('Required documents are missing', 'INCOMPLETE_DOCUMENTS')
     if (g.feePaise == null) throw conflict('Our team has not set the fee yet', 'NO_FEE')
-    if (g.feePaise === 0) throw conflict('Fee is waived; no payment required', 'FEE_WAIVED')
+    if (g.feePaise === 0 && (g.platformFeePaise ?? 0) === 0) throw conflict('Fee is waived; no payment required', 'FEE_WAIVED')
     if (g.paidAt) throw conflict('Already paid', 'ALREADY_PAID')
     if (g.status === 'closed') throw conflict('This application is closed')
     const settings = await getSettings()
-    const t = membershipTotal(g.feePaise, settings.gstBp)
-    if (t.totalPaise <= 0) throw badRequest('Nothing to pay')
+    const t = filingTotal({ feePaise: g.feePaise, platformFeePaise: g.platformFeePaise ?? 0, gstBp: settings.gstBp })
+    if (t.totalPaise <= 0) throw conflict('Fee is waived; no payment required', 'FEE_WAIVED')
     const provider = gateway()
     const { payment, reused } = await startLockedFilingCheckout({
       Model: ItrFiling,
@@ -292,6 +384,9 @@ export function clientItrRoutes() {
 
   return r
 }
+
+export const clientItrRoutes = () => itrRoutesFor('client')
+export const advocateItrRoutes = () => itrRoutesFor('advocate')
 
 /* ================================================================== admin */
 
@@ -321,6 +416,7 @@ export function adminItrRoutes() {
           { pan: new RegExp(escapeRegex(q.q.toUpperCase()), 'i') },
           { assessmentYear: ayRe },
           { applicantName: re },
+          { incomeSources: re },
           ...(matchingUsers.length ? [{ user: { $in: matchingUsers } }] : []),
         ]
       }
@@ -374,6 +470,7 @@ export function adminItrRoutes() {
         .object({
           status: z.enum(ITR_STATUS),
           fee: z.number().min(0).max(1_000_000).refine(twoDp, 'Use at most two decimal places').optional(),
+          platformFee: z.number().min(0).max(1_000_000).refine(twoDp, 'Use at most two decimal places').optional(),
           filedRef: z.string().trim().max(40).optional(),
           note: z.string().trim().max(500).optional(),
           overrideMissingDocs: z.boolean().optional(),
@@ -404,17 +501,20 @@ export function adminItrRoutes() {
             )
           }
         }
+        const feeInputChanged = b.fee !== undefined || b.platformFee !== undefined
         const effectiveFee = b.fee !== undefined ? toPaise(b.fee) : g.feePaise
-        if (b.fee !== undefined && g.paidAt) throw conflict('The fee is already paid and cannot change', 'ALREADY_PAID')
-        if (effectiveFee == null && ['fee_pending', 'paid', 'processing', 'filed'].includes(b.status)) {
+        const effectivePlatform = b.platformFee !== undefined ? toPaise(b.platformFee) : (b.fee === 0 ? 0 : (g.platformFeePaise ?? 0))
+        const effectiveTotal = effectiveFee == null ? null : effectiveFee + effectivePlatform
+        if (feeInputChanged && g.paidAt) throw conflict('The fee is already paid and cannot change', 'ALREADY_PAID')
+        if (effectiveTotal == null && ['fee_pending', 'paid', 'processing', 'filed'].includes(b.status)) {
           throw conflict('Set a fee (or 0 to waive) before proceeding', 'NO_FEE')
         }
-        if (b.status === 'fee_pending' && effectiveFee <= 0) throw conflict('Fee is waived (₹0); move to processing or filed instead', 'FEE_WAIVED')
+        if (b.status === 'fee_pending' && effectiveTotal <= 0) throw conflict('Fee is waived (₹0); move to processing or filed instead', 'FEE_WAIVED')
         if (b.status === 'paid' && !g.paidAt) throw conflict('Wait for the client payment to complete', 'NOT_PAID')
-        if ((b.status === 'processing' || b.status === 'filed') && effectiveFee > 0 && !g.paidAt) {
+        if ((b.status === 'processing' || b.status === 'filed') && effectiveTotal > 0 && !g.paidAt) {
           throw conflict('The client has not paid the fee yet', 'NOT_PAID')
         }
-        if (b.fee !== undefined || b.status === 'closed' || b.status === 'filed') {
+        if (feeInputChanged || b.status === 'closed' || b.status === 'filed') {
           await cancelOpenForItr(session, g._id, 'ITR application updated by admin')
         }
         let ticketId = g.ticket
@@ -434,8 +534,16 @@ export function adminItrRoutes() {
         if (ticketId && !g.ticket) set.ticket = ticketId
         if (didOverride) set.docOverride = { reason: b.overrideReason, by: req.auth.id, at: new Date() }
         if (b.fee !== undefined) set.feePaise = toPaise(b.fee)
+        if (b.platformFee !== undefined || b.fee === 0) set.platformFeePaise = effectivePlatform
         if (b.filedRef) set.filedRef = b.filedRef
-        const pushEvents = [{ status: b.status, at: new Date(), note: b.note ?? (b.fee !== undefined ? (b.fee === 0 ? 'Fee waived (₹0)' : 'Fee set: ₹' + b.fee) : undefined) }]
+        const feeText = feeInputChanged
+          ? effectiveTotal === 0
+            ? 'Fee waived (₹0)'
+            : effectivePlatform > 0 && effectiveFee != null
+              ? 'Fee set: ₹' + toRupees(effectiveFee) + ' + platform ₹' + toRupees(effectivePlatform)
+              : 'Fee set: ₹' + toRupees(effectiveFee ?? 0)
+          : undefined
+        const pushEvents = [{ status: b.status, at: new Date(), note: b.note ?? feeText }]
         if (didOverride) pushEvents.unshift({ status: 'override', at: new Date(), note: 'Document override: ' + b.overrideReason })
         const doc = await ItrFiling.findByIdAndUpdate(
           g._id,
@@ -443,7 +551,11 @@ export function adminItrRoutes() {
           { new: true, session },
         )
         if (ticketId) {
-          const feeMsg = b.fee !== undefined ? (b.fee === 0 ? ' · Fee waived (₹0)' : ' · Fee ₹' + b.fee + ' + GST. Pay it in the app to proceed.') : ''
+          const feeMsg = feeInputChanged
+            ? effectiveTotal === 0
+              ? ' · Fee waived (₹0)'
+              : ' · Fee ₹' + toRupees(effectiveTotal ?? 0) + ' + GST. Pay it in the app to proceed.'
+            : ''
           const text =
             'Status: ' +
             STATUS_TEXT[b.status] +
@@ -457,17 +569,17 @@ export function adminItrRoutes() {
           await audit(req, { action: 'itr.override_docs', entityType: 'ItrFiling', entityId: g.number, after: { missing: missing.map((m) => m.key), reason: b.overrideReason } }, session)
         }
         await audit(req, { action: 'itr.' + b.status, entityType: 'ItrFiling', entityId: g.number, after: b }, session)
-        return doc
+        return { doc, feeChanged: feeInputChanged, effectiveTotal }
       })
-      notify(upd)
-      const feeNote = b.fee !== undefined ? (b.fee === 0 ? '. Fee waived.' : '. Fee: ₹' + b.fee + ' + GST.') : ''
+      notify(upd.doc)
+      const feeNote = upd.feeChanged ? (upd.effectiveTotal === 0 ? '. Fee waived.' : '. Fee: ₹' + toRupees(upd.effectiveTotal ?? 0) + ' + GST.') : ''
       notifyUser(
-        upd.user,
-        'ITR application ' + upd.number,
+        upd.doc.user,
+        'ITR application ' + upd.doc.number,
         STATUS_TEXT[b.status] + feeNote + (b.note ? ' ' + b.note : ''),
-        { kind: 'itr', id: upd.number },
+        { kind: 'itr', id: upd.doc.number },
       )
-      ok(res, itrView(await withTicket(upd), await getSettings()))
+      ok(res, itrView(await withTicket(upd.doc), await getSettings()))
     },
   )
 

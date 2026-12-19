@@ -45,15 +45,25 @@ export function advocatePayout(basePaise, { commissionBp, gstBp }) {
 
 /**
  * e-Challan payment (SCOPE-OF-WORK 9): the challan amounts are passed on to the traffic
- * department as they are; Vakeel Bhai adds its charge per challan, and GST applies to that
- * charge only.
+ * department as they are; Vakeel Bhai adds its legal charge per challan plus any flat
+ * platform charge, and GST applies to those charges only.
  */
-export function challanBill({ challanPaise, feePerChallanPaise, gstBp }) {
+export function challanBill({ challanPaise, feePerChallanPaise, platformFeePaise = 0, gstBp }) {
   if (!challanPaise.length || challanPaise.some((p) => !Number.isInteger(p) || p <= 0)) throw new Error('challanBill: bad challan amounts')
   const challans = challanPaise.reduce((a, p) => a + p, 0)
   const fee = feePerChallanPaise * challanPaise.length
-  const gst = applyBp(fee, gstBp)
-  return { challanPaise: challans, feePaise: fee, gstPaise: gst, totalPaise: challans + fee + gst, gstBp }
+  const platform = platformFeePaise ?? 0
+  const taxable = fee + platform
+  const gst = applyBp(taxable, gstBp)
+  return { challanPaise: challans, feePaise: fee, platformFeePaise: platform, gstPaise: gst, totalPaise: challans + taxable + gst, gstBp }
+}
+
+/** GST / ITR filing fee + optional platform charge, with GST on the combined taxable base. */
+export function filingTotal({ feePaise, platformFeePaise = 0, gstBp }) {
+  const platform = platformFeePaise ?? 0
+  const base = feePaise + platform
+  const gst = applyBp(base, gstBp)
+  return { pricePaise: feePaise, feePaise, platformFeePaise: platform, basePaise: base, gstPaise: gst, totalPaise: base + gst, gstBp }
 }
 
 /** Membership fee (after any offer discount) plus GST. */

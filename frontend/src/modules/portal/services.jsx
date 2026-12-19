@@ -169,11 +169,12 @@ const plateOk = (p) => PLATE_RE.test(p.replace(/[\s.-]/g, '').toUpperCase())
 
 const r2 = (n) => Math.round(n * 100) / 100
 /** Preview only: the server calculates the real bill at checkout (same formula). */
-function challanPreview(items, fee, gstRate) {
+function challanPreview(items, fee, platformFee, gstRate) {
   const challans = r2(items.reduce((a, c) => a + c.amount, 0))
   const charge = r2((fee ?? 0) * items.length)
-  const gst = r2(charge * gstRate)
-  return { challans, charge, gst, total: r2(challans + charge + gst) }
+  const platform = r2(platformFee ?? 0)
+  const gst = r2((charge + platform) * gstRate)
+  return { challans, charge, platform, gst, total: r2(challans + charge + platform + gst) }
 }
 
 const ORDER = {
@@ -252,7 +253,7 @@ export function Challan({ meta, apiBase = '/client', base = '/app/challan' }) {
   const cfg = meta.challan ?? {}
   const due = (challans.data?.challans ?? []).filter((c) => c.state === 'due')
   const chosen = due.filter((c) => sel.includes(c.id))
-  const bill = challanPreview(chosen, cfg.fee, meta.rates.gst)
+  const bill = challanPreview(chosen, cfg.fee, cfg.platformFee, meta.rates.gst)
   const hours = cfg.payWithinHours ?? 24
 
   const checkout = async () => {
@@ -388,6 +389,7 @@ export function Challan({ meta, apiBase = '/client', base = '/app/challan' }) {
                       <div className="flex flex-col gap-1.5">
                         <BillRow label={'Challans (' + chosen.length + ')'} value={inr(bill.challans)} />
                         <BillRow label="Legal charges" value={cfg.fee == null ? '—' : inr(bill.charge)} />
+                        {bill.platform > 0 ? <BillRow label="Platform charges" value={inr(bill.platform)} /> : null}
                         <BillRow label={'GST on charge (' + r2(meta.rates.gst * 100) + '%)'} value={cfg.fee == null ? '—' : inr(bill.gst)} />
                       </div>
                     ) : null}
@@ -526,6 +528,7 @@ export function ChallanOrder({ apiBase = '/client', base = '/app/challan', helpB
         ))}
         <span className="h-px bg-line my-1" />
         <BillRow label="Legal charges" value={inr(o.amounts.fee)} />
+        {(o.amounts.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(o.amounts.platformFee)} /> : null}
         <BillRow label={'GST on charge (' + o.amounts.gstPercent + '%)'} value={inr(o.amounts.gst)} />
         <BillRow label="Total paid" value={inr(o.amounts.total)} strong />
       </Card>

@@ -1,6 +1,27 @@
 import { bpToFraction, bpToPercent, percentToBp, toPaise, toRupees } from '../../utils/money.js'
+import { GST_RETURN_TYPES } from '../gstfiling/gstfiling.models.js'
+import { ITR_FILING_TYPES } from '../itrfiling/itrfiling.models.js'
 import { DEFAULT_COURT_LOCATIONS } from './courtLocations.js'
+import { ALL_INDIA_DISTRICTS, ALL_INDIA_STATES } from './indiaLocations.js'
 import { Settings } from './settings.model.js'
+
+const typeFeesView = (list, keys) => {
+  const map = new Map((list ?? []).map((x) => [x.type, x.feePaise]))
+  return Object.fromEntries(keys.map((k) => [k, map.get(k) == null ? null : toRupees(map.get(k))]))
+}
+
+const typeFeesPatch = (incoming, keys, currentList) => {
+  const map = new Map((currentList ?? []).map((x) => [x.type, x.feePaise ?? null]))
+  for (const k of keys) {
+    if (k in (incoming ?? {})) map.set(k, incoming[k] == null ? null : toPaise(incoming[k]))
+  }
+  return keys.map((k) => ({ type: k, feePaise: map.get(k) ?? null }))
+}
+
+export function defaultServiceFeePaise(list, key) {
+  const hit = (list ?? []).find((x) => x.type === key)
+  return hit?.feePaise == null ? null : hit.feePaise
+}
 
 const cloneLocations = (list) =>
   (list ?? []).map((st) => ({
@@ -11,7 +32,22 @@ const cloneLocations = (list) =>
 
 /** The one settings document, created with the scope defaults the first time it is read. */
 export async function getSettings(session) {
-  const s = await Settings.findOneAndUpdate({ _id: 'global' }, { $setOnInsert: { _id: 'global' } }, { upsert: true, new: true, setDefaultsOnInsert: true, session })
+  let s = await Settings.findOneAndUpdate(
+    { _id: 'global' },
+    { $setOnInsert: { _id: 'global', indiaLocationsSeeded: true } },
+    { upsert: true, new: true, setDefaultsOnInsert: true, session },
+  )
+  if (!s.indiaLocationsSeeded) {
+    const merged = await Settings.findOneAndUpdate(
+      { _id: 'global', indiaLocationsSeeded: { $ne: true } },
+      {
+        $addToSet: { states: { $each: ALL_INDIA_STATES }, districts: { $each: ALL_INDIA_DISTRICTS } },
+        $set: { indiaLocationsSeeded: true },
+      },
+      { new: true, session },
+    )
+    if (merged) s = merged
+  }
   return s
 }
 
@@ -30,7 +66,12 @@ export function toAdminView(s) {
     supportWhatsApp: s.supportWhatsApp,
     minWithdrawal: s.minWithdrawalPaise == null ? null : toRupees(s.minWithdrawalPaise),
     challanFee: s.challanFeePaise == null ? null : toRupees(s.challanFeePaise),
+    challanPlatformFee: toRupees(s.challanPlatformFeePaise ?? 0),
     challanPayHours: s.challanPayHours ?? 24,
+    gstPlatformFee: toRupees(s.gstPlatformFeePaise ?? 0),
+    gstFees: typeFeesView(s.gstTypeFees, GST_RETURN_TYPES),
+    itrPlatformFee: toRupees(s.itrPlatformFeePaise ?? 0),
+    itrFees: typeFeesView(s.itrTypeFees, ITR_FILING_TYPES),
     invoice: { legalName: s.invoice?.legalName ?? 'Vakeel Bhai', gstin: s.invoice?.gstin ?? '', address: s.invoice?.address ?? '', email: s.invoice?.email ?? '' },
     referral: {
       enabled: !!r.enabled,
@@ -55,7 +96,12 @@ export function fromAdminPatch(p, current) {
   if (p.supportWhatsApp !== undefined) out.supportWhatsApp = p.supportWhatsApp
   if (p.minWithdrawal !== undefined) out.minWithdrawalPaise = p.minWithdrawal == null ? null : toPaise(p.minWithdrawal)
   if (p.challanFee !== undefined) out.challanFeePaise = p.challanFee == null ? null : toPaise(p.challanFee)
+  if (p.challanPlatformFee !== undefined) out.challanPlatformFeePaise = toPaise(p.challanPlatformFee)
   if (p.challanPayHours !== undefined) out.challanPayHours = p.challanPayHours
+  if (p.gstPlatformFee !== undefined) out.gstPlatformFeePaise = toPaise(p.gstPlatformFee)
+  if (p.gstFees !== undefined) out.gstTypeFees = typeFeesPatch(p.gstFees, GST_RETURN_TYPES, current.gstTypeFees)
+  if (p.itrPlatformFee !== undefined) out.itrPlatformFeePaise = toPaise(p.itrPlatformFee)
+  if (p.itrFees !== undefined) out.itrTypeFees = typeFeesPatch(p.itrFees, ITR_FILING_TYPES, current.itrTypeFees)
   for (const k of LISTS) if (p[k] !== undefined) out[k] = p[k]
   if (p.courtLocations !== undefined) out.courtLocations = p.courtLocations
   if (p.invoice) out.invoice = { legalName: current.invoice?.legalName ?? 'Vakeel Bhai', gstin: current.invoice?.gstin ?? '', address: current.invoice?.address ?? '', email: current.invoice?.email ?? '', ...p.invoice }
@@ -88,6 +134,18 @@ export function toPublicView(s) {
     supportWhatsApp: s.supportWhatsApp,
     referralOn: !!s.referral?.enabled,
     referral: s.referral?.enabled ? { rewardType: s.referral.rewardType, reward: s.referral.rewardValue == null ? null : s.referral.rewardType === 'flat' ? toRupees(s.referral.rewardValue) : bpToPercent(s.referral.rewardValue) } : null,
-    challan: { fee: s.challanFeePaise == null ? null : toRupees(s.challanFeePaise), payWithinHours: s.challanPayHours ?? 24 },
+    challan: {
+      fee: s.challanFeePaise == null ? null : toRupees(s.challanFeePaise),
+      platformFee: toRupees(s.challanPlatformFeePaise ?? 0),
+      payWithinHours: s.challanPayHours ?? 24,
+    },
+    gstPricing: {
+      platformFee: toRupees(s.gstPlatformFeePaise ?? 0),
+      fees: typeFeesView(s.gstTypeFees, GST_RETURN_TYPES),
+    },
+    itrPricing: {
+      platformFee: toRupees(s.itrPlatformFeePaise ?? 0),
+      fees: typeFeesView(s.itrTypeFees, ITR_FILING_TYPES),
+    },
   }
 }

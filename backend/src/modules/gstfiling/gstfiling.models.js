@@ -37,8 +37,9 @@ const gstFilingSchema = new mongoose.Schema(
     docChecklist: { type: [checklistItemSchema], default: [] },
     docs: { type: [new mongoose.Schema({ file: fileRef, name: String, requirementKey: { type: String, trim: true, default: '' } }, { timestamps: { createdAt: true, updatedAt: false } })], default: [] },
     status: { type: String, enum: GST_STATUS, default: 'requested' },
-    /** Set by the admin; the client pays fee + GST. */
+    /** Set by default pricing or admin; the client pays (fee + platformFee) + GST. */
     feePaise: { type: Number, default: null, min: 0 },
+    platformFeePaise: { type: Number, default: 0, min: 0 },
     payment: { type: mongoose.Schema.Types.ObjectId, ref: 'Payment', default: null },
     paidAt: { type: Date, default: null },
     /** Atomic checkout lease preventing parallel open Payment creation. */

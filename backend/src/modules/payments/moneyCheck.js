@@ -44,6 +44,8 @@ export async function checkMoney() {
     if (!p.invoiceNo && (p.status === 'paid' || p.paidAt)) bad(w, 'paid but has no invoice number')
     if (p.purpose === 'service' || p.purpose === 'membership') {
       expect(w, 'taxable value', a.basePaise, a.feePaise - (a.discountPaise ?? 0))
+    } else if (p.purpose === 'gst' || p.purpose === 'itr') {
+      expect(w, 'taxable value', a.basePaise, a.feePaise + (a.platformFeePaise ?? 0) - (a.discountPaise ?? 0))
     }
     expect(w, 'amount paid (gateway + wallet)', a.totalPaise + (a.walletPaise ?? 0), a.basePaise + (a.gstPaise ?? 0))
     if (a.totalPaise < 0 || (a.walletPaise ?? 0) < 0) bad(w, 'negative amount')

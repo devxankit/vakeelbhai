@@ -432,6 +432,7 @@ export function ChallanDetail() {
             <p className="text-[12px] font-semibold text-muted">Bill</p>
             <BillRow label={'Challans (' + o.items.length + ')'} value={inr(o.amounts.challans)} />
             <BillRow label="Legal charges" value={inr(o.amounts.fee)} />
+            {(o.amounts.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(o.amounts.platformFee)} /> : null}
             <BillRow label={'GST on charge (' + o.amounts.gstPercent + '%)'} value={inr(o.amounts.gst)} />
             <BillRow label="Client paid" value={inr(o.amounts.total)} strong />
             {o.payment ? <p className="text-[12px] text-muted">Payment {o.payment.id} · {o.payment.provider} · {o.payment.status}</p> : null}

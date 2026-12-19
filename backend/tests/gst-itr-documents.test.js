@@ -787,4 +787,88 @@ describe('Shared dynamic documents, enhanced GST, and complete ITR filing', () =
     assert.equal([p1.status, p2.status].filter((s) => s === 201).length, 1)
     assert.equal((await t.api().get('/api/client/gst-filings/' + gstRace.id).set(bearer(c.tok)).expect(200)).body.data.docs.length, 15)
   })
+
+  test('Per-feature pricing & platform charges: settings, meta, GST & ITR defaults snapshot, checkout, invoice, and checkMoney', async () => {
+    await t
+      .api()
+      .patch('/api/admin/settings')
+      .set(bearer(admin))
+      .send({
+        gstPlatformFee: 50,
+        gstFees: { 'GSTR-3B': 500, 'New GST registration': 1400 },
+        itrPlatformFee: 99,
+        itrFees: { 'Salaried / Pension (ITR-1)': 499 },
+      })
+      .expect(200)
+
+    const meta = (await t.api().get('/api/meta').expect(200)).body.data
+    assert.equal(meta.gstPricing.platformFee, 50)
+    assert.equal(meta.gstPricing.fees['GSTR-3B'], 500)
+    assert.equal(meta.itrPricing.platformFee, 99)
+    assert.equal(meta.itrPricing.fees['Salaried / Pension (ITR-1)'], 499)
+
+    const c = await client('9876511044', 'Pricing Client')
+
+    // 1. GSTR-3B picks up default 500 + platform 50 = 550; 18% GST = 99 -> total 649
+    const gst = (
+      await t
+        .api()
+        .post('/api/client/gst-filings')
+        .set(bearer(c.tok))
+        .send({ returnType: 'GSTR-3B', gstin: '23BBBBB1111B1Z5', period: 'Jan 2027' })
+        .expect(201)
+    ).body.data
+    assert.deepEqual(gst.fee, { fee: 500, platformFee: 50, gst: 99, total: 649, gstPercent: 18 })
+
+    // 2. ITR-1 picks up default 499 + platform 99 = 598; 18% GST = 107.64 -> total 705.64
+    const itrDraft = (
+      await t
+        .api()
+        .post('/api/client/itr-filings')
+        .set(bearer(c.tok))
+        .send({
+          assessmentYear: '2026-27',
+          filingType: 'Salaried / Pension (ITR-1)',
+          applicantName: 'Pricing Client',
+          pan: 'PQRST1234Z',
+          contactPhone: '9876511044',
+          contactEmail: 'pricing@example.com',
+          incomeSources: ['Salary'],
+          annualIncomeRange: '₹5 Lakh – ₹10 Lakh',
+        })
+        .expect(201)
+    ).body.data
+    assert.deepEqual(itrDraft.fee, { fee: 499, platformFee: 99, gst: 107.64, total: 705.64, gstPercent: 18 })
+
+    // Changing settings later does not mutate existing application snapshots
+    await t
+      .api()
+      .patch('/api/admin/settings')
+      .set(bearer(admin))
+      .send({ gstPlatformFee: 200, itrPlatformFee: 300, itrFees: { 'Salaried / Pension (ITR-1)': 999 } })
+      .expect(200)
+
+    const itrFetched = (await t.api().get('/api/client/itr-filings/' + itrDraft.id).set(bearer(c.tok)).expect(200)).body.data
+    assert.deepEqual(itrFetched.fee, { fee: 499, platformFee: 99, gst: 107.64, total: 705.64, gstPercent: 18 })
+
+    // Submit ITR with required docs and pay
+    const itrSub = await fulfillAndSubmit(c.tok, '/api/client/itr-filings', itrDraft)
+    const coItr = (await t.api().post('/api/client/itr-filings/' + itrSub.id + '/checkout').set(bearer(c.tok)).expect(201)).body.data
+    assert.equal(coItr.gateway.amount, 70564)
+    await paySandbox(c.tok, coItr)
+
+    // Pay GST as well
+    const coGst = (await t.api().post('/api/client/gst-filings/' + gst.id + '/checkout').set(bearer(c.tok)).expect(201)).body.data
+    assert.equal(coGst.gateway.amount, 64900)
+    await paySandbox(c.tok, coGst)
+
+    // Invoice PDF generates cleanly for both
+    const invLink = (await t.api().get('/api/payments/' + coItr.payment.id + '/invoice-link').set(bearer(c.tok)).expect(200)).body.data
+    const pdfRes = await t.api().get(invLink.path).expect(200)
+    assert.equal(pdfRes.headers['content-type'], 'application/pdf')
+
+    // Money ledger check passes with zero discrepancies
+    const { checkMoney } = await import('../src/modules/payments/moneyCheck.js')
+    assert.deepEqual((await checkMoney()).problems, [])
+  })
 })

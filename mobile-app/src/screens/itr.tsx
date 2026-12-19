@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { toast, choose, confirm } from '../components/feedback';
-import { Camera, CircleCheck, Image as ImageIcon, MessageCircle, RefreshCw, Trash2, Upload } from 'lucide-react-native';
+import { Camera, Check, CircleCheck, Image as ImageIcon, MessageCircle, Pencil, RefreshCw, Trash2, TriangleAlert, Upload } from 'lucide-react-native';
 import T from '../components/T';
 import { AppBar, BillRow, Body, BottomBar, Button, Card, Chip, Divider, Field, Note, Pill, Tap, Timeline } from '../components/ui';
 import { LoadError, Loading, SecureImage, usePay } from '../components/data';
 import { colors } from '../theme';
 import { DocChecklistItem, DocRequirement, useApp } from '../store/AppStore';
+import { CAPITAL_GAINS_LABEL, CapitalGainsType, ITR_CAPITAL_GAINS_OPTIONS, ItrEligibilityResult, evaluateItrEligibility } from '../lib/itrEligibility';
 import { api, errText, photoForm } from '../api/client';
 import { choosePhoto, takePhoto } from '../utils/media';
 import { useApi } from '../api/hooks';
@@ -30,7 +31,7 @@ export function docVariants(item: { name: string }): string[] {
 }
 
 /** Fetches live active document requirements for 'gst' or 'itr' without hardcoded fallbacks. */
-export function useDynamicChecklist(service: 'gst' | 'itr', initial: DocRequirement[] = []) {
+export function useDynamicChecklist(service: 'gst' | 'itr', initial: DocRequirement[] = [], apiBase = '/client') {
   const [items, setItems] = useState<DocRequirement[]>(initial);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -38,7 +39,7 @@ export function useDynamicChecklist(service: 'gst' | 'itr', initial: DocRequirem
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    api('/client/document-requirements?service=' + service)
+    api(apiBase + '/document-requirements?service=' + service)
       .then(r => {
         if (!alive) return;
         if (Array.isArray(r.data)) setItems(r.data);
@@ -53,7 +54,7 @@ export function useDynamicChecklist(service: 'gst' | 'itr', initial: DocRequirem
     return () => {
       alive = false;
     };
-  }, [service, tick]);
+  }, [apiBase, service, tick]);
   return { items, loading, error, reload: () => setTick(t => t + 1) };
 }
 
@@ -437,6 +438,8 @@ type Itr = {
   contactPhone: string;
   contactEmail: string;
   incomeSources: string[];
+  capitalGainsType?: CapitalGainsType;
+  eligibility?: ItrEligibilityResult;
   annualIncomeRange: string;
   taxRegime: 'new' | 'old' | 'unsure';
   note: string;
@@ -447,7 +450,7 @@ type Itr = {
   status: 'draft' | 'requested' | 'in_review' | 'documents_needed' | 'fee_pending' | 'paid' | 'processing' | 'filed' | 'closed';
   feeWaived?: boolean;
   refunded?: boolean;
-  fee: { fee: number; gst: number; total: number; gstPercent: number } | null;
+  fee: { fee: number; platformFee?: number; gst: number; total: number; gstPercent: number } | null;
   paid: boolean;
   paidAt: string | null;
   filedRef: string | null;
@@ -486,12 +489,127 @@ function ItrShell({ navigation, children }: { navigation: any; children: React.R
   );
 }
 
+function IncomeSourcesSection({
+  incomeSourcesList,
+  selected,
+  onToggle,
+  eligibility,
+  assessmentYear,
+  capitalGainsType,
+  onCapitalGainsChange,
+  onSelectFilingType,
+}: {
+  incomeSourcesList: string[];
+  selected: string[];
+  onToggle: (s: string) => void;
+  eligibility: ItrEligibilityResult;
+  assessmentYear: string;
+  capitalGainsType: CapitalGainsType;
+  onCapitalGainsChange: (v: CapitalGainsType) => void;
+  onSelectFilingType?: (ft: string) => void;
+}) {
+  return (
+    <View style={{ gap: 8 }}>
+      <T size={13} w="semibold" color={colors.text2}>
+        Sources of income
+      </T>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {incomeSourcesList.map(s => {
+          const active = selected.includes(s);
+          return (
+            <Tap
+              key={s}
+              onPress={() => onToggle(s)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              style={{
+                height: 34,
+                paddingHorizontal: 12,
+                borderRadius: 999,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+                backgroundColor: active ? colors.ink : colors.white,
+                borderWidth: active ? 0 : 1,
+                borderColor: colors.lineStrong,
+              }}>
+              {active ? <Check size={14} color={colors.white} strokeWidth={2.5} /> : null}
+              <T w="semibold" size={13} color={active ? colors.white : colors.text}>
+                {s}
+              </T>
+            </Tap>
+          );
+        })}
+      </View>
+      <T size={12} color={colors.muted}>
+        Select all sources from which you earned income during the financial year.
+      </T>
+
+      {selected.length === 0 ? (
+        <Note tone="red" icon={TriangleAlert}>
+          Select at least one income source before submitting.
+        </Note>
+      ) : null}
+
+      {eligibility.needsCapitalGainsDetail ? (
+        <View style={{ backgroundColor: colors.surface2, borderRadius: 12, padding: 12, gap: 8, borderWidth: 1, borderColor: colors.line }}>
+          <T size={12.5} w="semibold" color={colors.text2} raw>
+            {tr('Capital Gains details') + ' (AY ' + assessmentYear + ')'}
+          </T>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {ITR_CAPITAL_GAINS_OPTIONS.map(opt => (
+              <Chip key={opt.value} label={opt.label} active={capitalGainsType === opt.value} onPress={() => onCapitalGainsChange(opt.value)} />
+            ))}
+          </View>
+        </View>
+      ) : null}
+
+      {!eligibility.eligible && eligibility.code === 'INCOMPATIBLE_INCOME_SOURCES' ? (
+        <View style={{ backgroundColor: colors.redSoft, borderRadius: 12, padding: 12, gap: 8, borderWidth: 1, borderColor: colors.red }}>
+          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
+            <TriangleAlert size={16} color={colors.red} style={{ marginTop: 2 }} />
+            <T size={12.5} w="semibold" color={colors.red} style={{ flex: 1 }} raw>
+              {eligibility.error ?? ''}
+            </T>
+          </View>
+          {eligibility.recommendedFilingTypes.length && onSelectFilingType ? (
+            <View style={{ gap: 6 }}>
+              <T size={12} w="semibold" color={colors.text2}>
+                Switch filing category:
+              </T>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {eligibility.recommendedFilingTypes.map(ft => (
+                  <Chip key={ft} label={ft} onPress={() => onSelectFilingType(ft)} />
+                ))}
+              </View>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
+      {eligibility.eligible && eligibility.requiresAdditionalChecks && eligibility.additionalChecks.length ? (
+        <Note tone="gold" icon={TriangleAlert}>
+          <T size={12.5} w="bold" color={colors.goldText}>
+            Additional eligibility checks required
+          </T>
+          {eligibility.additionalChecks.map((line, i) => (
+            <T key={i} size={12} color={colors.goldText} raw style={{ marginTop: 4 }}>
+              {'• ' + line}
+            </T>
+          ))}
+        </Note>
+      ) : null}
+    </View>
+  );
+}
+
 export function ItrFiling({ navigation }: P) {
-  const { meta, me } = useApp();
+  const { meta, me, user } = useApp();
+  const apiBase = user?.role === 'advocate' ? '/advocate' : '/client';
   useLang();
   const [page, setPage] = useState(1);
   const fetchLimit = Math.min(100, page * 20);
-  const list = useApi<Itr[]>('/client/itr-filings?limit=' + fetchLimit + '&page=1', { keepPrevious: true });
+  const list = useApi<Itr[]>(apiBase + '/itr-filings?limit=' + fetchLimit + '&page=1', { keepPrevious: true });
   const itrItems = list.data ?? [];
   useLive({ 'itr:update': list.reload, reconnect: list.reload });
 
@@ -502,15 +620,16 @@ export function ItrFiling({ navigation }: P) {
   const incomeSourcesList = useMemo(() => (cfg?.incomeSources?.length ? cfg.incomeSources : ['Salary', 'Business / Profession', 'House Property', 'Capital Gains', 'Freelance / Consultancy', 'Other Income']), [cfg?.incomeSources]);
   const incomeRanges = useMemo(() => (cfg?.incomeRanges?.length ? cfg.incomeRanges : ['Below ₹2.5 Lakh', '₹2.5 Lakh – ₹5 Lakh', '₹5 Lakh – ₹10 Lakh', '₹10 Lakh – ₹25 Lakh', 'Above ₹25 Lakh']), [cfg?.incomeRanges]);
 
-  const { items: docItems, loading: docsLoading, error: docsError, reload: reloadDocs } = useDynamicChecklist('itr', meta?.documentRequirements?.itr ?? []);
+  const { items: docItems, loading: docsLoading, error: docsError, reload: reloadDocs } = useDynamicChecklist('itr', meta?.documentRequirements?.itr ?? [], apiBase);
 
   const [ay, setAy] = useState(() => years[0]);
   const [filingType, setFilingType] = useState(() => filingTypes[0]);
   const [applicantName, setApplicantName] = useState(() => me?.user?.name ?? '');
   const [pan, setPan] = useState('');
   const [phone, setPhone] = useState(() => me?.user?.phone ?? '');
-  const [email, setEmail] = useState(() => me?.user?.email ?? '');
+  const [email, setEmail] = useState(() => me?.user?.email ?? (me as any)?.email ?? '');
   const [sources, setSources] = useState<string[]>(() => [incomeSourcesList[0]]);
+  const [cgType, setCgType] = useState<CapitalGainsType>('unsure');
   const [incomeRange, setIncomeRange] = useState(() => incomeRanges[1] ?? incomeRanges[0]);
   const [regime, setRegime] = useState<'new' | 'old' | 'unsure'>('unsure');
   const [note, setNote] = useState('');
@@ -519,6 +638,7 @@ export function ItrFiling({ navigation }: P) {
   const [busy, setBusy] = useState(false);
   const draftIdRef = useRef('');
   const uploadedRef = useRef<Set<string>>(new Set());
+  const sourcesTouchedRef = useRef(false);
 
   // Sync defaults if meta.itrConfig arrives/updates after mount
   useEffect(() => {
@@ -534,11 +654,32 @@ export function ItrFiling({ navigation }: P) {
     if (!incomeSourcesList.length) return;
     setSources(prev => {
       const valid = prev.filter(x => incomeSourcesList.includes(x));
-      return valid.length ? valid : [incomeSourcesList[0]];
+      if (valid.length || sourcesTouchedRef.current) return valid;
+      return [incomeSourcesList[0]];
     });
   }, [incomeSourcesList]);
 
-  const toggleSource = (s: string) => setSources(prev => (prev.includes(s) ? prev.filter(x => x !== s) : [...prev, s]));
+  const toggleSource = (s: string) => {
+    sourcesTouchedRef.current = true;
+    setSources(prev => {
+      const next = prev.includes(s) ? prev.filter(x => x !== s) : [...prev, s];
+      if (!next.includes('Capital Gains')) setCgType('unsure');
+      return next;
+    });
+  };
+
+  const eligibility = useMemo(
+    () =>
+      evaluateItrEligibility({
+        assessmentYear: ay,
+        filingType,
+        incomeSources: sources,
+        annualIncomeRange: incomeRange,
+        capitalGainsType: cgType,
+      }),
+    [ay, filingType, sources, incomeRange, cgType],
+  );
+
   const requiredDocs = docItems.filter(d => d.required);
   const missingReq = requiredDocs.filter(d => !staged[d.key]?.uri);
   const stagedChecklistUploads = docItems.filter(d => staged[d.key]?.uri);
@@ -550,6 +691,7 @@ export function ItrFiling({ navigation }: P) {
     /^[6-9]\d{9}$/.test(phone) &&
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) &&
     sources.length >= 1 &&
+    eligibility.eligible &&
     !docsLoading &&
     !docsError &&
     !overLimit &&
@@ -560,25 +702,24 @@ export function ItrFiling({ navigation }: P) {
     setBusy(true);
     try {
       let created: Itr | null = null;
+      const body = {
+        assessmentYear: ay,
+        filingType,
+        applicantName: applicantName.trim(),
+        pan,
+        contactPhone: phone,
+        contactEmail: email.trim(),
+        incomeSources: sources,
+        capitalGainsType: sources.includes('Capital Gains') ? cgType : 'unsure',
+        annualIncomeRange: incomeRange,
+        taxRegime: regime,
+        note: note.trim(),
+      };
       if (!draftIdRef.current) {
-        created = (
-          await api('/client/itr-filings', {
-            method: 'POST',
-            body: {
-              assessmentYear: ay,
-              filingType,
-              applicantName: applicantName.trim(),
-              pan,
-              contactPhone: phone,
-              contactEmail: email.trim(),
-              incomeSources: sources,
-              annualIncomeRange: incomeRange,
-              taxRegime: regime,
-              note: note.trim(),
-            },
-          })
-        ).data;
+        created = (await api(apiBase + '/itr-filings', { method: 'POST', body })).data;
         draftIdRef.current = created!.id;
+      } else {
+        created = (await api(apiBase + '/itr-filings/' + draftIdRef.current, { method: 'PATCH', body })).data;
       }
       const appId = draftIdRef.current;
 
@@ -606,7 +747,7 @@ export function ItrFiling({ navigation }: P) {
           form.append('name', u.name);
           if (u.requirementKey) form.append('requirementKey', u.requirementKey);
           if (u.replace) form.append('replace', 'true');
-          await api('/client/itr-filings/' + appId + '/documents', { method: 'POST', form });
+          await api(apiBase + '/itr-filings/' + appId + '/documents', { method: 'POST', form });
           uploadedRef.current.add(u.token);
         } catch {
           uploadFailed++;
@@ -619,7 +760,7 @@ export function ItrFiling({ navigation }: P) {
       }
       if (created?.status === 'draft' || requiredDocs.length > 0) {
         try {
-          await api('/client/itr-filings/' + appId + '/submit', { method: 'POST' });
+          await api(apiBase + '/itr-filings/' + appId + '/submit', { method: 'POST' });
         } catch (subErr: any) {
           if (subErr?.code !== 'ALREADY_SUBMITTED') throw subErr;
         }
@@ -628,6 +769,7 @@ export function ItrFiling({ navigation }: P) {
       uploadedRef.current.clear();
       setPan('');
       setNote('');
+      setCgType('unsure');
       setStaged({});
       setExtraUris([]);
       navigation.navigate('ItrDetail', { id: appId });
@@ -709,14 +851,16 @@ export function ItrFiling({ navigation }: P) {
         <Field label="Contact mobile number" value={phone} onChangeText={t => setPhone(t.replace(/\D/g, ''))} placeholder="10-digit mobile" keyboardType="phone-pad" maxLength={10} />
         <Field label="Contact email ID" value={email} onChangeText={setEmail} placeholder="Email for acknowledgement" keyboardType="email-address" autoCapitalize="none" maxLength={120} />
 
-        <T size={13} w="semibold" color={colors.text2}>
-          Sources of income
-        </T>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {incomeSourcesList.map(s => (
-            <Chip key={s} label={s} active={sources.includes(s)} onPress={() => toggleSource(s)} />
-          ))}
-        </View>
+        <IncomeSourcesSection
+          incomeSourcesList={incomeSourcesList}
+          selected={sources}
+          onToggle={toggleSource}
+          eligibility={eligibility}
+          assessmentYear={ay}
+          capitalGainsType={cgType}
+          onCapitalGainsChange={setCgType}
+          onSelectFilingType={setFilingType}
+        />
 
         <T size={13} w="semibold" color={colors.text2}>
           Approximate annual income
@@ -738,6 +882,32 @@ export function ItrFiling({ navigation }: P) {
 
         <Field label="Deductions or additional notes (optional)" value={note} onChangeText={setNote} multiline maxLength={1000} />
 
+        {(() => {
+          const base = meta?.itrPricing?.fees?.[filingType];
+          const pf = meta?.itrPricing?.platformFee ?? 0;
+          const gstRateVal = meta?.rates?.gst ?? 0.18;
+          const gstPct = Math.round(gstRateVal * 10000) / 100;
+          if (base == null && pf <= 0) return null;
+          const estGst = base != null ? Math.round((base + pf) * gstRateVal * 100) / 100 : null;
+          const estTotal = base != null ? Math.round((base + pf + (estGst ?? 0)) * 100) / 100 : null;
+          return (
+            <Card style={{ gap: 6, backgroundColor: colors.surface2 }}>
+              <T w="bold" size={12.5} color={colors.text2} raw>
+                {tr('Pricing for') + ' ' + filingType}
+              </T>
+              <BillRow label="ITR service charge" value={base != null ? inr(base) : tr('Quoted after review')} raw />
+              {pf > 0 ? <BillRow label="Platform charges" value={inr(pf)} /> : null}
+              {estTotal != null ? (
+                <>
+                  <BillRow label={tr('GST') + ' ' + gstPct + '%'} value={inr(estGst ?? 0)} raw />
+                  <Divider />
+                  <BillRow label="Estimated total" value={estTotal === 0 ? tr('Waived (₹0)') : inr(estTotal)} strong raw />
+                </>
+              ) : null}
+            </Card>
+          );
+        })()}
+
         <DocChecklistForm
           items={docItems}
           loading={docsLoading}
@@ -756,6 +926,10 @@ export function ItrFiling({ navigation }: P) {
           <T size={12} color={colors.red} center raw style={{ marginBottom: 6 }}>
             {tr('Maximum {n} documents allowed. Remove extra files to submit.', { n: maxDocs })}
           </T>
+        ) : !eligibility.eligible ? (
+          <T size={12} color={colors.red} center raw style={{ marginBottom: 6 }}>
+            {eligibility.error ?? ''}
+          </T>
         ) : missingReq.length > 0 && !docsLoading ? (
           <T size={12} color={colors.muted} center raw style={{ marginBottom: 6 }}>
             {'Attach required: ' + missingReq.map(d => d.name).join(', ')}
@@ -768,15 +942,33 @@ export function ItrFiling({ navigation }: P) {
 }
 
 export function ItrDetail({ navigation, route }: P) {
-  const { meta } = useApp();
+  const { meta, user } = useApp();
+  const apiBase = user?.role === 'advocate' ? '/advocate' : '/client';
   useLang();
   const id: string = route.params?.id;
-  const { data: g, error, reload } = useApi<Itr>('/client/itr-filings/' + id);
+  const { data: g, error, reload } = useApi<Itr>(apiBase + '/itr-filings/' + id);
   const { pay, sheet } = usePay();
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [editingDraft, setEditingDraft] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [draftEdit, setDraftEdit] = useState<{
+    assessmentYear: string;
+    filingType: string;
+    incomeSources: string[];
+    capitalGainsType: CapitalGainsType;
+    annualIncomeRange: string;
+    taxRegime: 'new' | 'old' | 'unsure';
+    note: string;
+  } | null>(null);
   useLive({ 'itr:update': p => p.number === id && reload(), reconnect: reload });
+
+  const cfg = meta?.itrConfig;
+  const years = useMemo(() => (cfg?.assessmentYears?.length ? cfg.assessmentYears : ['2026-27', '2025-26', '2024-25']), [cfg?.assessmentYears]);
+  const filingTypes = useMemo(() => (cfg?.filingTypes?.length ? cfg.filingTypes : ['Salaried / Pension (ITR-1)', 'Capital Gains / Multiple Properties (ITR-2)', 'Business / Profession (ITR-3)', 'Presumptive Business / Freelancer (ITR-4)', 'Other / Not sure']), [cfg?.filingTypes]);
+  const incomeSourcesList = useMemo(() => (cfg?.incomeSources?.length ? cfg.incomeSources : ['Salary', 'Business / Profession', 'House Property', 'Capital Gains', 'Freelance / Consultancy', 'Other Income']), [cfg?.incomeSources]);
+  const incomeRanges = useMemo(() => (cfg?.incomeRanges?.length ? cfg.incomeRanges : ['Below ₹2.5 Lakh', '₹2.5 Lakh – ₹5 Lakh', '₹5 Lakh – ₹10 Lakh', '₹10 Lakh – ₹25 Lakh', 'Above ₹25 Lakh']), [cfg?.incomeRanges]);
 
   if (error) return <ItrShell navigation={navigation}><LoadError error={error} onRetry={reload} /></ItrShell>;
   if (!g) return <ItrShell navigation={navigation}><Loading /></ItrShell>;
@@ -790,7 +982,7 @@ export function ItrDetail({ navigation, route }: P) {
       form.append('name', name);
       if (requirementKey) form.append('requirementKey', requirementKey);
       if (replaceDocId) form.append('replaceDocId', replaceDocId);
-      await api('/client/itr-filings/' + id + '/documents', { method: 'POST', form });
+      await api(apiBase + '/itr-filings/' + id + '/documents', { method: 'POST', form });
       toast.success(tr('Saved'), replaceDocId ? tr('Document replaced') : tr('Document uploaded'));
       reload();
     } catch (e) {
@@ -803,7 +995,7 @@ export function ItrDetail({ navigation, route }: P) {
   const deleteDoc = async (docId: string) => {
     setUploading(true);
     try {
-      await api('/client/itr-filings/' + id + '/documents/' + docId, { method: 'DELETE' });
+      await api(apiBase + '/itr-filings/' + id + '/documents/' + docId, { method: 'DELETE' });
       toast.success(tr('Removed'), tr('Document deleted'));
       reload();
     } catch (e) {
@@ -816,7 +1008,7 @@ export function ItrDetail({ navigation, route }: P) {
   const submitDraft = async () => {
     setSubmitting(true);
     try {
-      await api('/client/itr-filings/' + id + '/submit', { method: 'POST' });
+      await api(apiBase + '/itr-filings/' + id + '/submit', { method: 'POST' });
       toast.success(tr('Submitted'), tr('Your application was sent for review.'));
       reload();
     } catch (e) {
@@ -829,7 +1021,7 @@ export function ItrDetail({ navigation, route }: P) {
   const payFee = async () => {
     setPaying(true);
     try {
-      const co = (await api('/client/itr-filings/' + id + '/checkout', { method: 'POST' })).data;
+      const co = (await api(apiBase + '/itr-filings/' + id + '/checkout', { method: 'POST' })).data;
       await pay(co);
       toast.success(tr('Paid'), tr('Our team will proceed with filing.'));
       reload();
@@ -849,6 +1041,51 @@ export function ItrDetail({ navigation, route }: P) {
   const missingCount = g.missingRequiredDocs?.length ?? 0;
   const docsBlocked = missingCount > 0 && !g.docOverride;
   const canDeleteDocs = !g.paid && !['paid', 'processing', 'filed', 'closed'].includes(g.status);
+  const detailEligibility =
+    g.eligibility ??
+    evaluateItrEligibility({
+      assessmentYear: g.assessmentYear,
+      filingType: g.filingType,
+      incomeSources: g.incomeSources ?? [],
+      annualIncomeRange: g.annualIncomeRange,
+      capitalGainsType: g.capitalGainsType,
+    });
+
+  const openDraftEditor = () => {
+    setDraftEdit({
+      assessmentYear: g.assessmentYear,
+      filingType: g.filingType,
+      incomeSources: [...(g.incomeSources ?? [])],
+      capitalGainsType: g.capitalGainsType ?? 'unsure',
+      annualIncomeRange: g.annualIncomeRange,
+      taxRegime: g.taxRegime ?? 'unsure',
+      note: g.note ?? '',
+    });
+    setEditingDraft(true);
+  };
+
+  const draftEditEligibility = draftEdit ? evaluateItrEligibility(draftEdit) : null;
+
+  const saveDraftEdit = async () => {
+    if (!draftEdit || !draftEditEligibility?.eligible) return;
+    setSavingDraft(true);
+    try {
+      await api(apiBase + '/itr-filings/' + id, {
+        method: 'PATCH',
+        body: {
+          ...draftEdit,
+          capitalGainsType: draftEdit.incomeSources.includes('Capital Gains') ? draftEdit.capitalGainsType : 'unsure',
+        },
+      });
+      toast.success(tr('Saved'), tr('Draft details updated.'));
+      setEditingDraft(false);
+      reload();
+    } catch (e) {
+      toast.error(tr('Could not update'), errText(e));
+    } finally {
+      setSavingDraft(false);
+    }
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -860,16 +1097,80 @@ export function ItrDetail({ navigation, route }: P) {
       />
       <Body>
         {isDraft ? (
-          <Card style={{ gap: 8, borderColor: colors.orange, borderWidth: 1 }}>
-            <T w="bold" size={14}>
-              Draft application — not submitted yet
-            </T>
-            <T size={12.5} color={colors.text2} raw>
-              {missingCount > 0
-                ? 'Upload remaining required documents (' + g.missingRequiredDocs!.map(m => m.name).join(', ') + ') below to submit.'
-                : 'All required documents are uploaded. Submit now so our team can review your ITR.'}
-            </T>
-            <Button title="Submit application" loading={submitting} disabled={missingCount > 0} onPress={submitDraft} />
+          <Card style={{ gap: 10, borderColor: colors.orange, borderWidth: 1 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <T w="bold" size={14} style={{ flex: 1 }}>
+                Draft application — not submitted yet
+              </T>
+              {!editingDraft ? <Button title="Edit details" small variant="line" icon={Pencil} onPress={openDraftEditor} /> : null}
+            </View>
+            {!detailEligibility.eligible ? <Note tone="red" icon={TriangleAlert}>{detailEligibility.error ?? ''}</Note> : null}
+            {editingDraft && draftEdit && draftEditEligibility ? (
+              <View style={{ gap: 10 }}>
+                <T size={13} w="semibold" color={colors.text2}>
+                  Assessment year
+                </T>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {years.map(y => (
+                    <Chip key={y} label={'AY ' + y} active={draftEdit.assessmentYear === y} onPress={() => setDraftEdit(prev => (prev ? { ...prev, assessmentYear: y } : prev))} />
+                  ))}
+                </View>
+                <T size={13} w="semibold" color={colors.text2}>
+                  Filing category
+                </T>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {filingTypes.map(ft => (
+                    <Chip key={ft} label={ft} active={draftEdit.filingType === ft} onPress={() => setDraftEdit(prev => (prev ? { ...prev, filingType: ft } : prev))} />
+                  ))}
+                </View>
+                <IncomeSourcesSection
+                  incomeSourcesList={incomeSourcesList}
+                  selected={draftEdit.incomeSources}
+                  onToggle={s =>
+                    setDraftEdit(prev => {
+                      if (!prev) return prev;
+                      const next = prev.incomeSources.includes(s) ? prev.incomeSources.filter(x => x !== s) : [...prev.incomeSources, s];
+                      return { ...prev, incomeSources: next, capitalGainsType: next.includes('Capital Gains') ? prev.capitalGainsType : 'unsure' };
+                    })
+                  }
+                  eligibility={draftEditEligibility}
+                  assessmentYear={draftEdit.assessmentYear}
+                  capitalGainsType={draftEdit.capitalGainsType}
+                  onCapitalGainsChange={capitalGainsType => setDraftEdit(prev => (prev ? { ...prev, capitalGainsType } : prev))}
+                  onSelectFilingType={filingType => setDraftEdit(prev => (prev ? { ...prev, filingType } : prev))}
+                />
+                <T size={13} w="semibold" color={colors.text2}>
+                  Approximate annual income
+                </T>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {incomeRanges.map(r => (
+                    <Chip key={r} label={r} active={draftEdit.annualIncomeRange === r} onPress={() => setDraftEdit(prev => (prev ? { ...prev, annualIncomeRange: r } : prev))} />
+                  ))}
+                </View>
+                <T size={13} w="semibold" color={colors.text2}>
+                  Preferred tax regime
+                </T>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {REGIME_OPTIONS.map(o => (
+                    <Chip key={o.key} label={o.label} active={draftEdit.taxRegime === o.key} onPress={() => setDraftEdit(prev => (prev ? { ...prev, taxRegime: o.key } : prev))} />
+                  ))}
+                </View>
+                <Field label="Notes (optional)" value={draftEdit.note} onChangeText={note => setDraftEdit(prev => (prev ? { ...prev, note } : prev))} multiline maxLength={1000} />
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <Button title="Save changes" small style={{ flex: 1 }} loading={savingDraft} disabled={!draftEditEligibility.eligible} onPress={saveDraftEdit} />
+                  <Button title="Cancel" small variant="line" disabled={savingDraft} onPress={() => setEditingDraft(false)} />
+                </View>
+              </View>
+            ) : (
+              <>
+                <T size={12.5} color={colors.text2} raw>
+                  {missingCount > 0
+                    ? 'Upload remaining required documents (' + g.missingRequiredDocs!.map(m => m.name).join(', ') + ') below to submit.'
+                    : 'All required documents are uploaded. Submit now so our team can review your ITR.'}
+                </T>
+                <Button title="Submit application" loading={submitting} disabled={missingCount > 0 || !detailEligibility.eligible} onPress={submitDraft} />
+              </>
+            )}
           </Card>
         ) : null}
 
@@ -881,6 +1182,7 @@ export function ItrDetail({ navigation, route }: P) {
               Service fee
             </T>
             <BillRow label="ITR filing fee" value={inr(g.fee.fee)} />
+            {(g.fee.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(g.fee.platformFee ?? 0)} /> : null}
             <BillRow label={tr('GST') + ' ' + g.fee.gstPercent + '%'} value={inr(g.fee.gst)} raw />
             <Divider />
             <BillRow label="To pay" value={inr(g.fee.total)} strong />
@@ -926,6 +1228,9 @@ export function ItrDetail({ navigation, route }: P) {
           <BillRow label="Applicant" value={g.applicantName} />
           <BillRow label="PAN" value={g.pan} />
           <BillRow label="Income sources" value={(g.incomeSources ?? []).join(', ')} />
+          {(g.incomeSources ?? []).includes('Capital Gains') && g.capitalGainsType ? (
+            <BillRow label="Capital gains type" value={CAPITAL_GAINS_LABEL[g.capitalGainsType] ?? g.capitalGainsType} />
+          ) : null}
           <BillRow label="Income range" value={g.annualIncomeRange} />
           <BillRow label="Mobile" value={'+91 ' + g.contactPhone} />
           <BillRow label="Email" value={g.contactEmail} />
@@ -949,7 +1254,7 @@ export function ItrDetail({ navigation, route }: P) {
           docs={g.docs}
           open={open}
           uploading={uploading}
-          docBasePath={'/client/itr-filings/' + id + '/documents'}
+          docBasePath={apiBase + '/itr-filings/' + id + '/documents'}
           emptyText="Add your PAN card, Form 16, bank passbook or supporting income documents."
           onUpload={uploadDoc}
           onDelete={canDeleteDocs ? deleteDoc : undefined}

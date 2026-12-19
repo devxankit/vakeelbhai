@@ -370,6 +370,7 @@ export function Field({
   keyboardType,
   maxLength,
   hint,
+  error,
   autoFocus,
   big,
   autoCapitalize,
@@ -384,6 +385,7 @@ export function Field({
   keyboardType?: KeyboardTypeOptions;
   maxLength?: number;
   hint?: string;
+  error?: string;
   autoFocus?: boolean;
   big?: boolean;
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
@@ -401,8 +403,8 @@ export function Field({
       <View
         style={{
           minHeight: multiline ? 104 : big ? 52 : 46,
-          borderWidth: focus ? 1.5 : 1,
-          borderColor: focus ? colors.ink : colors.lineStrong,
+          borderWidth: focus || error ? 1.5 : 1,
+          borderColor: error ? colors.red : focus ? colors.ink : colors.lineStrong,
           borderRadius: radius.md,
           backgroundColor: colors.white,
           flexDirection: 'row',
@@ -445,7 +447,11 @@ export function Field({
           }}
         />
       </View>
-      {hint ? (
+      {error ? (
+        <T size={12} color={colors.red}>
+          {error}
+        </T>
+      ) : hint ? (
         <T size={12} color={colors.muted}>
           {hint}
         </T>
@@ -466,6 +472,7 @@ export function Select({
   placeholder = 'Select',
   raw = true,
   disabled = false,
+  error,
 }: {
   label?: string;
   value: string;
@@ -475,6 +482,7 @@ export function Select({
   /** Options are names (cities, states) and are shown untranslated. */
   raw?: boolean;
   disabled?: boolean;
+  error?: string;
 }) {
   useLang();
   const insets = useSafeAreaInsets();
@@ -498,12 +506,17 @@ export function Select({
         onPress={() => setOpen(true)}
         accessibilityRole="button"
         accessibilityLabel={(label ? tr(label) + ': ' : '') + (value || tr(placeholder))}
-        style={{ height: 46, borderWidth: 1, borderColor: colors.lineStrong, borderRadius: radius.md, backgroundColor: colors.white, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, gap: 8, opacity: disabled ? 0.65 : 1 }}>
+        style={{ height: 46, borderWidth: error ? 1.5 : 1, borderColor: error ? colors.red : colors.lineStrong, borderRadius: radius.md, backgroundColor: colors.white, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, gap: 8, opacity: disabled ? 0.65 : 1 }}>
         <T w="medium" size={15} color={value ? colors.text : colors.faint} style={{ flex: 1 }} numberOfLines={1} raw={!!value && raw}>
           {value || placeholder}
         </T>
         <ChevronDown size={19} color={colors.muted} />
       </Tap>
+      {error ? (
+        <T size={12} color={colors.red}>
+          {error}
+        </T>
+      ) : null}
       <Modal visible={open} transparent animationType="slide" onRequestClose={close} statusBarTranslucent>
         <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
           <Pressable onPress={close} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }} accessibilityLabel={tr('Close')} />
@@ -738,11 +751,12 @@ export function EmptyState({ title, sub, action, onAction, icon: Icon }: { title
 }
 
 /** Green / gold / grey note box. */
-export function Note({ children, tone = 'green', icon: Icon }: { children: React.ReactNode; tone?: 'green' | 'gold' | 'orange' | 'neutral'; icon?: LucideIcon }) {
+export function Note({ children, tone = 'green', icon: Icon }: { children: React.ReactNode; tone?: 'green' | 'gold' | 'orange' | 'red' | 'neutral'; icon?: LucideIcon }) {
   const c = {
     green: { bg: colors.greenSoft, fg: colors.greenText },
     gold: { bg: colors.goldTint, fg: colors.goldText },
     orange: { bg: '#FDF3EA', fg: colors.orangeText },
+    red: { bg: colors.redSoft, fg: colors.red },
     neutral: { bg: colors.surface2, fg: colors.text2 },
   }[tone];
   return (

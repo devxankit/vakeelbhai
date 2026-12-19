@@ -11,6 +11,7 @@ import { colors } from '../theme';
 import * as A from '../screens/auth';
 import * as C from '../screens/client';
 import * as X from '../screens/services';
+import { CaseTransfers } from '../screens/transfers';
 import * as V from '../screens/advocate';
 import * as S from '../screens/shared';
 import { tr, useLang } from '../i18n';
@@ -161,6 +162,7 @@ export default function RootNavigator() {
 
         <Stack.Screen name="Chat" component={S.Chat} />
         <Stack.Screen name="Notifications" component={S.Notifications} />
+        <Stack.Screen name="CaseTransfers" component={CaseTransfers} />
         <Stack.Screen name="Settings" component={S.Settings} />
         <Stack.Screen name="Help" component={S.Help} />
         <Stack.Screen name="NewTicket" component={S.NewTicket} />

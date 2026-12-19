@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
-import { BadgeCheck, BarChart3, Briefcase, Car, ClipboardList, Contact, FileCheck2, FileText, Headset, Receipt, Tag, Inbox, IndianRupee, Landmark, CreditCard, FolderTree, History, LayoutDashboard, LogOut, Menu, Settings as SettingsIcon, UserCog, Users, X } from 'lucide-react'
+import { ArrowLeftRight, BadgeCheck, BarChart3, Briefcase, Car, ClipboardList, Contact, FileCheck2, FileText, Headset, Receipt, Tag, Inbox, IndianRupee, Landmark, CreditCard, FolderTree, History, LayoutDashboard, LogOut, Menu, Settings as SettingsIcon, UserCog, Users, X } from 'lucide-react'
 import { Button, Field, Note, PasswordField, PageLoader, Wordmark, cx } from '@/components/ui'
 import { IMG } from '@/lib/catalog'
 import { useTitle } from '@/lib/format'
@@ -12,6 +12,7 @@ import { Account, AuditLogPage, Categories, Dashboard, SettingsPage, Team } from
 import { AdvocateDetail, Advocates, Clients, Plans } from './people'
 import { RequestDetail, Requests } from './requests'
 import { CaseFiles } from './caseFiles'
+import { CaseTransferDetail, CaseTransfers } from './transfers'
 import { Payments, Withdrawals } from './money'
 import { ChallanDetail, Challans, HelpDesk, HelpDeskTicket } from './service'
 import { ContentPage, GstFilingDetail, GstFilings, OffersPage, Reports } from './growth'
@@ -27,6 +28,7 @@ const NAV = [
   { to: '/admin', end: true, label: 'Dashboard', icon: LayoutDashboard },
   { to: '/admin/requests', label: 'Request queue', icon: Inbox },
   { to: '/admin/case-files', label: 'Case files', icon: Briefcase },
+  { to: '/admin/transfers', label: 'Case transfers', icon: ArrowLeftRight },
   { to: '/admin/advocates', label: 'Advocates', icon: BadgeCheck },
   { to: '/admin/clients', label: 'Clients', icon: Contact },
   { to: '/admin/payments', label: 'Payments', icon: IndianRupee },
@@ -103,6 +105,8 @@ export default function AdminApp() {
           <Route path="requests/:id" element={<RequestDetail />} />
           <Route path="case-files" element={<CaseFiles />} />
           <Route path="case-files/:id" element={<RequestDetail backTo="/admin/case-files" backLabel="Case files" />} />
+          <Route path="transfers" element={<CaseTransfers />} />
+          <Route path="transfers/:id" element={<CaseTransferDetail />} />
           <Route path="advocates" element={<Advocates />} />
           <Route path="advocates/:id" element={<AdvocateDetail />} />
           <Route path="clients" element={<Clients />} />

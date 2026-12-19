@@ -6,6 +6,8 @@ import { badRequest } from '../../utils/errors.js'
 import { ok } from '../../utils/http.js'
 import { twoDp } from '../../utils/money.js'
 import { audit, diff } from '../audit/audit.service.js'
+import { GST_RETURN_TYPES } from '../gstfiling/gstfiling.models.js'
+import { ITR_FILING_TYPES } from '../itrfiling/itrfiling.models.js'
 import { Settings } from './settings.model.js'
 import { fromAdminPatch, getSettings, toAdminView } from './settings.service.js'
 
@@ -13,6 +15,11 @@ import { fromAdminPatch, getSettings, toAdminView } from './settings.service.js'
 const names = (max, len) => z.array(z.string().trim().min(2).max(len)).min(1).max(max).transform((l) => [...new Set(l)])
 const percent = z.number().min(0).max(100).refine(twoDp, 'At most 2 decimal places')
 const rupees = z.number().min(0).max(10_000_000).refine(twoDp, 'At most 2 decimal places')
+
+const feeMap = (allowed, label) =>
+  z
+    .record(z.string(), rupees.nullable())
+    .refine((r) => Object.keys(r).every((k) => allowed.includes(k)), 'Unknown ' + label + ' type')
 
 const patchSchema = z
   .object({
@@ -23,6 +30,11 @@ const patchSchema = z
     walletMaxUsePercent: percent.nullable().optional(),
     minWithdrawal: rupees.nullable().optional(),
     challanFee: rupees.nullable().optional(),
+    challanPlatformFee: rupees.optional(),
+    gstPlatformFee: rupees.optional(),
+    gstFees: feeMap(GST_RETURN_TYPES, 'GST').optional(),
+    itrPlatformFee: rupees.optional(),
+    itrFees: feeMap(ITR_FILING_TYPES, 'ITR').optional(),
     invoice: z
       .object({
         legalName: z.string().trim().min(2).max(120),
@@ -33,7 +45,7 @@ const patchSchema = z
       .partial()
       .strict()
       .optional(),
-    districts: names(1000, 60).optional(),
+    districts: names(2000, 60).optional(),
     states: names(60, 60).optional(),
     courtLocations: z
       .array(

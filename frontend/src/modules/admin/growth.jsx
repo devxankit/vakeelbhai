@@ -496,16 +496,17 @@ export function GstFilingDetail() {
   const toast = useToast()
   const { isSuper } = useAdmin()
   const { data: g, error, loading, reload } = useAdminData('/admin/gst-filings/' + id)
-  const [f, setF] = useState({ status: 'in_review', fee: '', filedRef: '', note: '', overrideMissingDocs: false, overrideReason: '' })
+  const [f, setF] = useState({ status: 'in_review', fee: '', platformFee: '', filedRef: '', note: '', overrideMissingDocs: false, overrideReason: '' })
   const [busy, setBusy] = useState(false)
   const [refunding, setRefunding] = useState(false)
   const [previewDoc, setPreviewDoc] = useState(null)
   const syncedId = useRef('')
   useLive('admin', { 'gst:update': (p) => p.number === id && reload(), reconnect: reload })
   useEffect(() => {
-    if (g && syncedId.current !== g.id + ':' + g.status + ':' + (g.fee?.fee ?? '')) {
-      syncedId.current = g.id + ':' + g.status + ':' + (g.fee?.fee ?? '')
-      setF({ status: g.status === 'requested' ? 'in_review' : g.status === 'draft' ? 'closed' : g.status, fee: g.fee ? String(g.fee.fee) : '', filedRef: g.filedRef ?? '', note: '', overrideMissingDocs: false, overrideReason: '' })
+    const syncKey = g ? `${g.id}:${g.status}:${g.fee?.fee ?? ''}:${g.fee?.platformFee ?? ''}` : ''
+    if (g && syncedId.current !== syncKey) {
+      syncedId.current = syncKey
+      setF({ status: g.status === 'requested' ? 'in_review' : g.status === 'draft' ? 'closed' : g.status, fee: g.fee ? String(g.fee.fee) : '', platformFee: g.fee ? String(g.fee.platformFee ?? 0) : '', filedRef: g.filedRef ?? '', note: '', overrideMissingDocs: false, overrideReason: '' })
     }
   }, [g])
   if (error) return <LoadError error={error} onRetry={reload} />
@@ -513,11 +514,14 @@ export function GstFilingDetail() {
   const save = async () => {
     setBusy(true)
     try {
+      const feeChanged = !g.paid && f.fee !== '' && Number(f.fee) !== g.fee?.fee
+      const pfChanged = !g.paid && f.platformFee !== '' && Number(f.platformFee) !== (g.fee?.platformFee ?? 0)
       const body = {
         status: f.status,
         ...(f.note.trim() ? { note: f.note.trim() } : {}),
         ...(f.filedRef.trim() && f.status === 'filed' ? { filedRef: f.filedRef.trim() } : {}),
-        ...(!g.paid && f.fee !== '' && Number(f.fee) !== g.fee?.fee ? { fee: Number(f.fee) } : {}),
+        ...(feeChanged ? { fee: Number(f.fee) } : {}),
+        ...(pfChanged ? { platformFee: Number(f.platformFee) } : {}),
         ...(f.overrideMissingDocs ? { overrideMissingDocs: true, overrideReason: f.overrideReason.trim() } : {}),
       }
       await adminApi('/admin/gst-filings/' + id + '/update', { method: 'POST', body })
@@ -609,7 +613,18 @@ export function GstFilingDetail() {
           <Card className="p-4 flex flex-col gap-3">
             <p className="text-[12px] font-semibold text-muted">Status</p>
             <Pill tone={GST_STATUS[g.status]?.[1] ?? 'neutral'}>{GST_STATUS[g.status]?.[0] ?? g.status}</Pill>
-            {g.feeWaived ? <BillRow label="Fee" value="Waived (₹0)" /> : g.fee ? <BillRow label={'Fee + GST ' + g.fee.gstPercent + '%'} value={inr(g.fee.total) + (g.paid ? ' · paid' : g.refunded ? ' · refunded' : ' · unpaid')} /> : <BillRow label="Fee" value="Not quoted yet" />}
+            {g.feeWaived ? (
+              <BillRow label="Fee" value="Waived (₹0)" />
+            ) : g.fee ? (
+              <>
+                <BillRow label="Service charge" value={inr(g.fee.fee)} />
+                {(g.fee.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(g.fee.platformFee)} /> : null}
+                <BillRow label={'GST ' + g.fee.gstPercent + '%'} value={inr(g.fee.gst)} />
+                <BillRow label="Total" value={inr(g.fee.total) + (g.paid ? ' · paid' : g.refunded ? ' · refunded' : ' · unpaid')} strong />
+              </>
+            ) : (
+              <BillRow label="Fee" value="Not quoted yet" />
+            )}
             {g.filedRef ? <BillRow label="ARN" value={g.filedRef} /> : null}
           </Card>
           {g.status !== 'closed' ? (
@@ -625,7 +640,12 @@ export function GstFilingDetail() {
                 </Note>
               ) : null}
               <Select label="Status" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })} options={GST_EDIT_STATUS.map((k) => ({ value: k, label: GST_STATUS[k][0] }))} />
-              {!g.paid ? <Field label="Service fee (₹, before GST)" type="number" min={0} value={f.fee} onChange={(e) => setF({ ...f, fee: e.target.value })} hint="Set 0 to waive fee; >0 requires client payment" /> : null}
+              {!g.paid ? (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <Field label="Service charge (₹)" type="number" min={0} step="0.01" value={f.fee} onChange={(e) => setF({ ...f, fee: e.target.value })} hint="0 = waive" />
+                  <Field label="Platform charge (₹)" type="number" min={0} step="0.01" value={f.platformFee} onChange={(e) => setF({ ...f, platformFee: e.target.value })} hint="Before GST" />
+                </div>
+              ) : null}
               {f.status === 'filed' ? <Field label="ARN (acknowledgement number)" value={f.filedRef} onChange={(e) => setF({ ...f, filedRef: e.target.value.toUpperCase() })} /> : null}
               {isSuper &&
               !g.docOverride &&

@@ -15,7 +15,7 @@ export function docVariants(item) {
 }
 
 /** Fetches live active document requirements for 'gst' or 'itr' without caching. */
-export function useDynamicChecklist(service, initial = []) {
+export function useDynamicChecklist(service, initial = [], apiBase = '/client') {
   const [items, setItems] = useState(initial)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -23,14 +23,14 @@ export function useDynamicChecklist(service, initial = []) {
   useEffect(() => {
     let alive = true
     setLoading(true)
-    userApi('/client/document-requirements?service=' + service)
+    userApi(apiBase + '/document-requirements?service=' + service)
       .then((r) => alive && (setItems(Array.isArray(r.data) ? r.data : []), setError('')))
       .catch((e) => alive && setError(e?.message || 'Could not load document checklist'))
       .finally(() => alive && setLoading(false))
     return () => {
       alive = false
     }
-  }, [service, tick])
+  }, [apiBase, service, tick])
   return { items, loading, error, reload: () => setTick((t) => t + 1) }
 }
 

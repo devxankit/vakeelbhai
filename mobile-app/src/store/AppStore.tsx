@@ -89,7 +89,7 @@ export type Me = ClientMe | AdvocateMe;
 export type DocAppliesTo = 'gst' | 'itr' | 'both';
 export type DocRequirement = { id: string; key: string; name: string; description: string; appliesTo: DocAppliesTo; required: boolean; order: number };
 export type DocChecklistItem = { key: string; name: string; description: string; required: boolean; order: number };
-export type ItrConfig = { assessmentYears: string[]; filingTypes: string[]; incomeSources: string[]; incomeRanges: string[] };
+export type ItrConfig = { assessmentYears: string[]; filingTypes: string[]; incomeSources: string[]; incomeRanges: string[]; capitalGainsTypes?: string[] };
 
 export type MetaCategory = { key: string; name: string; short: string; covers: string; gstOnService?: boolean; commission?: number | null };
 export type Plan = {
@@ -120,7 +120,9 @@ export type Meta = {
   withdrawalAmounts?: number[];
   supportWhatsApp: string;
   referralOn: boolean;
-  challan: { fee: number | null; payWithinHours: number; lookup: boolean; vehicleTypes: string[] };
+  challan: { fee: number | null; platformFee?: number; payWithinHours: number; lookup: boolean; vehicleTypes: string[] };
+  gstPricing?: { platformFee: number; fees: Record<string, number | null> };
+  itrPricing?: { platformFee: number; fees: Record<string, number | null> };
   supportTopics: string[];
   gstReturnTypes: string[];
   caseStages?: string[];

@@ -365,6 +365,7 @@ export function Notifications({ navigation }: P) {
     else if (l.kind === 'challan' && l.id) navigation.navigate('ChallanReceipt', { id: l.id });
     else if (l.kind === 'gst' && l.id) navigation.navigate('GstDetail', { id: l.id });
     else if (l.kind === 'itr' && l.id) navigation.navigate('ItrDetail', { id: l.id });
+    else if (l.kind === 'transfer') navigation.navigate('CaseTransfers', { role: user?.role === 'advocate' ? 'advocate' : 'client' });
     else if (l.kind === 'wallet') navigation.navigate(user?.role === 'advocate' ? 'AdvTabs' : 'ClientTabs', { screen: user?.role === 'advocate' ? 'AdvWallet' : 'Wallet' });
     else if (l.kind === 'membership') navigation.navigate('MembershipCard');
     else if (l.kind === 'verification') reloadMe().then(m => resetTo(navigation, m?.kind === 'advocate' ? advocateRoute(m) : { name: 'Splash' })).catch(() => {});

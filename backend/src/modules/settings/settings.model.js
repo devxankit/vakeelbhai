@@ -1,5 +1,6 @@
 import mongoose from 'mongoose'
 import { DEFAULT_COURT_LOCATIONS } from './courtLocations.js'
+import { ALL_INDIA_DISTRICTS, ALL_INDIA_STATES } from './indiaLocations.js'
 
 /**
  * Admin-controlled business settings: a single document (_id "global").
@@ -11,8 +12,8 @@ import { DEFAULT_COURT_LOCATIONS } from './courtLocations.js'
  * will store the rates that applied when it was paid (Phase 4), so history never changes.
  */
 /** Starting values of the lists the admin can edit in Settings. */
-const DISTRICTS = ['Indore', 'Bhopal', 'Ujjain', 'Gwalior', 'Jabalpur', 'Dewas', 'Sagar', 'Ratlam', 'Mumbai', 'Pune', 'Delhi', 'Jaipur', 'Lucknow', 'Ahmedabad', 'Kolkata', 'Bengaluru', 'Hyderabad', 'Chennai']
-const STATES = ['Madhya Pradesh', 'Maharashtra', 'Delhi', 'Rajasthan', 'Uttar Pradesh', 'Gujarat', 'West Bengal', 'Karnataka', 'Telangana', 'Tamil Nadu']
+const DISTRICTS = ALL_INDIA_DISTRICTS
+const STATES = ALL_INDIA_STATES
 const DECLINE_REASONS = ['Not my practice area', 'Too many active cases', 'Conflict of interest', 'Not available this week']
 
 const settingsSchema = new mongoose.Schema(
@@ -59,14 +60,30 @@ const settingsSchema = new mongoose.Schema(
     supportWhatsApp: { type: String, default: '', match: /^(|\d{10,15})$/ },
     /** Tracks one-time seeding of initial shared GST/ITR document requirements. */
     docsSeeded: { type: Boolean, default: false },
+    /** Tracks one-time backfill of all Indian states & cities on existing databases. */
+    indiaLocationsSeeded: { type: Boolean, default: false },
     /**
      * e-Challan (SCOPE-OF-WORK 9): Vakeel Bhai pays the challan for the client and charges
      * this amount per challan (paise) plus GST on it. null = not decided yet; checkout stays
      * closed until the admin sets it.
      */
     challanFeePaise: { type: Number, default: null, min: 0 },
+    /** Optional flat platform charge per e-Challan order (paise), taxed with GST alongside challanFeePaise. */
+    challanPlatformFeePaise: { type: Number, default: 0, min: 0 },
     /** Promise shown to the client: the challan is paid to the department within this many hours. */
     challanPayHours: { type: Number, default: 24, min: 1, max: 240 },
+    /** GST filing default pricing: platform fee (paise) + per-return-type default service charge (paise). */
+    gstPlatformFeePaise: { type: Number, default: 0, min: 0 },
+    gstTypeFees: {
+      type: [{ _id: false, type: { type: String, required: true, trim: true }, feePaise: { type: Number, default: null, min: 0 } }],
+      default: [],
+    },
+    /** ITR filing default pricing: platform fee (paise) + per-filing-type default service charge (paise). */
+    itrPlatformFeePaise: { type: Number, default: 0, min: 0 },
+    itrTypeFees: {
+      type: [{ _id: false, type: { type: String, required: true, trim: true }, feePaise: { type: Number, default: null, min: 0 } }],
+      default: [],
+    },
     /** Business details printed on GST invoices. The GSTIN is empty until the client provides it. */
     invoice: {
       legalName: { type: String, trim: true, maxlength: 120, default: 'Vakeel Bhai' },

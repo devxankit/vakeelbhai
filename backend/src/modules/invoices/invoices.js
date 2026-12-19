@@ -60,19 +60,38 @@ async function invoiceData(p) {
     lines.push(['GST ' + gstPct + '%', p.amounts.gstPaise])
   } else if (p.purpose === 'challan') {
     const o = await ChallanOrder.findById(p.challanOrder).lean()
+    const pf = o?.amounts.platformFeePaise ?? p.amounts.platformFeePaise ?? 0
     subject = 'e-Challan payment ' + (o?.number ?? '') + ' · ' + (o ? prettyPlate(o.vehicle.plate) : '')
     for (const c of o?.items ?? []) lines.push(['Challan ' + c.challanNo + ' · ' + c.offence + ' (paid to the department, no GST)', c.amountPaise])
-    lines.push(['Legal charges (taxable)', o?.amounts.feePaise ?? 0, true])
-    lines.push(['GST ' + gstPct + '% on the service charge', p.amounts.gstPaise])
+    lines.push(['Legal charges (taxable)', o?.amounts.feePaise ?? 0, pf === 0])
+    if (pf > 0) {
+      lines.push(['Platform charges (taxable)', pf])
+      lines.push(['Taxable charges subtotal', (o?.amounts.feePaise ?? 0) + pf, true])
+    }
+    lines.push(['GST ' + gstPct + '% on charges', p.amounts.gstPaise])
   } else if (p.purpose === 'gst') {
     const g = await GstFiling.findById(p.gstFiling).lean()
+    const pf = p.amounts.platformFeePaise ?? 0
     subject = 'GST filing assistance · ' + (g?.number ?? '') + ' · ' + (g?.returnType ?? '')
-    lines.push(['GST filing service fee', p.amounts.basePaise, true])
+    if (pf > 0) {
+      lines.push(['GST filing service charge', p.amounts.feePaise])
+      lines.push(['Platform charges', pf])
+      lines.push(['Taxable value', p.amounts.basePaise, true])
+    } else {
+      lines.push(['GST filing service fee', p.amounts.basePaise, true])
+    }
     lines.push(['GST ' + gstPct + '%', p.amounts.gstPaise])
   } else if (p.purpose === 'itr') {
     const g = await ItrFiling.findById(p.itrFiling).lean()
+    const pf = p.amounts.platformFeePaise ?? 0
     subject = 'ITR filing assistance · ' + (g?.number ?? '') + (g?.assessmentYear ? ' · AY ' + g.assessmentYear : '')
-    lines.push(['ITR filing service fee', p.amounts.basePaise, true])
+    if (pf > 0) {
+      lines.push(['ITR filing service charge', p.amounts.feePaise])
+      lines.push(['Platform charges', pf])
+      lines.push(['Taxable value', p.amounts.basePaise, true])
+    } else {
+      lines.push(['ITR filing service fee', p.amounts.basePaise, true])
+    }
     lines.push(['GST ' + gstPct + '%', p.amounts.gstPaise])
   }
   return { settings, user, city: [prof?.city, prof?.state].filter(Boolean).join(', '), lines, subject }

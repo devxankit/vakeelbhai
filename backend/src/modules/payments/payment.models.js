@@ -37,6 +37,7 @@ const paymentSchema = new mongoose.Schema(
     planBenefits: { type: [String], default: undefined },
     amounts: {
       feePaise: { type: Number, required: true },
+      platformFeePaise: { type: Number, default: 0 },
       discountPaise: { type: Number, default: 0 },
       basePaise: { type: Number, required: true },
       gstPaise: { type: Number, default: 0 },

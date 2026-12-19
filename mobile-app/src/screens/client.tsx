@@ -21,6 +21,7 @@ import {
   Pencil,
   Plus,
   Receipt,
+  RefreshCw,
   Search,
   Settings as SettingsIcon,
   Share2,
@@ -486,6 +487,9 @@ export function ClientHome({ navigation }: P) {
           </View>
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <QuickCard icon={FileCheck2} title="ITR filing" sub="Income tax returns" onPress={() => navigation.navigate('ItrFiling')} />
+            <QuickCard icon={RefreshCw} title="Case transfer" sub="Move ongoing case" onPress={() => navigation.navigate('CaseTransfers', { role: 'client' })} />
+          </View>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
             <QuickCard icon={Headset} title="Help desk" sub="Talk to our team" onPress={() => navigation.navigate('Help')} />
           </View>
         </View>
@@ -1173,6 +1177,13 @@ export function RequestDetail({ navigation, route }: P) {
             </View>
           </Card>
         ) : null}
+        {['assigned', 'quoted', 'paid'].includes(r.status) ? (
+          <Tap onPress={() => navigation.navigate('CaseTransfers', { role: 'client', source: r.id })} hitSlop={8}>
+            <T w="semibold" size={12.5} color={colors.muted} center>
+              Need a different advocate? Request case transfer
+            </T>
+          </Tap>
+        ) : null}
         <Tap onPress={() => navigation.navigate('NewTicket', { topic: 'services', ref: r.id })} hitSlop={8}>
           <T w="semibold" size={12.5} color={colors.goldText} center>
             Need help with this request? Contact support
@@ -1782,6 +1793,8 @@ export function ClientProfile({ navigation }: P) {
           <ListRow icon={Receipt} title="GST filing" onPress={() => navigation.navigate('GstFiling')} />
           <Divider />
           <ListRow icon={FileCheck2} title="ITR filing" onPress={() => navigation.navigate('ItrFiling')} />
+          <Divider />
+          <ListRow icon={RefreshCw} title="Case transfer" sub="Transfer ongoing case or change advocate" onPress={() => navigation.navigate('CaseTransfers', { role: 'client' })} />
           <Divider />
           <ListRow icon={Gift} title="Refer and earn" onPress={() => navigation.navigate('Refer')} />
           <Divider />

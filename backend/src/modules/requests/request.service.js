@@ -179,9 +179,13 @@ export const clientTabFilter = (tab) => (tab === 'completed' ? { status: { $in: 
  * Same district first (SCOPE-OF-WORK 12: filtered by category, district and active membership).
  */
 export async function eligibleAdvocates(r) {
-  const declined = new Set(r.assignments.filter((a) => a.response === 'declined').map((a) => String(a.advocate)))
+  const excluded = new Set(
+    r.assignments
+      .filter((a) => a.response === 'declined' || (a.response === 'withdrawn' && /^Transferred:/i.test(a.reason || '')))
+      .map((a) => String(a.advocate)),
+  )
   const profiles = await AdvocateProfile.find({ 'verification.status': 'approved', practice: r.category }).lean()
-  const ids = profiles.map((p) => p.user).filter((id) => !declined.has(String(id)))
+  const ids = profiles.map((p) => p.user).filter((id) => !excluded.has(String(id)))
   const now = new Date()
   const [users, members, load] = await Promise.all([
     User.find({ _id: { $in: ids }, role: 'advocate', status: 'active' }).lean(),
@@ -193,7 +197,7 @@ export async function eligibleAdvocates(r) {
   const activeOf = new Map(load.map((x) => [String(x._id), x.n]))
   const district = r.district.toLowerCase()
   return profiles
-    .filter((p) => userOf.has(String(p.user)) && memberOf.has(String(p.user)) && !declined.has(String(p.user)))
+    .filter((p) => userOf.has(String(p.user)) && memberOf.has(String(p.user)) && !excluded.has(String(p.user)))
     .map((p) => {
       const u = userOf.get(String(p.user))
       return {

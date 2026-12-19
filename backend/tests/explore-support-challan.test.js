@@ -159,7 +159,7 @@ describe('e-Challan', () => {
     assert.ok(list.every((x) => x.state === 'due'))
     const res = await t.api().post('/api/client/challans/checkout').set(bearer(c.tok)).send({ vehicleId: v.id, challans: [list[0].id] }).expect(503)
     assert.equal(res.body.error.code, 'CHALLAN_CLOSED')
-    assert.deepEqual((await t.api().get('/api/meta').expect(200)).body.data.challan, { fee: null, payWithinHours: 24, lookup: true, vehicleTypes: ['bike', 'car', 'auto', 'commercial', 'other'] })
+    assert.deepEqual((await t.api().get('/api/meta').expect(200)).body.data.challan, { fee: null, platformFee: 0, payWithinHours: 24, lookup: true, vehicleTypes: ['bike', 'car', 'auto', 'commercial', 'other'] })
   })
 
   test('pay: challans + charge per challan + GST on the charge; then processing within 24 hours; admin completes with the receipt', async () => {
@@ -171,7 +171,7 @@ describe('e-Challan', () => {
     const co = await payChallans(c, v, ids)
     const fee = 49 * ids.length
     const gst = Math.round(fee * 0.18 * 100) / 100
-    assert.deepEqual(co.order.amounts, { challans, fee, gst, total: Math.round((challans + fee + gst) * 100) / 100, gstPercent: 18 })
+    assert.deepEqual(co.order.amounts, { challans, fee, platformFee: 0, gst, total: Math.round((challans + fee + gst) * 100) / 100, gstPercent: 18 })
 
     const order = (await t.api().get('/api/client/challans/orders/' + co.order.id).set(bearer(c.tok)).expect(200)).body.data
     assert.equal(order.status, 'processing')
@@ -260,5 +260,27 @@ describe('e-Challan', () => {
     const done = (await t.api().get('/api/advocate/challans/orders/' + co.order.id).set(bearer(a.tok)).expect(200)).body.data
     assert.equal(done.status, 'completed')
     assert.equal(done.departmentRef, 'MPTD-ADV-9911')
+  })
+
+  test('challan platform charge adds flat fee before GST and reflects in order & invoice', async () => {
+    await t.api().patch('/api/admin/settings').set(bearer(admin)).send({ challanFee: 49, challanPlatformFee: 11 }).expect(200)
+    const meta = (await t.api().get('/api/meta').expect(200)).body.data
+    assert.equal(meta.challan.fee, 49)
+    assert.equal(meta.challan.platformFee, 11)
+
+    const c = await client('9876500399')
+    const { v, list } = await vehicleWithChallans(c)
+    const ids = list.slice(0, 1).map((x) => x.id)
+    const challans = list[0].amount
+    const co = await payChallans(c, v, ids)
+    // Legal charge 49 + platform charge 11 = 60; GST 18% on 60 = 10.80
+    assert.deepEqual(co.order.amounts, {
+      challans,
+      fee: 49,
+      platformFee: 11,
+      gst: 10.8,
+      total: Math.round((challans + 60 + 10.8) * 100) / 100,
+      gstPercent: 18,
+    })
   })
 })

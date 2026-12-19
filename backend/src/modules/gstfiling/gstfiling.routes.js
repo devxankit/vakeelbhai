@@ -13,8 +13,8 @@ import { gateway } from '../../providers/payments/index.js'
 import { toAdmins, toUser } from '../../realtime/io.js'
 import { audit } from '../audit/audit.service.js'
 import { nextSeq } from '../common/counter.model.js'
-import { getSettings } from '../settings/settings.service.js'
-import { membershipTotal } from '../pricing/pricing.js'
+import { defaultServiceFeePaise, getSettings } from '../settings/settings.service.js'
+import { filingTotal } from '../pricing/pricing.js'
 import { User } from '../users/user.model.js'
 import { Payment } from '../payments/payment.models.js'
 import { cancelOpenForGst, paymentView, refundPayment } from '../payments/payment.service.js'
@@ -32,8 +32,10 @@ const STATUS_TEXT = { draft: 'Draft', requested: 'Requested', in_review: 'In rev
 export function gstView(g, settings) {
   const gstBp = settings?.gstBp ?? 1800
   const paidAmt = g.paidAt && g.paidPayment?.amounts
-  const feePaise = paidAmt ? paidAmt.basePaise : g.feePaise
-  const t = feePaise != null ? membershipTotal(feePaise, paidAmt ? (g.paidPayment.rates?.gstBp ?? gstBp) : gstBp) : null
+  const feePaise = paidAmt ? paidAmt.feePaise : g.feePaise
+  const platformFeePaise = paidAmt ? (paidAmt.platformFeePaise ?? 0) : (g.platformFeePaise ?? 0)
+  const effectiveGstBp = paidAmt ? (g.paidPayment.rates?.gstBp ?? gstBp) : gstBp
+  const t = feePaise != null ? filingTotal({ feePaise, platformFeePaise, gstBp: effectiveGstBp }) : null
   const refunded = g.paidPayment?.status === 'refunded'
   const missing = missingRequiredDocs(g)
   return {
@@ -56,12 +58,10 @@ export function gstView(g, settings) {
     docOverride: g.docOverride?.at ? { reason: g.docOverride.reason || '', at: iso(g.docOverride.at) } : null,
     docs: g.docs.map((d) => ({ id: String(d._id), name: d.name ?? '', requirementKey: d.requirementKey || null, at: iso(d.createdAt) })),
     status: g.status,
-    fee: paidAmt
-      ? { fee: toRupees(paidAmt.basePaise), gst: toRupees(paidAmt.gstPaise), total: toRupees(paidAmt.basePaise + paidAmt.gstPaise), gstPercent: (g.paidPayment.rates?.gstBp ?? gstBp) / 100 }
-      : t
-        ? { fee: toRupees(t.basePaise), gst: toRupees(t.gstPaise), total: toRupees(t.totalPaise), gstPercent: gstBp / 100 }
-        : null,
-    feeWaived: g.feePaise === 0 && !g.paidAt,
+    fee: t
+      ? { fee: toRupees(t.feePaise), platformFee: toRupees(t.platformFeePaise), gst: toRupees(t.gstPaise), total: toRupees(t.totalPaise), gstPercent: effectiveGstBp / 100 }
+      : null,
+    feeWaived: g.feePaise === 0 && (g.platformFeePaise ?? 0) === 0 && !g.paidAt,
     paid: !!g.paidAt && !refunded,
     refunded,
     paidAt: iso(g.paidAt),
@@ -128,7 +128,12 @@ export function clientGstRoutes() {
     }),
     async (req, res) => {
       const b = req.valid.body
-      const docChecklist = b.returnType === 'New GST registration' ? await snapshotChecklistFor('gst') : []
+      const [docChecklist, settings] = await Promise.all([
+        b.returnType === 'New GST registration' ? snapshotChecklistFor('gst') : Promise.resolve([]),
+        getSettings(),
+      ])
+      const defaultFee = defaultServiceFeePaise(settings.gstTypeFees, b.returnType)
+      const defaultPlatform = settings.gstPlatformFeePaise ?? 0
       const needsDocs = docChecklist.some((c) => c.required)
       const g = await withTransaction(async (session) => {
         const number = 'GST-' + (await nextSeq('gstFiling', 1000, session))
@@ -140,11 +145,26 @@ export function clientGstRoutes() {
           ticketId = t._id
         }
         const initialStatus = needsDocs ? 'draft' : 'requested'
-        const [doc] = await GstFiling.create([{ number, user: req.auth.id, ...b, docChecklist, status: initialStatus, ticket: ticketId, events: [{ status: initialStatus, at: new Date(), ...(needsDocs ? { note: 'Draft created; upload required documents to submit' } : {}) }] }], { session })
+        const [doc] = await GstFiling.create(
+          [
+            {
+              number,
+              user: req.auth.id,
+              ...b,
+              docChecklist,
+              feePaise: defaultFee,
+              platformFeePaise: defaultPlatform,
+              status: initialStatus,
+              ticket: ticketId,
+              events: [{ status: initialStatus, at: new Date(), ...(needsDocs ? { note: 'Draft created; upload required documents to submit' } : {}) }],
+            },
+          ],
+          { session },
+        )
         return doc
       })
       if (!needsDocs) notify(g)
-      created(res, gstView(await withTicket(g), await getSettings()))
+      created(res, gstView(await withTicket(g), settings))
     },
   )
 
@@ -222,18 +242,18 @@ export function clientGstRoutes() {
     await sendPrivate(res, d.file)
   })
 
-  /** Pay the fee the team set (fee + GST). */
+  /** Pay the fee the team set (service charge + platform charge + GST). */
   r.post('/:number/checkout', validate({ params: numberParam }), async (req, res) => {
     const g = await own(req)
     if (g.status === 'draft') throw conflict('Submit your application before paying', 'DRAFT_APPLICATION')
     if (missingRequiredDocs(g).length && !hasDocOverride(g)) throw conflict('Required documents are missing', 'INCOMPLETE_DOCUMENTS')
     if (g.feePaise == null) throw conflict('Our team has not set the fee yet', 'NO_FEE')
-    if (g.feePaise === 0) throw conflict('Fee is waived; no payment required', 'FEE_WAIVED')
+    if (g.feePaise === 0 && (g.platformFeePaise ?? 0) === 0) throw conflict('Fee is waived; no payment required', 'FEE_WAIVED')
     if (g.paidAt) throw conflict('Already paid', 'ALREADY_PAID')
     if (g.status === 'closed') throw conflict('This request is closed')
     const settings = await getSettings()
-    const t = membershipTotal(g.feePaise, settings.gstBp)
-    if (t.totalPaise <= 0) throw badRequest('Nothing to pay')
+    const t = filingTotal({ feePaise: g.feePaise, platformFeePaise: g.platformFeePaise ?? 0, gstBp: settings.gstBp })
+    if (t.totalPaise <= 0) throw conflict('Fee is waived; no payment required', 'FEE_WAIVED')
     const provider = gateway()
     const { payment, reused } = await startLockedFilingCheckout({
       Model: GstFiling,
@@ -305,6 +325,7 @@ export function adminGstRoutes() {
         .object({
           status: z.enum(GST_STATUS),
           fee: z.number().min(0).max(1_000_000).refine(twoDp, 'Use at most two decimal places').optional(),
+          platformFee: z.number().min(0).max(1_000_000).refine(twoDp, 'Use at most two decimal places').optional(),
           filedRef: z.string().trim().max(40).optional(),
           note: z.string().trim().max(500).optional(),
           overrideMissingDocs: z.boolean().optional(),
@@ -335,11 +356,14 @@ export function adminGstRoutes() {
             )
           }
         }
+        const feeInputChanged = b.fee !== undefined || b.platformFee !== undefined
         const effectiveFee = b.fee !== undefined ? toPaise(b.fee) : g.feePaise
-        if (b.fee !== undefined && g.paidAt) throw conflict('The fee is already paid and cannot change', 'ALREADY_PAID')
-        if (b.status === 'filed' && effectiveFee == null) throw conflict('Set a fee (or 0 to waive) before marking filed', 'NO_FEE')
-        if (b.status === 'filed' && effectiveFee > 0 && !g.paidAt) throw conflict('The client has not paid the fee yet', 'NOT_PAID')
-        if (b.fee !== undefined || b.status === 'closed' || b.status === 'filed') {
+        const effectivePlatform = b.platformFee !== undefined ? toPaise(b.platformFee) : (b.fee === 0 ? 0 : (g.platformFeePaise ?? 0))
+        const effectiveTotal = effectiveFee == null ? null : effectiveFee + effectivePlatform
+        if (feeInputChanged && g.paidAt) throw conflict('The fee is already paid and cannot change', 'ALREADY_PAID')
+        if (b.status === 'filed' && effectiveTotal == null) throw conflict('Set a fee (or 0 to waive) before marking filed', 'NO_FEE')
+        if (b.status === 'filed' && effectiveTotal > 0 && !g.paidAt) throw conflict('The client has not paid the fee yet', 'NOT_PAID')
+        if (feeInputChanged || b.status === 'closed' || b.status === 'filed') {
           await cancelOpenForGst(session, g._id, 'GST filing updated by admin')
         }
         let ticketId = g.ticket
@@ -353,8 +377,16 @@ export function adminGstRoutes() {
         if (ticketId && !g.ticket) set.ticket = ticketId
         if (didOverride) set.docOverride = { reason: b.overrideReason, by: req.auth.id, at: new Date() }
         if (b.fee !== undefined) set.feePaise = toPaise(b.fee)
+        if (b.platformFee !== undefined || b.fee === 0) set.platformFeePaise = effectivePlatform
         if (b.filedRef) set.filedRef = b.filedRef
-        const pushEvents = [{ status: b.status, at: new Date(), note: b.note ?? (b.fee !== undefined ? (b.fee === 0 ? 'Fee waived (₹0)' : 'Fee set: ₹' + b.fee) : undefined) }]
+        const feeText = feeInputChanged
+          ? effectiveTotal === 0
+            ? 'Fee waived (₹0)'
+            : effectivePlatform > 0 && effectiveFee != null
+              ? 'Fee set: ₹' + toRupees(effectiveFee) + ' + platform ₹' + toRupees(effectivePlatform)
+              : 'Fee set: ₹' + toRupees(effectiveFee ?? 0)
+          : undefined
+        const pushEvents = [{ status: b.status, at: new Date(), note: b.note ?? feeText }]
         if (didOverride) pushEvents.unshift({ status: 'override', at: new Date(), note: 'Document override: ' + b.overrideReason })
         const doc = await GstFiling.findByIdAndUpdate(
           g._id,
@@ -362,7 +394,11 @@ export function adminGstRoutes() {
           { new: true, session },
         )
         if (ticketId) {
-          const feeMsg = b.fee !== undefined ? (b.fee === 0 ? ' · Fee waived (₹0)' : ' · Fee ₹' + b.fee + ' + GST. Pay it in the app to start.') : ''
+          const feeMsg = feeInputChanged
+            ? effectiveTotal === 0
+              ? ' · Fee waived (₹0)'
+              : ' · Fee ₹' + toRupees(effectiveTotal ?? 0) + ' + GST. Pay it in the app to start.'
+            : ''
           const text = 'Status: ' + STATUS_TEXT[b.status] + feeMsg + (b.filedRef ? ' · ARN ' + b.filedRef : '') + (b.note ? ' · ' + b.note : '')
           await SupportMessage.create([{ ticket: ticketId, from: 'system', kind: 'text', text }], { session })
           await SupportTicket.updateOne({ _id: ticketId }, { $set: { status: b.status === 'closed' ? 'closed' : 'answered', userUnread: true, lastMessageAt: new Date() } }, { session })
@@ -371,12 +407,12 @@ export function adminGstRoutes() {
           await audit(req, { action: 'gst.override_docs', entityType: 'GstFiling', entityId: g.number, after: { missing: missing.map((m) => m.key), reason: b.overrideReason } }, session)
         }
         await audit(req, { action: 'gst.' + b.status, entityType: 'GstFiling', entityId: g.number, after: b }, session)
-        return doc
+        return { doc, feeChanged: feeInputChanged, effectiveTotal }
       })
-      notify(upd)
-      const feeNote = b.fee !== undefined ? (b.fee === 0 ? '. Fee waived.' : '. Fee: ₹' + b.fee + ' + GST.') : ''
-      notifyUser(upd.user, 'GST request ' + upd.number, STATUS_TEXT[b.status] + feeNote + (b.note ? ' ' + b.note : ''), { kind: 'gst', id: upd.number })
-      ok(res, gstView(await withTicket(upd), await getSettings()))
+      notify(upd.doc)
+      const feeNote = upd.feeChanged ? (upd.effectiveTotal === 0 ? '. Fee waived.' : '. Fee: ₹' + toRupees(upd.effectiveTotal ?? 0) + ' + GST.') : ''
+      notifyUser(upd.doc.user, 'GST request ' + upd.doc.number, STATUS_TEXT[b.status] + feeNote + (b.note ? ' ' + b.note : ''), { kind: 'gst', id: upd.doc.number })
+      ok(res, gstView(await withTicket(upd.doc), await getSettings()))
     },
   )
 

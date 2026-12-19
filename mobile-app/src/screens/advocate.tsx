@@ -15,6 +15,7 @@ import {
   Clock,
   CreditCard,
   FileCheck,
+  FileCheck2,
   Globe,
   IdCard,
   Image as ImageIcon,
@@ -22,6 +23,7 @@ import {
   LogOut,
   MessageCircle,
   Pencil,
+  RefreshCw,
   RotateCcw,
   Settings as SettingsIcon,
   ShieldCheck,
@@ -136,10 +138,20 @@ export function AdvDetails({ navigation }: P) {
   const [photo, setPhoto] = useState<string | null>(null);
   const [photoV, setPhotoV] = useState(0);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const locked = a?.verification.status !== 'draft';
   const hasPhoto = !!a?.hasPhoto || !!photo;
-  const ok = name.trim().replace(/^adv\.?\s*/i, '').length >= 2 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) && address.trim().length >= 5 && hasPhoto;
+  const strippedName = name.trim().replace(/^adv\.?\s*/i, '');
+  const errs = {
+    photo: !hasPhoto ? tr('Upload or take a profile photo to continue') : '',
+    name: strippedName.length < 2 ? tr('Enter your full name (at least 2 characters)') : '',
+    email: !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? tr('Enter a valid email address') : '',
+    address: address.trim().length < 5 ? tr('Enter your chamber or office address (at least 5 characters)') : '',
+    state: !state ? tr('Select your state') : '',
+    district: !district ? tr('Select your district') : '',
+  };
+  const firstErr = errs.photo || errs.name || errs.email || errs.address || errs.state || errs.district;
 
   const upload = async (u: string | null) => {
     if (!u || photoBusy) return;
@@ -158,9 +170,14 @@ export function AdvDetails({ navigation }: P) {
   };
 
   const save = async () => {
+    setTried(true);
+    if (firstErr) {
+      toast.error(tr('Complete required details'), firstErr);
+      return;
+    }
     setBusy(true);
     try {
-      await api('/advocate/profile', { method: 'PATCH', body: { name: name.trim().replace(/^adv\.?\s*/i, ''), email: email.trim(), address: address.trim(), state, district } });
+      await api('/advocate/profile', { method: 'PATCH', body: { name: strippedName, email: email.trim(), address: address.trim(), state, district } });
       const me = (await reloadMe()) as AdvocateMe | null;
       if (me && me.verification.status === 'draft') navigation.navigate('AdvPractice');
       else goNext(navigation, me);
@@ -181,7 +198,7 @@ export function AdvDetails({ navigation }: P) {
             disabled={locked || photoBusy}
             onPress={async () => upload(await takePhoto(true))}
             accessibilityLabel={tr('Take profile photo')}
-            style={{ width: 104, height: 104, borderRadius: 52, backgroundColor: colors.white, borderWidth: 2, borderColor: hasPhoto ? colors.gold : colors.lineStrong, borderStyle: hasPhoto ? 'solid' : 'dashed', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+            style={{ width: 104, height: 104, borderRadius: 52, backgroundColor: colors.white, borderWidth: 2, borderColor: hasPhoto ? colors.gold : tried && errs.photo ? colors.red : colors.lineStrong, borderStyle: hasPhoto ? 'solid' : 'dashed', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
             {photo ? <Image source={{ uri: photo }} style={{ width: 100, height: 100 }} /> : a?.hasPhoto ? <SecureImage path="/advocate/photo" version={photoV} style={{ width: 100, height: 100 }} /> : <Camera size={30} color={colors.muted} />}
           </Tap>
           {!locked ? (
@@ -201,15 +218,25 @@ export function AdvDetails({ navigation }: P) {
           <T size={12} color={colors.muted}>
             Clients see this photo after you accept their request
           </T>
+          {tried && errs.photo ? (
+            <T size={12} color={colors.red} raw>
+              {errs.photo}
+            </T>
+          ) : null}
         </View>
-        <Field label="Full name" value={name} onChangeText={setName} maxLength={80} placeholder="e.g. Rohan Malhotra" />
-        <Field label="Email" value={email} onChangeText={setEmail} maxLength={120} keyboardType="email-address" placeholder="name@example.com" />
-        <Field label="Address" value={address} onChangeText={setAddress} maxLength={300} placeholder="Chamber or office address" />
-        <Select label="State" value={state} options={withValue(meta?.states ?? STATES, state)} onChange={onStateChange} placeholder="Choose your state" />
-        <Select label="District" value={district} options={districtOptions} onChange={setDistrict} placeholder="Choose your district" />
+        <Field label="Full name" value={name} onChangeText={setName} maxLength={80} placeholder="e.g. Rohan Malhotra" error={tried ? errs.name : undefined} />
+        <Field label="Email" value={email} onChangeText={setEmail} maxLength={120} keyboardType="email-address" placeholder="name@example.com" error={tried ? errs.email : undefined} />
+        <Field label="Address" value={address} onChangeText={setAddress} maxLength={300} placeholder="Chamber or office address" error={tried ? errs.address : undefined} />
+        <Select label="State" value={state} options={withValue(meta?.states ?? STATES, state)} onChange={onStateChange} placeholder="Choose your state" error={tried ? errs.state : undefined} />
+        <Select label="District" value={district} options={districtOptions} onChange={setDistrict} placeholder="Choose your district" error={tried ? errs.district : undefined} />
         <T size={12} color={colors.muted} raw>
           {tr('Mobile') + ': +91 ' + phonePretty(a?.user.phone ?? '')}
         </T>
+        {tried && firstErr ? (
+          <Note tone="red" icon={TriangleAlert}>
+            {tr('Please complete all details to continue') + ': ' + firstErr}
+          </Note>
+        ) : null}
         {!locked ? (
           <Tap
             onPress={() =>
@@ -226,7 +253,7 @@ export function AdvDetails({ navigation }: P) {
         ) : null}
       </Body>
       <BottomBar>
-        <Button title="Next" disabled={!ok || locked || photoBusy} loading={busy} onPress={save} />
+        <Button title="Next" disabled={locked || photoBusy} loading={busy} onPress={save} />
         {!hasPhoto ? (
           <T size={12} color={colors.muted} center>
             Add a profile photo to continue
@@ -247,12 +274,32 @@ const COURT_LEVELS: { key: CourtLevel; label: string }[] = [
 ];
 
 function fallbackCourtLocations(meta: ReturnType<typeof useApp>['meta']): CourtLocationState[] {
-  if (meta?.courtLocations?.length) return meta.courtLocations;
-  return (meta?.states?.length ? meta.states : STATES).map(s => ({
-    state: s,
-    highCourts: [`${s} High Court`],
-    districts: districtsForState(s).map(d => ({ name: d, tehsils: [] })),
-  }));
+  const base = meta?.courtLocations?.length ? meta.courtLocations : [];
+  const seen = new Set(base.map(x => x.state));
+  const allStates = meta?.states?.length ? meta.states : STATES;
+  const out = [...base];
+  for (const s of allStates) {
+    if (seen.has(s)) continue;
+    seen.add(s);
+    out.push({
+      state: s,
+      highCourts: [`${s} High Court`],
+      districts: districtsForState(s, meta?.districts).map(d => ({ name: d, tehsils: [] })),
+    });
+  }
+  return out;
+}
+
+const courtKey = (c: CourtEntry) => (c.level === 'supreme' ? 'supreme' : `${c.level}|${c.state || ''}|${c.bench || ''}|${c.district || ''}|${c.tehsil || ''}`);
+
+function courtChipLabel(c: CourtEntry) {
+  if (c.level === 'high') {
+    const hasState = c.state && c.bench?.toLowerCase().includes(c.state.toLowerCase());
+    return hasState ? c.bench || '' : `${c.bench || ''} (${c.state || ''})`;
+  }
+  if (c.level === 'district') return `${c.district || ''}, ${c.state || ''}`;
+  if (c.level === 'tehsil') return `${c.tehsil || ''} (${c.district || ''}, ${c.state || ''})`;
+  return 'Supreme Court';
 }
 
 export function AdvPractice({ navigation }: P) {
@@ -260,81 +307,117 @@ export function AdvPractice({ navigation }: P) {
   const a = useAdvocateMe();
   const locked = a?.verification.status !== 'draft';
   const locations = useMemo(() => fallbackCourtLocations(meta), [meta]);
-  const initCourts = a?.courtList ?? [];
+  const initCourts = useMemo(() => a?.courtList ?? [], [a?.courtList]);
+  const primary = useMemo(() => initCourts.find(c => c.level !== 'supreme') || initCourts[0], [initCourts]);
 
   const [practice, setPractice] = useState<string[]>(a?.practice ?? []);
   const [years, setYears] = useState(a?.experienceYears != null ? String(a.experienceYears) : '');
-  const [levels, setLevels] = useState<CourtLevel[]>(() => {
-    const ls = [...new Set(initCourts.map(c => c.level))];
-    return ls.length ? ls : a?.district ? ['district'] : [];
-  });
-  const [courtState, setCourtState] = useState<string>(() => {
-    const existing = initCourts.find(c => c.state)?.state;
-    if (existing && locations.some(l => l.state === existing)) return existing;
+  const [level, setLevel] = useState<CourtLevel | ''>(() => primary?.level || (a?.district ? 'district' : ''));
+  const initState = useMemo(() => {
+    if (primary?.state && locations.some(l => l.state === primary.state)) return primary.state;
     if (a?.state && locations.some(l => l.state === a.state)) return a.state;
     return locations[0]?.state ?? 'Madhya Pradesh';
-  });
+  }, [primary?.state, locations, a?.state]);
+
+  const [courtState, setCourtState] = useState<string>(initState);
   const stateObj = useMemo(() => locations.find(l => l.state === courtState) ?? locations[0], [locations, courtState]);
   const highCourts = stateObj?.highCourts ?? [];
   const stateDistricts = stateObj?.districts ?? [];
 
-  const [bench, setBench] = useState<string>(() => initCourts.find(c => c.level === 'high')?.bench || highCourts[0] || '');
+  const [bench, setBench] = useState<string>(() => (primary?.level === 'high' ? primary.bench : '') || highCourts[0] || '');
   const [courtDistrict, setCourtDistrict] = useState<string>(() => {
-    const existing = initCourts.find(c => c.district)?.district;
+    const existing = primary?.district;
     if (existing && stateDistricts.some(d => d.name === existing)) return existing;
     if (a?.district && stateDistricts.some(d => d.name === a.district)) return a.district;
     return stateDistricts[0]?.name ?? a?.district ?? '';
   });
-  const [tehsils, setTehsils] = useState<string[]>(() => initCourts.filter(c => c.level === 'tehsil' && c.tehsil).map(c => c.tehsil!));
-  const [customTehsil, setCustomTehsil] = useState('');
+  const [tehsil, setTehsil] = useState<string>(() => (primary?.level === 'tehsil' ? primary.tehsil : '') || '');
   const [enrol, setEnrol] = useState(a?.enrolmentNumber ?? '');
   const [cop, setCop] = useState(a?.copNumber ?? '');
+  const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const distObj = stateDistricts.find(d => d.name === courtDistrict) ?? stateDistricts[0];
-  const tehsilOptions = (distObj?.tehsils ?? []).filter(t => !tehsils.includes(t));
+  const tehsilOptions = distObj?.tehsils ?? [];
 
-  const toggleLevel = (lvl: CourtLevel) => {
+  const pickLevel = (lvl: CourtLevel) => {
     if (locked) return;
-    const next = levels.includes(lvl) ? levels.filter(x => x !== lvl) : [...levels, lvl];
     if (lvl === 'high' && !bench && highCourts[0]) setBench(highCourts[0]);
-    if ((lvl === 'district' || lvl === 'tehsil') && !courtDistrict && stateDistricts[0]?.name) setCourtDistrict(stateDistricts[0].name);
-    setLevels(next);
+    let nextDist = courtDistrict;
+    if ((lvl === 'district' || lvl === 'tehsil') && !nextDist && stateDistricts[0]?.name) {
+      nextDist = stateDistricts[0].name;
+      setCourtDistrict(nextDist);
+    }
+    if (lvl === 'tehsil' && !tehsil) {
+      const dObj = stateDistricts.find(d => d.name === nextDist) ?? stateDistricts[0];
+      if (dObj?.tehsils?.[0]) setTehsil(dObj.tehsils[0]);
+    }
+    setLevel(lvl);
   };
 
   const onCourtStateChange = (nextState: string) => {
     const sObj = locations.find(l => l.state === nextState);
+    const nextDist = sObj?.districts?.some(d => d.name === courtDistrict) ? courtDistrict : sObj?.districts?.[0]?.name ?? '';
+    const dObj = sObj?.districts?.find(d => d.name === nextDist) ?? sObj?.districts?.[0];
     setCourtState(nextState);
     setBench(sObj?.highCourts?.[0] ?? '');
-    setCourtDistrict(sObj?.districts?.some(d => d.name === courtDistrict) ? courtDistrict : sObj?.districts?.[0]?.name ?? '');
-    setTehsils([]);
+    setCourtDistrict(nextDist);
+    setTehsil(dObj?.tehsils?.[0] ?? '');
   };
 
   const onCourtDistrictChange = (nextDist: string) => {
+    const dObj = stateDistricts.find(d => d.name === nextDist);
     setCourtDistrict(nextDist);
-    setTehsils([]);
+    setTehsil(dObj?.tehsils?.[0] ?? '');
   };
 
   const courtEntries = useMemo(() => {
     const out: CourtEntry[] = [];
-    if (levels.includes('supreme')) out.push({ level: 'supreme' });
-    if (levels.includes('high') && courtState && bench) out.push({ level: 'high', state: courtState, bench });
-    if (levels.includes('district') && courtState && courtDistrict) out.push({ level: 'district', state: courtState, district: courtDistrict });
-    if (levels.includes('tehsil') && courtState && courtDistrict) {
-      for (const t of tehsils) out.push({ level: 'tehsil', state: courtState, district: courtDistrict, tehsil: t });
+    if (level === 'supreme') out.push({ level: 'supreme' });
+    else if (level === 'high' && courtState && bench) out.push({ level: 'high', state: courtState, bench });
+    else if (level === 'district' && courtState && courtDistrict) out.push({ level: 'district', state: courtState, district: courtDistrict });
+    else if (level === 'tehsil' && courtState && courtDistrict && tehsil.trim()) {
+      out.push({ level: 'tehsil', state: courtState, district: courtDistrict, tehsil: tehsil.trim() });
     }
     return out;
-  }, [levels, courtState, bench, courtDistrict, tehsils]);
+  }, [level, courtState, bench, courtDistrict, tehsil]);
 
-  const courtsValid =
-    levels.length > 0 &&
-    courtEntries.length > 0 &&
-    (!levels.includes('high') || !!bench) &&
-    (!levels.includes('district') || !!courtDistrict) &&
-    (!levels.includes('tehsil') || (!!courtDistrict && tehsils.length > 0));
+  const courtError = useMemo(() => {
+    if (!level) return tr('Select the court where you practise');
+    if (level === 'high' && !bench) return tr('Select a High Court bench');
+    if (level === 'district' && !courtDistrict) return tr('Select a district');
+    if (level === 'tehsil' && !tehsil.trim()) return tr('Select or enter a tehsil');
+    if (courtEntries.length === 0) return tr('Complete your court selection');
+    return '';
+  }, [level, bench, courtDistrict, tehsil, courtEntries]);
 
-  const ok = practice.length > 0 && practice.length <= 7 && /^\d{1,2}$/.test(years) && Number(years) <= 70 && courtsValid && enrol.trim().length >= 5 && cop.trim().length >= 3;
+  const errs = {
+    practice: practice.length === 0 ? tr('Pick at least 1 practice area') : practice.length > 7 ? tr('You can pick up to 7 practice areas') : '',
+    years: !years.trim()
+      ? tr('Enter your years of practice')
+      : !/^\d{1,2}$/.test(years.trim()) || Number(years) > 70
+        ? tr('Years of practice must be between 0 and 70')
+        : '',
+    courts: courtError,
+    enrol: !enrol.trim()
+      ? tr('Enter your Bar enrolment number')
+      : enrol.trim().length < 5
+        ? tr('Bar enrolment number must be at least 5 characters')
+        : '',
+    cop: !cop.trim()
+      ? tr('Enter your COP (Certificate of Practice) number')
+      : cop.trim().length < 3
+        ? tr('COP number must be at least 3 characters')
+        : '',
+  };
+  const missingList = [errs.practice, errs.years, errs.courts, errs.enrol, errs.cop].filter(Boolean);
+
   const save = async () => {
+    setTried(true);
+    if (missingList.length) {
+      toast.error(tr('Fill all required details'), missingList[0]);
+      return;
+    }
     setBusy(true);
     try {
       await api('/advocate/profile', { method: 'PATCH', body: { practice, experienceYears: Number(years), courts: courtEntries, enrolmentNumber: enrol.trim(), copNumber: cop.trim() } });
@@ -363,7 +446,7 @@ export function AdvPractice({ navigation }: P) {
         <T w="semibold" size={13} color={colors.text2}>
           Practice areas (pick 1 to 7)
         </T>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+        <View style={[{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }, tried && errs.practice ? { padding: 6, borderRadius: 14, borderWidth: 1, borderColor: colors.red } : null]}>
           {(meta?.categories?.length ? meta.categories : CATEGORIES).map(c => {
             const on = practice.includes(c.key);
             return (
@@ -387,22 +470,32 @@ export function AdvPractice({ navigation }: P) {
             );
           })}
         </View>
-        <Field label="Years of practice" editable={!locked} value={years} onChangeText={t => setYears(t.replace(/\D/g, '').slice(0, 2))} keyboardType="number-pad" placeholder="e.g. 8" />
-        <View style={{ gap: 8 }}>
-          <T w="semibold" size={13} color={colors.text2}>
-            Court(s) where you practise
+        {tried && errs.practice ? (
+          <T size={12} color={colors.red} raw>
+            {errs.practice}
           </T>
+        ) : null}
+        <Field label="Years of practice" editable={!locked} value={years} onChangeText={t => setYears(t.replace(/\D/g, '').slice(0, 2))} keyboardType="number-pad" placeholder="e.g. 8" error={tried ? errs.years : undefined} />
+        <View style={{ gap: 8 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
+            <T w="semibold" size={13} color={colors.text2}>
+              Court where you practise
+            </T>
+            <T size={11} color={colors.muted}>
+              Pick one
+            </T>
+          </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {COURT_LEVELS.map(c => {
-              const on = levels.includes(c.key);
+              const on = level === c.key;
               return (
                 <Tap
                   key={c.key}
                   disabled={locked}
-                  onPress={() => toggleLevel(c.key)}
-                  accessibilityRole="checkbox"
+                  onPress={() => pickLevel(c.key)}
+                  accessibilityRole="radio"
                   accessibilityState={{ checked: on }}
-                  style={{ height: 36, paddingHorizontal: 12, borderRadius: 10, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: on ? colors.goldTint : colors.white, borderWidth: on ? 2 : 1, borderColor: on ? colors.ink : colors.line }}>
+                  style={{ height: 36, paddingHorizontal: 12, borderRadius: 10, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: on ? colors.goldTint : colors.white, borderWidth: on ? 2 : 1, borderColor: on ? colors.ink : tried && errs.courts ? colors.red : colors.line }}>
                   {on ? <Check size={14} color={colors.ink} /> : null}
                   <T w="semibold" size={13} color={on ? colors.ink : colors.text2}>
                     {c.label}
@@ -412,9 +505,9 @@ export function AdvPractice({ navigation }: P) {
             })}
           </View>
 
-          {levels.some(l => l === 'high' || l === 'district' || l === 'tehsil') ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingVertical: 2 }}>
-              <View style={{ width: 155 }}>
+          {level === 'high' || level === 'district' || level === 'tehsil' ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingVertical: 2 }}>
+              <View style={{ width: 118 }}>
                 <Select
                   label="State"
                   disabled={locked}
@@ -423,8 +516,8 @@ export function AdvPractice({ navigation }: P) {
                   onChange={onCourtStateChange}
                 />
               </View>
-              {levels.includes('high') ? (
-                <View style={{ width: 195 }}>
+              {level === 'high' ? (
+                <View style={{ width: 175 }}>
                   <Select
                     label="High Court"
                     disabled={locked}
@@ -435,8 +528,8 @@ export function AdvPractice({ navigation }: P) {
                   />
                 </View>
               ) : null}
-              {levels.includes('district') || levels.includes('tehsil') ? (
-                <View style={{ width: 155 }}>
+              {level === 'district' || level === 'tehsil' ? (
+                <View style={{ width: 118 }}>
                   <Select
                     label="District"
                     disabled={locked}
@@ -446,68 +539,44 @@ export function AdvPractice({ navigation }: P) {
                   />
                 </View>
               ) : null}
-              {levels.includes('tehsil') ? (
-                (distObj?.tehsils?.length ?? 0) > 0 ? (
-                  <View style={{ width: 165 }}>
+              {level === 'tehsil' ? (
+                tehsilOptions.length > 0 ? (
+                  <View style={{ width: 124 }}>
                     <Select
-                      label="Tehsil(s)"
-                      disabled={locked || !tehsilOptions.length}
-                      value=""
-                      options={tehsilOptions}
-                      onChange={v => {
-                        if (v && !tehsils.includes(v)) setTehsils([...tehsils, v]);
-                      }}
-                      placeholder={tehsilOptions.length ? '+ Add tehsil' : 'All added'}
+                      label="Tehsil"
+                      disabled={locked}
+                      value={tehsil}
+                      options={withValue(tehsilOptions, tehsil)}
+                      onChange={setTehsil}
+                      placeholder="Select tehsil"
                     />
                   </View>
                 ) : (
-                  <View style={{ width: 210, flexDirection: 'row', alignItems: 'flex-end', gap: 6 }}>
-                    <View style={{ flex: 1 }}>
-                      <Field label="Tehsil(s)" editable={!locked} value={customTehsil} onChangeText={setCustomTehsil} placeholder="Tehsil name" />
-                    </View>
-                    {!locked ? (
-                      <Tap
-                        disabled={!customTehsil.trim()}
-                        onPress={() => {
-                          const v = customTehsil.trim();
-                          if (v && !tehsils.includes(v)) setTehsils([...tehsils, v]);
-                          setCustomTehsil('');
-                        }}
-                        style={{ height: 46, paddingHorizontal: 12, borderRadius: 12, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.lineStrong, justifyContent: 'center', opacity: customTehsil.trim() ? 1 : 0.45 }}>
-                        <T w="semibold" size={13}>
-                          Add
-                        </T>
-                      </Tap>
-                    ) : null}
+                  <View style={{ width: 150 }}>
+                    <Field label="Tehsil" editable={!locked} value={tehsil} onChangeText={setTehsil} placeholder="Tehsil name" />
                   </View>
                 )
               ) : null}
             </ScrollView>
           ) : null}
 
-          {levels.includes('tehsil') && tehsils.length ? (
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-              {tehsils.map(t => (
-                <Tap
-                  key={t}
-                  disabled={locked}
-                  onPress={() => !locked && setTehsils(tehsils.filter(x => x !== t))}
-                  style={{ height: 30, paddingHorizontal: 10, borderRadius: 8, backgroundColor: colors.goldTint, borderWidth: 1, borderColor: colors.ink, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <T w="semibold" size={12.5} raw>
-                    {t}
-                  </T>
-                  {!locked ? <X size={13} color={colors.ink} /> : null}
-                </Tap>
-              ))}
-            </View>
+          {tried && errs.courts ? (
+            <T size={12} color={colors.red} raw>
+              {errs.courts}
+            </T>
           ) : null}
         </View>
-        <Field label="Bar enrolment number" editable={!locked} value={enrol} onChangeText={t => setEnrol(t.toUpperCase())} maxLength={40} placeholder="e.g. MP/1287/2014" />
-        <Field label="COP (Certificate of Practice) number" editable={!locked} value={cop} onChangeText={t => setCop(t.toUpperCase())} maxLength={40} placeholder="e.g. COP/1234/2020" />
+        <Field label="Bar enrolment number" editable={!locked} value={enrol} onChangeText={t => setEnrol(t.toUpperCase())} maxLength={40} placeholder="e.g. MP/1287/2014" error={tried ? errs.enrol : undefined} />
+        <Field label="COP (Certificate of Practice) number" editable={!locked} value={cop} onChangeText={t => setCop(t.toUpperCase())} maxLength={40} placeholder="e.g. COP/1234/2020" error={tried ? errs.cop : undefined} />
+        {tried && missingList.length ? (
+          <Note tone="red" icon={TriangleAlert}>
+            {tr('Fill all required details to continue') + ': ' + missingList[0]}
+          </Note>
+        ) : null}
       </Body>
       {!locked ? (
         <BottomBar>
-          <Button title="Next: documents" disabled={!ok} loading={busy} onPress={save} />
+          <Button title="Next: documents" loading={busy} onPress={save} />
         </BottomBar>
       ) : null}
     </View>
@@ -1278,6 +1347,21 @@ export function AdvDashboard({ navigation }: P) {
               Pay now ›
             </T>
           </Tap>
+
+          <Card onPress={() => navigation.navigate('ItrFiling')} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <FileCheck2 size={24} color={colors.goldText} />
+            <View style={{ flex: 1 }}>
+              <T w="bold" size={15}>
+                ITR filing
+              </T>
+              <T size={12} color={colors.muted}>
+                File your Income Tax Return with our CA team and track it here.
+              </T>
+            </View>
+            <T w="bold" size={12.5} color={colors.goldText}>
+              File ITR ›
+            </T>
+          </Card>
         </Body>
       )}
     </View>
@@ -1580,6 +1664,13 @@ export function CaseDetail({ navigation, route }: P) {
               ))}
             </View>
           </Card>
+        ) : null}
+        {['accepted', 'quoted', 'paid'].includes(c.status) ? (
+          <Tap onPress={() => navigation.navigate('CaseTransfers', { role: 'advocate', source: c.id })} hitSlop={8}>
+            <T w="semibold" size={12.5} color={colors.muted} center>
+              Unable to continue? Request case transfer
+            </T>
+          </Tap>
         ) : null}
       </Body>
       <BottomBar>
@@ -2012,7 +2103,11 @@ export function AdvProfile({ navigation }: P) {
         <Card style={{ padding: 0 }}>
           <ListRow icon={IdCard} title="Membership card" onPress={() => navigation.navigate('MembershipCard')} />
           <Divider />
+          <ListRow icon={RefreshCw} title="Case transfer" sub="Refer client case or hand off active case" onPress={() => navigation.navigate('CaseTransfers', { role: 'advocate' })} />
+          <Divider />
           <ListRow icon={Car} title="e-Challan" sub="Vehicles and receipts" onPress={() => navigation.navigate('Challan')} />
+          <Divider />
+          <ListRow icon={FileCheck2} title="ITR filing" sub="File your Income Tax Return" onPress={() => navigation.navigate('ItrFiling')} />
           <Divider />
           <ListRow icon={FileCheck} title="My documents" sub={approved ? tr('All approved') : needsAttention ? tr('Needs attention') : tr('In review')} onPress={() => navigation.navigate('AdvDocuments')} />
           <Divider />

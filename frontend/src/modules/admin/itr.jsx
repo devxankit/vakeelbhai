@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { Search } from 'lucide-react'
 import { BillRow, Button, Card, Chip, Field, Modal, Note, PageLoader, Pill, Select, Table, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
+import { CAPITAL_GAINS_LABEL } from '@/lib/itrEligibility'
 import { adminApi, adminFileUrl, errText } from '@/lib/api'
 import { useLive } from '@/lib/live'
 import { inr } from '@/lib/money'
@@ -114,6 +115,7 @@ export function ItrFilings() {
               <div key="f">
                 <p className="font-semibold">AY {g.assessmentYear}</p>
                 <p className="text-[12px] text-muted">{g.filingType}</p>
+                {(g.incomeSources ?? []).length ? <p className="text-[11.5px] text-muted truncate max-w-[230px]">{g.incomeSources.join(', ')}</p> : null}
               </div>,
               <span key="p" className="font-mono text-[13px]">{g.pan}</span>,
               g.feeWaived ? 'Waived (₹0)' : g.fee ? inr(g.fee.total) + (g.paid ? ' · paid' : g.refunded ? ' · refunded' : ' · unpaid') : 'Not set',
@@ -145,18 +147,20 @@ export function ItrFilingDetail() {
   const toast = useToast()
   const { isSuper } = useAdmin()
   const { data: g, error, loading, reload } = useAdminData('/admin/itr-filings/' + id)
-  const [f, setF] = useState({ status: 'in_review', fee: '', filedRef: '', note: '', overrideMissingDocs: false, overrideReason: '' })
+  const [f, setF] = useState({ status: 'in_review', fee: '', platformFee: '', filedRef: '', note: '', overrideMissingDocs: false, overrideReason: '' })
   const [busy, setBusy] = useState(false)
   const [refunding, setRefunding] = useState(false)
   const [previewDoc, setPreviewDoc] = useState(null)
   const syncedId = useRef('')
   useLive('admin', { 'itr:update': (p) => p.number === id && reload(), reconnect: reload })
   useEffect(() => {
-    if (g && syncedId.current !== g.id + ':' + g.status + ':' + (g.fee?.fee ?? '')) {
-      syncedId.current = g.id + ':' + g.status + ':' + (g.fee?.fee ?? '')
+    const syncKey = g ? `${g.id}:${g.status}:${g.fee?.fee ?? ''}:${g.fee?.platformFee ?? ''}` : ''
+    if (g && syncedId.current !== syncKey) {
+      syncedId.current = syncKey
       setF({
         status: g.status === 'requested' ? 'in_review' : g.status === 'draft' ? 'closed' : g.status,
         fee: g.fee ? String(g.fee.fee) : '',
+        platformFee: g.fee ? String(g.fee.platformFee ?? 0) : '',
         filedRef: g.filedRef ?? '',
         note: '',
         overrideMissingDocs: false,
@@ -171,11 +175,13 @@ export function ItrFilingDetail() {
     setBusy(true)
     try {
       const feeChanged = !g.paid && f.fee !== '' && Number(f.fee) !== g.fee?.fee
+      const pfChanged = !g.paid && f.platformFee !== '' && Number(f.platformFee) !== (g.fee?.platformFee ?? 0)
       const body = {
         status: f.status,
         ...(f.note.trim() ? { note: f.note.trim() } : {}),
         ...(f.filedRef.trim() && f.status === 'filed' ? { filedRef: f.filedRef.trim() } : {}),
         ...(feeChanged ? { fee: Number(f.fee) } : {}),
+        ...(pfChanged ? { platformFee: Number(f.platformFee) } : {}),
         ...(f.overrideMissingDocs ? { overrideMissingDocs: true, overrideReason: f.overrideReason.trim() } : {}),
       }
       await adminApi('/admin/itr-filings/' + id + '/update', { method: 'POST', body })
@@ -216,10 +222,23 @@ export function ItrFilingDetail() {
             <BillRow label="Assessment year" value={'AY ' + g.assessmentYear} />
             <BillRow label="Filing category" value={g.filingType} />
             <BillRow label="Income sources" value={(g.incomeSources ?? []).join(', ') || '—'} />
+            {(g.incomeSources ?? []).includes('Capital Gains') && g.capitalGainsType ? (
+              <BillRow label="Capital gains type" value={CAPITAL_GAINS_LABEL[g.capitalGainsType] ?? g.capitalGainsType} />
+            ) : null}
             <BillRow label="Annual income range" value={g.annualIncomeRange} />
             <BillRow label="Preferred tax regime" value={REGIME_LABEL[g.taxRegime] ?? g.taxRegime} />
             <BillRow label="Contact mobile" value={'+91 ' + g.contactPhone} />
             <BillRow label="Contact email" value={g.contactEmail} />
+            {g.eligibility?.additionalChecks?.length ? (
+              <Note tone="gold" className="mt-2">
+                <p className="font-semibold mb-1">Eligibility / CA verification notes</p>
+                <ul className="list-disc pl-4 flex flex-col gap-0.5 text-[12.5px]">
+                  {g.eligibility.additionalChecks.map((line, i) => (
+                    <li key={i}>{line}</li>
+                  ))}
+                </ul>
+              </Note>
+            ) : null}
             {g.note ? <p className="text-[14px] text-text-2 whitespace-pre-wrap mt-2 pt-2 border-t border-line-soft">{g.note}</p> : null}
           </Card>
 
@@ -290,7 +309,18 @@ export function ItrFilingDetail() {
           <Card className="p-4 flex flex-col gap-3">
             <p className="text-[12px] font-semibold text-muted">Status</p>
             <Pill tone={ITR_STATUS[g.status]?.[1] ?? 'neutral'}>{ITR_STATUS[g.status]?.[0] ?? g.status}</Pill>
-            {g.feeWaived ? <BillRow label="Fee" value="Waived (₹0)" /> : g.fee ? <BillRow label={'Fee + GST ' + g.fee.gstPercent + '%'} value={inr(g.fee.total) + (g.paid ? ' · paid' : g.refunded ? ' · refunded' : ' · unpaid')} /> : <BillRow label="Fee" value="Not quoted yet" />}
+            {g.feeWaived ? (
+              <BillRow label="Fee" value="Waived (₹0)" />
+            ) : g.fee ? (
+              <>
+                <BillRow label="Service charge" value={inr(g.fee.fee)} />
+                {(g.fee.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(g.fee.platformFee)} /> : null}
+                <BillRow label={'GST ' + g.fee.gstPercent + '%'} value={inr(g.fee.gst)} />
+                <BillRow label="Total" value={inr(g.fee.total) + (g.paid ? ' · paid' : g.refunded ? ' · refunded' : ' · unpaid')} strong />
+              </>
+            ) : (
+              <BillRow label="Fee" value="Not quoted yet" />
+            )}
             {g.payment ? (
               <>
                 <BillRow label="Payment ref" value={g.payment.id} />
@@ -318,14 +348,10 @@ export function ItrFilingDetail() {
                 options={ITR_EDIT_STATUS.map((k) => ({ value: k, label: ITR_STATUS[k][0] }))}
               />
               {!g.paid ? (
-                <Field
-                  label="Service fee (₹, before GST)"
-                  type="number"
-                  min={0}
-                  value={f.fee}
-                  onChange={(e) => setF({ ...f, fee: e.target.value })}
-                  hint="Set 0 to waive fee; >0 requires client payment"
-                />
+                <div className="grid grid-cols-2 gap-2.5">
+                  <Field label="Service charge (₹)" type="number" min={0} step="0.01" value={f.fee} onChange={(e) => setF({ ...f, fee: e.target.value })} hint="0 = waive" />
+                  <Field label="Platform charge (₹)" type="number" min={0} step="0.01" value={f.platformFee} onChange={(e) => setF({ ...f, platformFee: e.target.value })} hint="Before GST" />
+                </div>
               ) : null}
               {f.status === 'filed' ? (
                 <Field label="Acknowledgement number" value={f.filedRef} onChange={(e) => setF({ ...f, filedRef: e.target.value.toUpperCase() })} />

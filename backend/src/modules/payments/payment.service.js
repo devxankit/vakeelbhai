@@ -245,7 +245,8 @@ export async function startChallanCheckout(client, { vehicleId, challanNos }) {
   const wanted = [...new Set(challanNos)]
   const items = wanted.map((no) => live.find((c) => c.challanNo === no))
   if (items.some((x) => !x)) throw conflict('One of these challans is no longer due. Refresh and try again.', 'CHALLAN_CHANGED')
-  const bill = challanBill({ challanPaise: items.map((c) => c.amountPaise), feePerChallanPaise: settings.challanFeePaise, gstBp: settings.gstBp })
+  const platformFeePaise = settings.challanPlatformFeePaise ?? 0
+  const bill = challanBill({ challanPaise: items.map((c) => c.amountPaise), feePerChallanPaise: settings.challanFeePaise, platformFeePaise, gstBp: settings.gstBp })
   const provider = gateway()
   let { payment, order } = await withTransaction(async (session) => {
     await cancelOpen(session, { user: client.id, purpose: 'challan' }, 'A new checkout was started')
@@ -256,8 +257,8 @@ export async function startChallanCheckout(client, { vehicleId, challanNos }) {
           user: client.id,
           vehicle: { plate: vehicle.plate, type: vehicle.type },
           items,
-          amounts: { challanPaise: bill.challanPaise, feePaise: bill.feePaise, gstPaise: bill.gstPaise, totalPaise: bill.totalPaise },
-          rates: { feePerChallanPaise: settings.challanFeePaise, gstBp: settings.gstBp, payHours: settings.challanPayHours ?? 24 },
+          amounts: { challanPaise: bill.challanPaise, feePaise: bill.feePaise, platformFeePaise: bill.platformFeePaise, gstPaise: bill.gstPaise, totalPaise: bill.totalPaise },
+          rates: { feePerChallanPaise: settings.challanFeePaise, platformFeePaise: bill.platformFeePaise, gstBp: settings.gstBp, payHours: settings.challanPayHours ?? 24 },
         },
       ],
       { session },
@@ -275,7 +276,7 @@ export async function startChallanCheckout(client, { vehicleId, challanNos }) {
           user: client.id,
           purpose: 'challan',
           challanOrder: o._id,
-          amounts: { feePaise: bill.challanPaise + bill.feePaise, basePaise: bill.challanPaise + bill.feePaise, gstPaise: bill.gstPaise, totalPaise: bill.totalPaise },
+          amounts: { feePaise: bill.challanPaise + bill.feePaise, platformFeePaise: bill.platformFeePaise, basePaise: bill.challanPaise + bill.feePaise + bill.platformFeePaise, gstPaise: bill.gstPaise, totalPaise: bill.totalPaise },
           rates: { gstBp: settings.gstBp },
           provider: provider.name,
           expiresAt: new Date(Date.now() + env.PAYMENT_EXPIRY_MINUTES * 60000),
@@ -629,6 +630,7 @@ export function paymentView(p) {
     purpose: p.purpose,
     status: p.status,
     fee: toRupees(p.amounts.feePaise),
+    platformFee: toRupees(p.amounts.platformFeePaise ?? 0),
     discount: toRupees(p.amounts.discountPaise),
     base: toRupees(p.amounts.basePaise),
     gst: toRupees(p.amounts.gstPaise),

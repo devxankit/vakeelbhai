@@ -68,6 +68,27 @@ describe('advocate registration', () => {
     assert.match(r.body.data.courts, /Supreme Court.*MP High Court – Indore Bench.*Indore District Court.*Tehsil Court \(Indore\): Mhow, Depalpur/)
     assert.equal(r.body.data.missing.includes('courts'), false)
 
+    // Multi-state, multi-bench, multi-district, and multi-tehsil selections are all preserved.
+    const rMulti = await t
+      .api()
+      .patch('/api/advocate/profile')
+      .set(bearer(s.accessToken))
+      .send({
+        courts: [
+          { level: 'supreme' },
+          { level: 'high', state: 'Madhya Pradesh', bench: 'MP High Court – Indore Bench' },
+          { level: 'high', state: 'Rajasthan', bench: 'Rajasthan High Court – Jaipur' },
+          { level: 'district', state: 'Madhya Pradesh', district: 'Indore' },
+          { level: 'district', state: 'Rajasthan', district: 'Jaipur' },
+          { level: 'tehsil', state: 'Madhya Pradesh', district: 'Indore', tehsil: 'Mhow' },
+          { level: 'tehsil', state: 'Rajasthan', district: 'Jaipur', tehsil: 'Amber' },
+        ],
+      })
+      .expect(200)
+    assert.equal(rMulti.body.data.courtList.length, 7)
+    assert.match(rMulti.body.data.courts, /Indore District Court.*Jaipur District Court/)
+    assert.match(rMulti.body.data.courts, /Tehsil Court \(Indore\): Mhow.*Tehsil Court \(Jaipur\): Amber/)
+
     const legacy = await loginUser(t, '9876500008', 'advocate')
     const r2 = await t.api().patch('/api/advocate/profile').set(bearer(legacy.accessToken)).send({ state: 'Madhya Pradesh', district: 'Ujjain', courts: 'Ujjain District Court' }).expect(200)
     assert.equal(r2.body.data.courts, 'Ujjain District Court')

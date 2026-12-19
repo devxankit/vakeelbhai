@@ -335,7 +335,7 @@ export function Dropdown({ value, onChange, options, disabled, id, className, pl
   )
 }
 
-export function Select({ label, options, className, value, onChange, disabled, hint, ...rest }) {
+export function Select({ label, options, className, value, onChange, disabled, hint, error, ...rest }) {
   const labelId = useId()
   // Not a <label> around it: clicks inside the list would re-open it through the label.
   return (
@@ -352,9 +352,12 @@ export function Select({ label, options, className, value, onChange, disabled, h
         options={options}
         disabled={disabled}
         labelledBy={label ? labelId : undefined}
-        className="h-[46px] w-full rounded-xl border border-line-strong bg-white px-3.5 text-[15px] focus:outline-none focus-visible:border-ink focus-visible:ring-1 focus-visible:ring-ink"
+        className={cx(
+          'h-[46px] w-full rounded-xl border bg-white px-3.5 text-[15px] focus:outline-none focus-visible:border-ink focus-visible:ring-1 focus-visible:ring-ink',
+          error ? 'border-red' : 'border-line-strong',
+        )}
       />
-      {hint ? <span className="text-[12px] text-muted">{hint}</span> : null}
+      {error ? <span className="text-[12px] text-red">{error}</span> : hint ? <span className="text-[12px] text-muted">{hint}</span> : null}
     </div>
   )
 }

@@ -287,6 +287,7 @@ function DetailsStep({ me, meta, setMe, wa, onNext }) {
   const initDistrict = resolveDistrictForState(initState, me.district || 'Indore', meta?.districts)
   const [f, setF] = useState({ name: me.user.name, email: me.user.email, address: me.address, state: initState, district: initDistrict })
   const [photoV, setPhotoV] = useState(0)
+  const [tried, setTried] = useState(false)
   const { busy, error, save } = useSave(setMe)
   const pic = useImagePick('/advocate/photo', (d) => (setMe(d), setPhotoV((v) => v + 1)))
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
@@ -300,12 +301,25 @@ function DetailsStep({ me, meta, setMe, wa, onNext }) {
     }))
   }
   const strippedName = f.name.trim().replace(/^adv\.?\s*/i, '')
-  const ok = strippedName.length >= 3 && /\S+@\S+\.\S+/.test(f.email) && f.address.trim().length >= 5 && me.hasPhoto
+  const errs = {
+    photo: !me.hasPhoto ? 'Upload or take a profile photo to continue' : '',
+    name: strippedName.length < 2 ? 'Enter your full name (at least 2 characters)' : '',
+    email: !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim()) ? 'Enter a valid email address' : '',
+    address: f.address.trim().length < 5 ? 'Enter your chamber or office address (at least 5 characters)' : '',
+    state: !f.state ? 'Select your state' : '',
+    district: !f.district ? 'Select your district' : '',
+  }
+  const firstErr = errs.photo || errs.name || errs.email || errs.address || errs.state || errs.district
+  const onContinue = () => {
+    setTried(true)
+    if (firstErr) return
+    save({ ...f, name: strippedName }, onNext)
+  }
   return (
     <div className="flex flex-col gap-4">
       <StepHeader step={1} title="Your details" sub="As written on your Bar Council enrolment" support={wa} />
       <div className="flex flex-col items-center gap-2.5 py-2">
-        <button onClick={pic.takePhoto} aria-label="Take profile photo" className={cx('grid size-[104px] place-items-center rounded-full bg-white overflow-hidden border-2', me.hasPhoto ? 'border-gold' : 'border-dashed border-line-strong')}>
+        <button onClick={pic.takePhoto} aria-label="Take profile photo" className={cx('grid size-[104px] place-items-center rounded-full bg-white overflow-hidden border-2', me.hasPhoto ? 'border-gold' : tried && errs.photo ? 'border-dashed border-red' : 'border-dashed border-line-strong')}>
           {me.hasPhoto ? <SecureImage load={userFileUrl} path="/advocate/photo" version={photoV} alt="Your photo" className="size-[100px] object-cover" /> : pic.busy ? <span className="text-[12px] text-muted">Uploading…</span> : <Camera className="size-[30px] text-muted" />}
         </button>
         <div className="flex gap-4">
@@ -317,19 +331,25 @@ function DetailsStep({ me, meta, setMe, wa, onNext }) {
           </button>
         </div>
         <p className="text-[12px] text-muted">Clients see this photo after you accept their request</p>
+        {tried && errs.photo ? <p className="text-[12px] font-medium text-red">{errs.photo}</p> : null}
         {pic.inputs}
       </div>
-      <Field label="Full name" value={f.name} onChange={set('name')} maxLength={80} placeholder="e.g. Rohan Malhotra" autoComplete="name" />
-      <Field label="Email" type="email" value={f.email} onChange={set('email')} maxLength={120} placeholder="name@example.com" autoComplete="email" />
-      <Field label="Address" value={f.address} onChange={set('address')} maxLength={300} placeholder="Chamber or office address" />
+      <Field label="Full name" value={f.name} onChange={set('name')} maxLength={80} placeholder="e.g. Rohan Malhotra" autoComplete="name" error={tried ? errs.name : ''} />
+      <Field label="Email" type="email" value={f.email} onChange={set('email')} maxLength={120} placeholder="name@example.com" autoComplete="email" error={tried ? errs.email : ''} />
+      <Field label="Address" value={f.address} onChange={set('address')} maxLength={300} placeholder="Chamber or office address" error={tried ? errs.address : ''} />
       <div className="grid grid-cols-2 gap-3">
-        <Select label="State" value={f.state} onChange={onStateChange} options={withValue(meta?.states ?? STATES, f.state)} />
-        <Select label="District" value={f.district} onChange={set('district')} options={districtOptions} />
+        <Select label="State" value={f.state} onChange={onStateChange} options={withValue(meta?.states ?? STATES, f.state)} error={tried ? errs.state : ''} />
+        <Select label="District" value={f.district} onChange={set('district')} options={districtOptions} error={tried ? errs.district : ''} />
       </div>
       <p className="text-[12px] text-muted">Mobile: +91 {phonePretty(me.user.phone)}</p>
+      {tried && firstErr ? (
+        <Note tone="red" icon={TriangleAlert}>
+          Please complete all details to continue: {firstErr}
+        </Note>
+      ) : null}
       {error ? <Note tone="orange">{error}</Note> : null}
       <BottomBar hint={!me.hasPhoto ? 'Add a profile photo to continue' : undefined}>
-        <Button size="lg" loading={busy} disabled={!ok} onClick={() => save({ ...f, name: strippedName }, onNext)}>
+        <Button size="lg" loading={busy} disabled={pic.busy} onClick={onContinue}>
           Next
         </Button>
       </BottomBar>
@@ -346,24 +366,32 @@ const COURT_LEVELS = [
 ]
 
 function fallbackCourtLocations(meta) {
-  if (meta?.courtLocations?.length) return meta.courtLocations
-  return (meta?.states?.length ? meta.states : STATES).map((s) => ({
-    state: s,
-    highCourts: [`${s} High Court`],
-    districts: districtsForState(s).map((d) => ({ name: d, tehsils: [] })),
-  }))
+  const base = meta?.courtLocations?.length ? meta.courtLocations : []
+  const seen = new Set(base.map((x) => x.state))
+  const allStates = meta?.states?.length ? meta.states : STATES
+  const out = [...base]
+  for (const s of allStates) {
+    if (seen.has(s)) continue
+    seen.add(s)
+    out.push({
+      state: s,
+      highCourts: [`${s} High Court`],
+      districts: districtsForState(s, meta?.districts).map((d) => ({ name: d, tehsils: [] })),
+    })
+  }
+  return out
 }
 
-function CourtPicker({ me, meta, value, onChange }) {
+const courtEntryKey = (c) => (!c ? '' : c.level === 'supreme' ? 'supreme' : `${c.level}|${c.state || ''}|${c.bench || ''}|${c.district || ''}|${c.tehsil || ''}`)
+
+function CourtPicker({ me, meta, value, error, onChange }) {
   const locations = fallbackCourtLocations(meta)
   const list = value ?? []
+  const primary = list.find((c) => c.level !== 'supreme') || list[0]
 
-  const [levels, setLevels] = useState(() => {
-    const ls = [...new Set(list.map((c) => c.level).filter(Boolean))]
-    return ls.length ? ls : me.district ? ['district'] : []
-  })
+  const [level, setLevel] = useState(() => primary?.level || (me.district ? 'district' : ''))
   const initState =
-    list.find((c) => c.state)?.state ||
+    primary?.state ||
     (locations.some((l) => l.state === me.state) ? me.state : locations[0]?.state || 'Madhya Pradesh')
   const [stateName, setStateName] = useState(initState)
 
@@ -371,99 +399,95 @@ function CourtPicker({ me, meta, value, onChange }) {
   const highCourts = stateEntry?.highCourts ?? []
   const districts = stateEntry?.districts ?? []
 
-  const [bench, setBench] = useState(() => list.find((c) => c.level === 'high')?.bench || highCourts[0] || '')
+  const [bench, setBench] = useState(() => (primary?.level === 'high' ? primary.bench : '') || highCourts[0] || '')
   const [district, setDistrict] = useState(() => {
-    const existing = list.find((c) => c.district)?.district
+    const existing = primary?.district
     if (existing && districts.some((d) => d.name === existing)) return existing
     if (me.district && districts.some((d) => d.name === me.district)) return me.district
     return districts[0]?.name || me.district || ''
   })
-  const [tehsils, setTehsils] = useState(() => list.filter((c) => c.level === 'tehsil' && c.tehsil).map((c) => c.tehsil))
-  const [customTehsil, setCustomTehsil] = useState('')
+  const [tehsil, setTehsil] = useState(() => (primary?.level === 'tehsil' ? primary.tehsil : '') || '')
 
   const distEntry = districts.find((d) => d.name === district) ?? districts[0]
   const tehsilOptions = distEntry?.tehsils ?? []
 
-  const sync = (nextLevels, nextState, nextBench, nextDistrict, nextTehsils) => {
+  const sync = (nextLevel, nextState, nextBench, nextDistrict, nextTehsil) => {
     const out = []
-    if (nextLevels.includes('supreme')) out.push({ level: 'supreme' })
-    if (nextLevels.includes('high') && nextState && nextBench) out.push({ level: 'high', state: nextState, bench: nextBench })
-    if (nextLevels.includes('district') && nextState && nextDistrict) out.push({ level: 'district', state: nextState, district: nextDistrict })
-    if (nextLevels.includes('tehsil') && nextState && nextDistrict) {
-      for (const t of nextTehsils) out.push({ level: 'tehsil', state: nextState, district: nextDistrict, tehsil: t })
+    if (nextLevel === 'supreme') out.push({ level: 'supreme' })
+    else if (nextLevel === 'high' && nextState && nextBench) out.push({ level: 'high', state: nextState, bench: nextBench })
+    else if (nextLevel === 'district' && nextState && nextDistrict) out.push({ level: 'district', state: nextState, district: nextDistrict })
+    else if (nextLevel === 'tehsil' && nextState && nextDistrict && nextTehsil.trim()) {
+      out.push({ level: 'tehsil', state: nextState, district: nextDistrict, tehsil: nextTehsil.trim() })
     }
-    onChange({ levels: nextLevels, entries: out })
+    onChange({ level: nextLevel, entries: out })
   }
 
   useEffect(() => {
-    sync(levels, stateName, bench, district, tehsils)
+    sync(level, stateName, bench, district, tehsil)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const toggleLevel = (lvl) => {
-    const next = levels.includes(lvl) ? levels.filter((x) => x !== lvl) : [...levels, lvl]
+  const pickLevel = (lvl) => {
     let nextBench = bench
     if (lvl === 'high' && !nextBench && highCourts[0]) nextBench = highCourts[0]
     let nextDist = district
     if ((lvl === 'district' || lvl === 'tehsil') && !nextDist && districts[0]?.name) nextDist = districts[0].name
+    let nextTehsil = tehsil
+    if (lvl === 'tehsil' && !nextTehsil) {
+      const dObj = districts.find((d) => d.name === nextDist) ?? districts[0]
+      if (dObj?.tehsils?.[0]) nextTehsil = dObj.tehsils[0]
+    }
     if (nextBench !== bench) setBench(nextBench)
     if (nextDist !== district) setDistrict(nextDist)
-    setLevels(next)
-    sync(next, stateName, nextBench, nextDist, tehsils)
+    if (nextTehsil !== tehsil) setTehsil(nextTehsil)
+    setLevel(lvl)
+    sync(lvl, stateName, nextBench, nextDist, nextTehsil)
   }
 
   const handleStateChange = (nextState) => {
     const sObj = locations.find((l) => l.state === nextState)
     const nextBench = sObj?.highCourts?.[0] ?? ''
     const nextDist = sObj?.districts?.some((d) => d.name === district) ? district : sObj?.districts?.[0]?.name ?? ''
+    const dObj = sObj?.districts?.find((d) => d.name === nextDist) ?? sObj?.districts?.[0]
+    const nextTehsil = dObj?.tehsils?.[0] ?? ''
     setStateName(nextState)
     setBench(nextBench)
     setDistrict(nextDist)
-    setTehsils([])
-    sync(levels, nextState, nextBench, nextDist, [])
+    setTehsil(nextTehsil)
+    sync(level, nextState, nextBench, nextDist, nextTehsil)
   }
 
   const handleDistrictChange = (nextDist) => {
+    const dObj = districts.find((d) => d.name === nextDist)
+    const nextTehsil = dObj?.tehsils?.[0] ?? ''
     setDistrict(nextDist)
-    setTehsils([])
-    sync(levels, stateName, bench, nextDist, [])
+    setTehsil(nextTehsil)
+    sync(level, stateName, bench, nextDist, nextTehsil)
   }
 
-  const addTehsil = (t) => {
-    const val = t.trim()
-    if (!val || tehsils.includes(val)) return
-    const next = [...tehsils, val]
-    setTehsils(next)
-    sync(levels, stateName, bench, district, next)
-  }
-
-  const removeTehsil = (t) => {
-    const next = tehsils.filter((x) => x !== t)
-    setTehsils(next)
-    sync(levels, stateName, bench, district, next)
-  }
-
-  const needsState = levels.some((l) => l === 'high' || l === 'district' || l === 'tehsil')
-  const needsDistrict = levels.includes('district') || levels.includes('tehsil')
-  const availTehsils = tehsilOptions.filter((t) => !tehsils.includes(t))
+  const needsState = level === 'high' || level === 'district' || level === 'tehsil'
+  const needsDistrict = level === 'district' || level === 'tehsil'
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3" data-court-key={courtEntryKey(primary)}>
       <div className="flex flex-col gap-1.5">
-        <p className="text-[13px] font-semibold text-text-2">Court(s) where you practise</p>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex items-baseline justify-between gap-2">
+          <p className="text-[13px] font-semibold text-text-2">Court where you practise</p>
+          <span className="text-[11px] text-muted">Pick one</span>
+        </div>
+        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Court where you practise">
           {COURT_LEVELS.map((c) => {
-            const on = levels.includes(c.key)
+            const on = level === c.key
             return (
               <button
                 key={c.key}
                 type="button"
-                role="checkbox"
+                role="radio"
                 aria-checked={on}
-                onClick={() => toggleLevel(c.key)}
+                onClick={() => pickLevel(c.key)}
                 className={cx(
                   'h-9 px-3 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1.5 border transition-colors',
-                  on ? 'bg-gold-tint border-ink border-2 text-ink' : 'bg-white border-line text-text-2',
+                  on ? 'bg-gold-tint border-ink border-2 text-ink' : error ? 'bg-white border-red text-text-2' : 'bg-white border-line text-text-2',
                 )}>
                 {on ? <Check className="size-3.5" /> : null}
                 {c.label}
@@ -474,8 +498,8 @@ function CourtPicker({ me, meta, value, onChange }) {
       </div>
 
       {needsState ? (
-        <div className="flex flex-nowrap items-end gap-2.5 overflow-x-auto pb-1">
-          <div className="min-w-[140px] flex-1">
+        <div className="flex flex-nowrap items-end gap-2 overflow-x-auto pb-1">
+          <div className="min-w-[125px] flex-1">
             <Select
               label="State"
               value={stateName}
@@ -484,14 +508,14 @@ function CourtPicker({ me, meta, value, onChange }) {
             />
           </div>
 
-          {levels.includes('high') ? (
-            <div className="min-w-[170px] flex-1">
+          {level === 'high' ? (
+            <div className="min-w-[165px] flex-1">
               <Select
                 label="High Court"
                 value={bench}
                 onChange={(e) => {
                   setBench(e.target.value)
-                  sync(levels, stateName, e.target.value, district, tehsils)
+                  sync(level, stateName, e.target.value, district, tehsil)
                 }}
                 options={highCourts.length ? withValue(highCourts, bench) : [{ value: '', label: 'Select state first' }]}
               />
@@ -499,7 +523,7 @@ function CourtPicker({ me, meta, value, onChange }) {
           ) : null}
 
           {needsDistrict ? (
-            <div className="min-w-[140px] flex-1">
+            <div className="min-w-[125px] flex-1">
               <Select
                 label="District"
                 value={district}
@@ -509,57 +533,36 @@ function CourtPicker({ me, meta, value, onChange }) {
             </div>
           ) : null}
 
-          {levels.includes('tehsil') ? (
+          {level === 'tehsil' ? (
             tehsilOptions.length ? (
-              <div className="min-w-[145px] flex-1">
+              <div className="min-w-[130px] flex-1">
                 <Select
-                  label="Tehsil(s)"
-                  value=""
+                  label="Tehsil"
+                  value={tehsil}
                   onChange={(e) => {
-                    if (e.target.value) addTehsil(e.target.value)
+                    setTehsil(e.target.value)
+                    sync(level, stateName, bench, district, e.target.value)
                   }}
-                  options={[
-                    { value: '', label: availTehsils.length ? '+ Add tehsil' : 'All added' },
-                    ...availTehsils.map((t) => ({ value: t, label: t })),
-                  ]}
+                  options={[{ value: '', label: 'Select tehsil' }, ...withValue(tehsilOptions, tehsil).map((t) => ({ value: t, label: t }))]}
                 />
               </div>
             ) : (
-              <div className="min-w-[165px] flex-1 flex gap-1.5 items-end">
-                <div className="flex-1">
-                  <Field label="Tehsil(s)" value={customTehsil} onChange={(e) => setCustomTehsil(e.target.value)} placeholder="Tehsil name" />
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="line"
-                  disabled={!customTehsil.trim()}
-                  onClick={() => {
-                    addTehsil(customTehsil)
-                    setCustomTehsil('')
-                  }}>
-                  Add
-                </Button>
+              <div className="min-w-[150px] flex-1">
+                <Field
+                  label="Tehsil"
+                  value={tehsil}
+                  onChange={(e) => {
+                    setTehsil(e.target.value)
+                    sync(level, stateName, bench, district, e.target.value)
+                  }}
+                  placeholder="Tehsil name"
+                />
               </div>
             )
           ) : null}
         </div>
       ) : null}
-
-      {levels.includes('tehsil') && tehsils.length ? (
-        <div className="flex flex-wrap gap-1.5">
-          {tehsils.map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => removeTehsil(t)}
-              className="h-7 px-2.5 rounded-lg bg-gold-tint border border-ink/30 text-[12px] font-semibold inline-flex items-center gap-1.5">
-              {t}
-              <X className="size-3.5" />
-            </button>
-          ))}
-        </div>
-      ) : null}
+      {error ? <p className="text-[12px] text-red">{error}</p> : null}
     </div>
   )
 }
@@ -567,49 +570,75 @@ function CourtPicker({ me, meta, value, onChange }) {
 function PracticeStep({ me, meta, setMe, wa, onBack, onNext }) {
   const [practice, setPractice] = useState(me.practice)
   const [years, setYears] = useState(me.experienceYears == null ? '' : String(me.experienceYears))
-  const [courtState, setCourtState] = useState(() => ({ levels: [], entries: me.courtList ?? [] }))
+  const [courtState, setCourtState] = useState(() => ({ level: '', entries: me.courtList ?? [] }))
   const [enrol, setEnrol] = useState(me.enrolmentNumber)
   const [cop, setCop] = useState(me.copNumber ?? '')
+  const [tried, setTried] = useState(false)
   const { busy, error, save } = useSave(setMe)
-  const courtsValid =
-    courtState.levels.length > 0 &&
-    courtState.entries.length > 0 &&
-    (!courtState.levels.includes('high') || courtState.entries.some((c) => c.level === 'high' && c.bench)) &&
-    (!courtState.levels.includes('district') || courtState.entries.some((c) => c.level === 'district' && c.district)) &&
-    (!courtState.levels.includes('tehsil') || courtState.entries.some((c) => c.level === 'tehsil' && c.tehsil))
-  const ok = practice.length > 0 && practice.length <= 7 && /^\d{1,2}$/.test(years) && Number(years) <= 70 && courtsValid && enrol.trim().length >= 5 && cop.trim().length >= 3
+
+  const courtError = (() => {
+    if (!courtState.level) return 'Select the court where you practise'
+    if (courtState.level === 'high' && !courtState.entries.some((c) => c.level === 'high' && c.bench)) return 'Select a High Court bench'
+    if (courtState.level === 'district' && !courtState.entries.some((c) => c.level === 'district' && c.district)) return 'Select a District'
+    if (courtState.level === 'tehsil' && !courtState.entries.some((c) => c.level === 'tehsil' && c.tehsil)) return 'Select or enter a Tehsil'
+    if (courtState.entries.length === 0) return 'Complete your court selection'
+    return ''
+  })()
+
+  const errs = {
+    practice: practice.length === 0 ? 'Pick at least 1 practice area' : practice.length > 7 ? 'You can pick up to 7 practice areas' : '',
+    years: !years.trim() ? 'Enter your years of practice' : !/^\d{1,2}$/.test(years.trim()) || Number(years) > 70 ? 'Years of practice must be between 0 and 70' : '',
+    courts: courtError,
+    enrol: !enrol.trim() ? 'Enter your Bar enrolment number' : enrol.trim().length < 5 ? 'Bar enrolment number must be at least 5 characters' : '',
+    cop: !cop.trim() ? 'Enter your COP (Certificate of Practice) number' : cop.trim().length < 3 ? 'COP number must be at least 3 characters' : '',
+  }
+  const missingList = [errs.practice, errs.years, errs.courts, errs.enrol, errs.cop].filter(Boolean)
+  const onContinue = () => {
+    setTried(true)
+    if (missingList.length) return
+    save({ practice, experienceYears: Number(years), courts: courtState.entries, enrolmentNumber: enrol.trim(), copNumber: cop.trim() }, onNext)
+  }
+
   return (
     <div className="flex flex-col gap-4">
       <StepHeader step={2} title="Your practice" sub="We send you requests from these areas only" onBack={onBack} support={wa} />
-      <p className="text-[13px] font-semibold text-text-2">Practice areas (pick 1 to 7)</p>
-      <div className="grid grid-cols-2 gap-2.5">
-        {meta.categories.map((c) => {
-          const on = practice.includes(c.key)
-          return (
-            <button
-              key={c.key}
-              type="button"
-              role="checkbox"
-              aria-checked={on}
-              onClick={() => {
-                if (on) setPractice(practice.filter((x) => x !== c.key))
-                else if (practice.length < 7) setPractice([...practice, c.key])
-              }}
-              className={cx('flex items-center gap-2.5 p-2 rounded-xl text-left', on ? 'bg-gold-tint border-2 border-ink' : 'bg-white border border-line')}>
-              <CategoryArt k={c.key} className="size-10 rounded-[9px]" />
-              <span className="flex-1 text-[13px] font-semibold">{c.short}</span>
-              {on ? <Check className="size-4" /> : null}
-            </button>
-          )
-        })}
+      <div className="flex flex-col gap-2">
+        <p className="text-[13px] font-semibold text-text-2">Practice areas (pick 1 to 7)</p>
+        <div className={cx('grid grid-cols-2 gap-2.5 rounded-xl', tried && errs.practice ? 'p-1.5 border border-red' : '')}>
+          {meta.categories.map((c) => {
+            const on = practice.includes(c.key)
+            return (
+              <button
+                key={c.key}
+                type="button"
+                role="checkbox"
+                aria-checked={on}
+                onClick={() => {
+                  if (on) setPractice(practice.filter((x) => x !== c.key))
+                  else if (practice.length < 7) setPractice([...practice, c.key])
+                }}
+                className={cx('flex items-center gap-2.5 p-2 rounded-xl text-left', on ? 'bg-gold-tint border-2 border-ink' : 'bg-white border border-line')}>
+                <CategoryArt k={c.key} className="size-10 rounded-[9px]" />
+                <span className="flex-1 text-[13px] font-semibold">{c.short}</span>
+                {on ? <Check className="size-4" /> : null}
+              </button>
+            )
+          })}
+        </div>
+        {tried && errs.practice ? <p className="text-[12px] text-red">{errs.practice}</p> : null}
       </div>
-      <Field label="Years of practice" inputMode="numeric" value={years} onChange={(e) => setYears(e.target.value.replace(/\D/g, '').slice(0, 2))} placeholder="e.g. 8" />
-      <CourtPicker me={me} meta={meta} value={me.courtList} onChange={setCourtState} />
-      <Field label="Bar enrolment number" value={enrol} onChange={(e) => setEnrol(e.target.value.toUpperCase())} maxLength={40} placeholder="e.g. MP/1287/2014" />
-      <Field label="COP (Certificate of Practice) number" value={cop} onChange={(e) => setCop(e.target.value.toUpperCase())} maxLength={40} placeholder="e.g. COP/1234/2020" />
+      <Field label="Years of practice" inputMode="numeric" value={years} onChange={(e) => setYears(e.target.value.replace(/\D/g, '').slice(0, 2))} placeholder="e.g. 8" error={tried ? errs.years : ''} />
+      <CourtPicker me={me} meta={meta} value={me.courtList} error={tried ? errs.courts : ''} onChange={setCourtState} />
+      <Field label="Bar enrolment number" value={enrol} onChange={(e) => setEnrol(e.target.value.toUpperCase())} maxLength={40} placeholder="e.g. MP/1287/2014" error={tried ? errs.enrol : ''} />
+      <Field label="COP (Certificate of Practice) number" value={cop} onChange={(e) => setCop(e.target.value.toUpperCase())} maxLength={40} placeholder="e.g. COP/1234/2020" error={tried ? errs.cop : ''} />
+      {tried && missingList.length ? (
+        <Note tone="red" icon={TriangleAlert}>
+          Fill all required details to continue: {missingList[0]}
+        </Note>
+      ) : null}
       {error ? <Note tone="orange">{error}</Note> : null}
       <BottomBar>
-        <Button size="lg" loading={busy} disabled={!ok} onClick={() => save({ practice, experienceYears: Number(years), courts: courtState.entries, enrolmentNumber: enrol.trim(), copNumber: cop.trim() }, onNext)}>
+        <Button size="lg" loading={busy} onClick={onContinue}>
           Next: documents
         </Button>
       </BottomBar>
@@ -890,7 +919,15 @@ export function Plans({ me, meta, onBack, renew = false, onPaid }) {
     try {
       const co = (await userApi('/advocate/membership/checkout', { method: 'POST', body: { planId, ...(code.trim() ? { code: code.trim().toUpperCase() } : {}) } })).data
       await pay(co, { description: sel.name + ' membership' })
-      toast(renew ? 'Membership renewed' : 'Membership active. Client requests will appear on your dashboard.', 'green')
+      const casesIncluded = sel.features?.receiveClientCases !== false
+      toast(
+        renew
+          ? 'Membership renewed'
+          : casesIncluded
+            ? 'Membership active. Client requests will appear on your dashboard.'
+            : 'Membership active. Your profile is now live in Explore.',
+        'green',
+      )
       await onPaid?.()
       if (renew) onBack?.()
     } catch (e) {

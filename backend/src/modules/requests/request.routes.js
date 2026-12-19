@@ -20,6 +20,7 @@ import { User } from '../users/user.model.js'
 import { CASE_ENTRY_STAGES, CaseEntry, Message, ServiceRequest } from './request.models.js'
 import { Payment } from '../payments/payment.models.js'
 import { cancelOpenForRequest } from '../payments/payment.service.js'
+import { post } from '../wallet/wallet.service.js'
 import { addCaseEntry, getCaseFilePayload, parseDateField } from './caseFile.service.js'
 import {
   CHAT_OPEN,
@@ -239,12 +240,37 @@ export function advocateCaseRoutes() {
   r.post('/:number/accept', validate({ params: numberParam }), async (req, res) => {
     await requireCaseFeature(req)
     const now = new Date()
-    const doc = await ServiceRequest.findOneAndUpdate(
-      { number: req.valid.params.number, advocate: req.auth.id, status: 'assigned' },
-      { $set: { status: 'accepted', acceptedAt: now, 'assignments.$[a].response': 'accepted', 'assignments.$[a].respondedAt': now } },
-      { new: true, arrayFilters: [{ 'a.advocate': new mongoose.Types.ObjectId(req.auth.id), 'a.response': 'pending' }] },
-    )
-    if (!doc) throw conflict('This request is no longer waiting for you', 'NOT_ASSIGNED')
+    const doc = await withTransaction(async (session) => {
+      const existing = await ServiceRequest.findOne({ number: req.valid.params.number, advocate: req.auth.id, status: 'assigned' }).session(session)
+      if (!existing) throw conflict('This request is no longer waiting for you', 'NOT_ASSIGNED')
+      const paidPay = existing.paidAt && existing.payment ? await Payment.findOne({ _id: existing.payment, status: 'paid' }).session(session) : null
+      const targetStatus = paidPay ? 'paid' : 'accepted'
+      const upd = await ServiceRequest.findOneAndUpdate(
+        { _id: existing._id, advocate: req.auth.id, status: 'assigned' },
+        { $set: { status: targetStatus, acceptedAt: now, 'assignments.$[a].response': 'accepted', 'assignments.$[a].respondedAt': now } },
+        { new: true, session, arrayFilters: [{ 'a.advocate': new mongoose.Types.ObjectId(req.auth.id), 'a.response': 'pending' }] },
+      )
+      if (!upd) throw conflict('This request is no longer waiting for you', 'NOT_ASSIGNED')
+      if (paidPay?.payout?.netPaise > 0) {
+        await post(session, {
+          userId: req.auth.id,
+          role: 'advocate',
+          type: 'hold',
+          hold: paidPay.payout.netPaise,
+          title: 'Case ' + upd.number + ' · on hold',
+          sub: 'Transferred case · released when the client confirms the work',
+          lines: [
+            { k: 'Client paid (before GST)', paise: paidPay.amounts.basePaise },
+            { k: 'Platform commission', paise: -paidPay.payout.commissionPaise },
+            { k: 'GST on commission', paise: -paidPay.payout.gstOnCommissionPaise },
+          ],
+          ref: { kind: 'request', id: upd.number },
+          status: 'On hold',
+          key: 'tr:' + upd.number + ':hold:' + req.auth.id + ':' + (upd.assignments?.length ?? 1),
+        })
+      }
+      return upd
+    })
     const m = await systemMessage(doc, 'Adv. ' + req.auth.user.name + ' accepted your request')
     notifyChange(doc)
     notifyMessage(doc, m)

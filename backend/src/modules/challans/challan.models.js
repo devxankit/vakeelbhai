@@ -62,10 +62,11 @@ const challanOrderSchema = new mongoose.Schema(
     amounts: {
       challanPaise: { type: Number, required: true },
       feePaise: { type: Number, required: true },
+      platformFeePaise: { type: Number, default: 0 },
       gstPaise: { type: Number, required: true },
       totalPaise: { type: Number, required: true },
     },
-    rates: { feePerChallanPaise: Number, gstBp: Number, payHours: Number },
+    rates: { feePerChallanPaise: Number, platformFeePaise: Number, gstBp: Number, payHours: Number },
     payment: { type: mongoose.Schema.Types.ObjectId, ref: 'Payment', default: null },
     status: { type: String, enum: CHALLAN_ORDER_STATUS, default: 'awaiting_payment' },
     paidAt: Date,

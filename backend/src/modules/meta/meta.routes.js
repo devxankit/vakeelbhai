@@ -3,13 +3,14 @@ import { ok } from '../../utils/http.js'
 import { Category } from '../categories/category.model.js'
 import { toPublicCategory } from '../categories/categories.routes.js'
 import { getSettings, toPublicView } from '../settings/settings.service.js'
+import { ALL_INDIA_DISTRICTS, ALL_INDIA_STATES, INDIA_STATE_CITIES } from '../settings/indiaLocations.js'
 import { MembershipPlan } from '../membership/plan.model.js'
 import { toPublicPlan } from '../membership/plans.routes.js'
 import { challanEnabled } from '../../providers/challan/index.js'
 import { SUPPORT_TOPICS } from '../support/support.models.js'
 import { VEHICLE_TYPES } from '../challans/challan.models.js'
 import { GST_RETURN_TYPES } from '../gstfiling/gstfiling.models.js'
-import { ITR_ASSESSMENT_YEARS, ITR_FILING_TYPES, ITR_INCOME_RANGES, ITR_INCOME_SOURCES } from '../itrfiling/itrfiling.models.js'
+import { ITR_ASSESSMENT_YEARS, ITR_CAPITAL_GAINS_TYPES, ITR_FILING_TYPES, ITR_INCOME_RANGES, ITR_INCOME_SOURCES } from '../itrfiling/itrfiling.models.js'
 import { CASE_ENTRY_STAGES } from '../requests/request.models.js'
 import { ensureDefaultDocumentRequirements, getActiveDocumentsFor } from '../documents/documentRequirement.service.js'
 import { FILING_MAX_DOCS } from '../documents/filingHelpers.js'
@@ -36,6 +37,9 @@ export function metaRoutes() {
       categories: categories.map(toPublicCategory),
       plans: plans.map(toPublicPlan),
       ...pub,
+      indiaStates: ALL_INDIA_STATES,
+      indiaDistricts: ALL_INDIA_DISTRICTS,
+      stateDistricts: INDIA_STATE_CITIES,
       challan: { ...pub.challan, lookup: challanEnabled(), vehicleTypes: VEHICLE_TYPES },
       supportTopics: SUPPORT_TOPICS,
       gstReturnTypes: GST_RETURN_TYPES,
@@ -47,6 +51,7 @@ export function metaRoutes() {
         filingTypes: ITR_FILING_TYPES,
         incomeSources: ITR_INCOME_SOURCES,
         incomeRanges: ITR_INCOME_RANGES,
+        capitalGainsTypes: ITR_CAPITAL_GAINS_TYPES,
       },
     })
   })

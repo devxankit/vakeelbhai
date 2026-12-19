@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Car, ChevronRight, Compass, FileCheck2, FileText, Gift, Headset, House, MessageCircle, Plus, Receipt, ShieldCheck, Star, User, UserRound, Wallet, X } from 'lucide-react'
+import { Car, ChevronRight, Compass, FileCheck2, FileText, Gift, Headset, House, MessageCircle, Plus, Receipt, RefreshCw, ShieldCheck, Star, User, UserRound, Wallet, X } from 'lucide-react'
 import { Button, Card, CategoryArt, Chip, GlowArt, EmptyState, Field, Modal, Note, PageLoader, Pill, REQ_STATUS, SectionTitle, Select, Timeline, Toggle, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { allDistricts, categoryOf, DISPUTE_REASONS, districtsForState, REQ_LANGS, resolveDistrictForState, STATES, withValue } from '@/lib/catalog'
@@ -17,6 +17,7 @@ import { Challan, ChallanOrder, Explore, HelpDesk, NewTicket, Ticket } from './s
 import { GstFilingPage, GstFilingDetailPage, Invoices, OffersPage, ReferPage, openInvoice, useBanners } from './growth'
 import { ItrFilingDetailPage, ItrFilingPage } from './itr'
 import { CaseFileSection, useCaseFileData } from './CaseFileSection'
+import { CaseTransfersPage } from './CaseTransfersPage'
 
 /**
  * Client area of the website. SAME FLOW AS THE APP (mobile-app/src/screens/client.tsx).
@@ -29,6 +30,7 @@ const NAV = [
   { to: '/app', end: true, label: 'Home', icon: House, mobile: true },
   { to: '/app/explore', label: 'Explore', icon: Compass, mobile: true },
   { to: '/app/requests', label: 'My requests', short: 'Requests', icon: FileText, mobile: true },
+  { to: '/app/transfers', label: 'Case transfer', icon: RefreshCw },
   { to: '/app/challan', label: 'e-Challan', icon: Car },
   { to: '/app/gst', label: 'GST filing', icon: Receipt },
   { to: '/app/itr', label: 'ITR filing', icon: FileCheck2 },
@@ -131,6 +133,7 @@ export default function ClientPortal() {
         <Route path="gst/:id" element={<GstFilingDetailPage meta={meta} />} />
         <Route path="itr" element={<ItrFilingPage meta={meta} acct={acct} />} />
         <Route path="itr/:id" element={<ItrFilingDetailPage meta={meta} />} />
+        <Route path="transfers" element={<CaseTransfersPage role="client" meta={meta} me={me} />} />
         <Route path="invoices" element={<Invoices />} />
         <Route path="wallet" element={<ClientWallet />} />
         <Route path="refer" element={<ReferPage />} />
@@ -417,6 +420,7 @@ function Home({ me, meta }) {
         </Link>
         <MiniCard to="/app/gst" icon={Receipt} title="GST filing" sub="Returns filed by our team, tracked here" />
         <MiniCard to="/app/itr" icon={FileCheck2} title="ITR filing" sub="Income tax returns filed by our team" />
+        <MiniCard to="/app/transfers" icon={RefreshCw} title="Case transfer" sub="Move an ongoing court case to a verified advocate" />
         <MiniCard to="/app/refer" icon={Gift} title="Refer and earn" sub="Earn wallet cash when a friend's first case is paid" />
       </div>
       <TrustNote />
@@ -867,6 +871,12 @@ function RequestDetail({ meta }) {
                 ))}
               </span>
             </Card>
+          ) : null}
+
+          {['assigned', 'quoted', 'paid'].includes(r.status) ? (
+            <Link to={'/app/transfers?source=' + r.id} className="self-start text-[13px] font-semibold text-muted hover:text-ink">
+              Need a different advocate? Request case transfer ›
+            </Link>
           ) : null}
         </div>
 

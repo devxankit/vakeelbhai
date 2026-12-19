@@ -29,7 +29,7 @@ type Order = {
   id: string;
   vehicle: { plate: string; number: string; type: string };
   items: { id: string; offence: string; amount: number; date: string; place: string; court: boolean }[];
-  amounts: { challans: number; fee: number; gst: number; total: number; gstPercent: number };
+  amounts: { challans: number; fee: number; platformFee?: number; gst: number; total: number; gstPercent: number };
   status: 'processing' | 'completed' | 'refunded' | 'awaiting_payment' | 'cancelled';
   payWithinHours: number;
   paidAt: string | null;
@@ -143,8 +143,9 @@ export function Challan({ navigation }: P) {
   // Preview only: the server prices the checkout itself (same formula).
   const sum = r2(chosen.reduce((a, c) => a + c.amount, 0));
   const charge = r2((cfg?.fee ?? 0) * chosen.length);
-  const gst = r2(charge * gstRate);
-  const total = r2(sum + charge + gst);
+  const platformFee = r2(cfg?.platformFee ?? 0);
+  const gst = r2((charge + platformFee) * gstRate);
+  const total = r2(sum + charge + platformFee + gst);
 
   const checkout = async () => {
     if (!v) return;
@@ -336,6 +337,7 @@ export function Challan({ navigation }: P) {
             <View style={{ gap: 4 }}>
               <BillRow label={tr('Challans') + ' (' + chosen.length + ')'} value={inr(sum)} raw />
               <BillRow label="Legal charges" value={cfg?.fee == null ? '—' : inr(charge)} />
+              {platformFee > 0 ? <BillRow label="Platform charges" value={inr(platformFee)} /> : null}
               <BillRow label={tr('GST on charge') + ' (' + r2(gstRate * 100) + '%)'} value={cfg?.fee == null ? '—' : inr(gst)} raw />
             </View>
           ) : null}
@@ -444,6 +446,7 @@ export function ChallanReceipt({ navigation, route }: P) {
           ))}
           <Divider />
           <BillRow label="Legal charges" value={inr(o.amounts.fee)} />
+          {(o.amounts.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(o.amounts.platformFee ?? 0)} /> : null}
           <BillRow label={tr('GST on charge') + ' (' + o.amounts.gstPercent + '%)'} value={inr(o.amounts.gst)} raw />
           <BillRow label="Total paid" value={inr(o.amounts.total)} strong />
         </Card>
@@ -485,7 +488,7 @@ type Gst = {
   status: 'draft' | 'requested' | 'in_review' | 'documents_needed' | 'filed' | 'closed';
   feeWaived?: boolean;
   refunded?: boolean;
-  fee: { fee: number; gst: number; total: number; gstPercent: number } | null;
+  fee: { fee: number; platformFee?: number; gst: number; total: number; gstPercent: number } | null;
   paid: boolean;
   paidAt: string | null;
   filedRef: string | null;
@@ -705,6 +708,31 @@ export function GstFiling({ navigation }: P) {
           </>
         )}
         <Field label="Anything we should know? (optional)" value={note} onChangeText={setNote} multiline maxLength={1000} />
+        {(() => {
+          const base = meta?.gstPricing?.fees?.[type];
+          const pf = meta?.gstPricing?.platformFee ?? 0;
+          const gstRateVal = meta?.rates?.gst ?? 0.18;
+          const gstPct = Math.round(gstRateVal * 10000) / 100;
+          if (base == null && pf <= 0) return null;
+          const estGst = base != null ? Math.round((base + pf) * gstRateVal * 100) / 100 : null;
+          const estTotal = base != null ? Math.round((base + pf + (estGst ?? 0)) * 100) / 100 : null;
+          return (
+            <Card style={{ gap: 6, backgroundColor: colors.surface2 }}>
+              <T w="bold" size={12.5} color={colors.text2} raw>
+                {tr('Pricing for') + ' ' + type}
+              </T>
+              <BillRow label="Service charge" value={base != null ? inr(base) : tr('Quoted after review')} raw />
+              {pf > 0 ? <BillRow label="Platform charges" value={inr(pf)} /> : null}
+              {estTotal != null ? (
+                <>
+                  <BillRow label={tr('GST') + ' ' + gstPct + '%'} value={inr(estGst ?? 0)} raw />
+                  <Divider />
+                  <BillRow label="Estimated total" value={estTotal === 0 ? tr('Waived (₹0)') : inr(estTotal)} strong raw />
+                </>
+              ) : null}
+            </Card>
+          );
+        })()}
         {isReg ? (
           <DocChecklistForm
             items={gstDocs}
@@ -838,6 +866,7 @@ export function GstDetail({ navigation, route }: P) {
               Service fee
             </T>
             <BillRow label="GST filing fee" value={inr(g.fee.fee)} />
+            {(g.fee.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(g.fee.platformFee ?? 0)} /> : null}
             <BillRow label={tr('GST') + ' ' + g.fee.gstPercent + '%'} value={inr(g.fee.gst)} raw />
             <Divider />
             <BillRow label="To pay" value={inr(g.fee.total)} strong />

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { ArrowDownLeft, ArrowUpRight, Briefcase, Car, Check, ChevronRight, Clock, FileCheck, FileText, IdCard, Landmark, LayoutDashboard, LogOut, MessageCircle, ShieldCheck, User, Wallet, Headset, X } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Briefcase, Car, Check, ChevronRight, Clock, FileCheck, FileCheck2, FileText, IdCard, Landmark, LayoutDashboard, LogOut, MessageCircle, RefreshCw, ShieldCheck, User, Wallet, Headset, X } from 'lucide-react'
 import { BillRow, Button, Card, CASE_STATUS, Chip, EmptyState, Field, GlowArt, Modal, Note, PageLoader, Pill, SectionTitle, Stat, Timeline, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { categoryOf, DECLINE_REASONS, IMG } from '@/lib/catalog'
@@ -11,9 +11,11 @@ import { ago, dateShort } from '@/lib/format'
 import { PageHead, PortalShell } from './common'
 import LiveChat from './LiveChat'
 import { Challan, ChallanOrder, HelpDesk, NewTicket, Ticket } from './services'
+import { ItrFilingDetailPage, ItrFilingPage } from './itr'
 import { Invoices } from './growth'
 import { Plans } from './AdvocatePortal'
 import { CASE_STAGES, CaseFileSection, useCaseFileData } from './CaseFileSection'
+import { CaseTransfersPage } from './CaseTransfersPage'
 
 /**
  * Advocate area after verification + active membership. SAME FLOW AS THE APP
@@ -25,7 +27,9 @@ import { CASE_STAGES, CaseFileSection, useCaseFileData } from './CaseFileSection
 const NAV = [
   { to: '/advocate', end: true, label: 'Dashboard', icon: LayoutDashboard, mobile: true },
   { to: '/advocate/cases', label: 'Cases', icon: Briefcase, mobile: true },
+  { to: '/advocate/transfers', label: 'Case transfer', icon: RefreshCw },
   { to: '/advocate/challan', label: 'e-Challan', icon: Car },
+  { to: '/advocate/itr', label: 'ITR filing', icon: FileCheck2 },
   { to: '/advocate/wallet', label: 'Wallet', icon: Wallet, mobile: true },
   { to: '/advocate/help', label: 'Help desk', icon: Headset },
   { to: '/advocate/profile', label: 'Profile', icon: User, mobile: true },
@@ -54,8 +58,11 @@ export default function AdvocateArea({ me, meta, onLogout, onDeleteAccount, onRe
         <Route path="cases" element={<Cases me={me} meta={meta} cases={cases} />} />
         <Route path="cases/:id" element={<CaseDetail me={me} meta={meta} onChanged={cases.reload} />} />
         <Route path="cases/:id/quote" element={<SendQuote me={me} meta={meta} onChanged={cases.reload} />} />
+        <Route path="transfers" element={<CaseTransfersPage role="advocate" meta={meta} me={me} />} />
         <Route path="challan" element={<Challan meta={meta} apiBase="/advocate" base="/advocate/challan" />} />
         <Route path="challan/orders/:id" element={<ChallanOrder apiBase="/advocate" base="/advocate/challan" helpBase="/advocate/help" />} />
+        <Route path="itr" element={<ItrFilingPage meta={meta} acct={me} apiBase="/advocate" base="/advocate/itr" />} />
+        <Route path="itr/:id" element={<ItrFilingDetailPage meta={meta} apiBase="/advocate" base="/advocate/itr" helpBase="/advocate/help" />} />
         <Route path="membership" element={<MembershipCardPage me={me} />} />
         <Route path="wallet" element={<WalletPage />} />
         <Route path="wallet/withdraw" element={<Withdraw meta={meta} />} />
@@ -294,12 +301,20 @@ function Dashboard({ me, meta, cases }) {
         </p>
       </Card>
 
-      <Link to="/advocate/challan" className="relative h-[128px] rounded-2xl overflow-hidden bg-ink text-white p-5 pr-[118px] flex flex-col justify-center gap-1.5">
-        <GlowArt k="challan" className="absolute right-3 top-1/2 -translate-y-1/2 h-[72%] aspect-square" />
-        <span className="relative font-bold text-[16px]">Check and pay e-Challan</span>
-        <span className="relative text-[12px] text-on-ink">Add your vehicle. We pay the department for you.</span>
-        <span className="relative text-[12px] font-bold text-gold">Pay now ›</span>
-      </Link>
+      <div className="grid sm:grid-cols-2 gap-3">
+        <Link to="/advocate/challan" className="relative h-[128px] rounded-2xl overflow-hidden bg-ink text-white p-5 pr-[118px] flex flex-col justify-center gap-1.5">
+          <GlowArt k="challan" className="absolute right-3 top-1/2 -translate-y-1/2 h-[72%] aspect-square" />
+          <span className="relative font-bold text-[16px]">Check and pay e-Challan</span>
+          <span className="relative text-[12px] text-on-ink">Add your vehicle. We pay the department for you.</span>
+          <span className="relative text-[12px] font-bold text-gold">Pay now ›</span>
+        </Link>
+        <Link to="/advocate/itr" className="relative h-[128px] rounded-2xl overflow-hidden bg-surface-2 border border-line text-ink p-5 flex flex-col justify-center gap-1.5 hover:border-ink transition">
+          <FileCheck2 className="size-6 text-gold-text mb-0.5" />
+          <span className="font-bold text-[16px]">ITR filing</span>
+          <span className="text-[12px] text-muted">File your Income Tax Return with our CA team and track it here.</span>
+          <span className="text-[12px] font-bold text-gold-text">File ITR ›</span>
+        </Link>
+      </div>
     </div>
   )
 }
@@ -651,6 +666,11 @@ function CaseDetail({ me, meta, onChanged }) {
               </Button>
             ) : null}
           </div>
+          {['accepted', 'quoted', 'paid'].includes(c.status) ? (
+            <Link to={'/advocate/transfers?source=' + c.id} className="self-start text-[13px] font-semibold text-muted hover:text-ink">
+              Unable to continue? Request case transfer ›
+            </Link>
+          ) : null}
         </div>
 
         {chatOpen ? (
@@ -1227,9 +1247,15 @@ function Profile({ me, meta, onLogout, onDeleteAccount }) {
         </div>
       </Card>
       <Card className="overflow-hidden">
-        {row(IdCard, 'Membership card', me.membership.planName + ' · ' + me.membership.memberId, () => nav('/advocate/membership'))}
+        {row(
+          IdCard,
+          'Membership card',
+          me.membership ? me.membership.planName + ' · ' + me.membership.memberId : 'No active membership',
+          () => nav('/advocate/membership'),
+        )}
         {row(Car, 'e-Challan', 'Vehicles and challan receipts', () => nav('/advocate/challan'))}
-        {row(FileText, 'My invoices', 'GST invoices for memberships', () => nav('/advocate/invoices'))}
+        {row(FileCheck2, 'ITR filing', 'File your Income Tax Return', () => nav('/advocate/itr'))}
+        {row(FileText, 'My invoices', 'GST invoices for payments', () => nav('/advocate/invoices'))}
         {row(FileCheck, 'My documents', me.documents.every((d) => d.status === 'approved') ? 'All approved' : 'View verification status', () => document.getElementById('adv-docs')?.scrollIntoView({ behavior: 'smooth' }))}
         {row(Briefcase, 'Practice details', me.practice.map((k) => catOf(meta, k).short).join(', '), () => setShowPractice((v) => !v))}
         {row(MessageCircle, 'Help and support', 'Write to the Vakeel Bhai team', () => nav('/advocate/help'))}

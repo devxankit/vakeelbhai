@@ -32,6 +32,7 @@ export const ITR_INCOME_RANGES = [
   'Above ₹25 Lakh',
 ]
 export const ITR_TAX_REGIMES = ['new', 'old', 'unsure']
+export const ITR_CAPITAL_GAINS_TYPES = ['ltcg_112a_upto_125k', 'other_or_above_125k', 'unsure']
 export const ITR_STATUS = ['draft', 'requested', 'in_review', 'documents_needed', 'fee_pending', 'paid', 'processing', 'filed', 'closed']
 
 const fileRef = new mongoose.Schema({ path: { type: String, required: true }, mime: String, size: Number, sha256: String, uploadedAt: Date }, { _id: false })
@@ -58,6 +59,7 @@ const itrFilingSchema = new mongoose.Schema(
     contactPhone: { type: String, required: true, trim: true, maxlength: 15 },
     contactEmail: { type: String, required: true, trim: true, lowercase: true, maxlength: 120 },
     incomeSources: { type: [String], enum: ITR_INCOME_SOURCES, required: true },
+    capitalGainsType: { type: String, enum: ITR_CAPITAL_GAINS_TYPES, default: 'unsure' },
     annualIncomeRange: { type: String, enum: ITR_INCOME_RANGES, required: true },
     taxRegime: { type: String, enum: ITR_TAX_REGIMES, default: 'unsure' },
     note: { type: String, trim: true, maxlength: 1000, default: '' },
@@ -68,8 +70,9 @@ const itrFilingSchema = new mongoose.Schema(
       default: [],
     },
     status: { type: String, enum: ITR_STATUS, default: 'requested' },
-    /** Set by the admin; client pays fee + GST before filing proceeds. */
+    /** Set by default pricing or admin; client pays (fee + platformFee) + GST before filing proceeds. */
     feePaise: { type: Number, default: null, min: 0 },
+    platformFeePaise: { type: Number, default: 0, min: 0 },
     payment: { type: mongoose.Schema.Types.ObjectId, ref: 'Payment', default: null },
     paidAt: { type: Date, default: null },
     /** Atomic checkout lease preventing parallel open Payment creation. */

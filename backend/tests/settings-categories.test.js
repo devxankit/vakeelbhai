@@ -15,6 +15,8 @@ beforeEach(async () => {
 const { AuditLog } = await import('../src/modules/audit/auditLog.model.js')
 const { Category } = await import('../src/modules/categories/category.model.js')
 const { SOW_CATEGORIES } = await import('../src/modules/categories/sowCategories.js')
+const { Settings } = await import('../src/modules/settings/settings.model.js')
+const { ALL_INDIA_STATES, ALL_INDIA_DISTRICTS, INDIA_STATE_CITIES } = await import('../src/modules/settings/indiaLocations.js')
 
 describe('settings', () => {
   test('defaults follow the scope: 20% commission, 18% GST, 7 days; undecided values empty', async () => {
@@ -128,5 +130,38 @@ describe('categories', () => {
     await t.api().patch('/api/admin/settings').set(bearer(token)).send({ courtLocations: next }).expect(200)
     const updated = (await t.api().get('/api/meta').expect(200)).body.data
     assert.ok(updated.courtLocations.some((s) => s.state === 'Bihar' && s.districts[0].tehsils.includes('Danapur')))
+  })
+
+  test('settings and meta include all 36 Indian states/UTs and comprehensive cities, and migrate legacy settings docs once', async () => {
+    const adminRes = (await t.api().get('/api/admin/settings').set(bearer(token)).expect(200)).body.data
+    assert.equal(adminRes.states.length, 36)
+    assert.equal(adminRes.districts.length, ALL_INDIA_DISTRICTS.length)
+    assert.ok(adminRes.states.includes('Jammu and Kashmir') && adminRes.states.includes('Sikkim') && adminRes.states.includes('Puducherry'))
+    assert.ok(adminRes.districts.includes('Patna') && adminRes.districts.includes('Srinagar') && adminRes.districts.includes('Itanagar'))
+
+    // Simulate an older production DB document with only 10 states & 18 cities and indiaLocationsSeeded unset
+    await Settings.updateOne(
+      { _id: 'global' },
+      {
+        $set: { states: ['Madhya Pradesh', 'Maharashtra'], districts: ['Indore', 'Bhopal'] },
+        $unset: { indiaLocationsSeeded: '' },
+      },
+    )
+    const migrated = (await t.api().get('/api/admin/settings').set(bearer(token)).expect(200)).body.data
+    assert.equal(migrated.states[0], 'Madhya Pradesh')
+    assert.equal(migrated.districts[0], 'Indore')
+    assert.equal(migrated.states.length, 36)
+    assert.ok(migrated.districts.includes('Patna'))
+
+    // After migration is marked complete, custom admin edits remain preserved
+    await t.api().patch('/api/admin/settings').set(bearer(token)).send({ states: ['Madhya Pradesh'], districts: ['Indore'] }).expect(200)
+    const custom = (await t.api().get('/api/meta').expect(200)).body.data
+    assert.deepEqual(custom.states, ['Madhya Pradesh'])
+    assert.deepEqual(custom.districts, ['Indore'])
+
+    // Verify /meta exposes all-India directory cleanly
+    assert.deepEqual(custom.indiaStates, ALL_INDIA_STATES)
+    assert.deepEqual(custom.indiaDistricts, ALL_INDIA_DISTRICTS)
+    assert.deepEqual(custom.stateDistricts, INDIA_STATE_CITIES)
   })
 })

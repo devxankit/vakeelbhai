@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { ArrowDown, ArrowUp, FolderTree, Pencil, Plus } from 'lucide-react'
 import { Button, Card, Drawer, Dropdown, EmptyState, Field, Modal, Note, PageLoader, PasswordField, Pill, Select, Stat, Table, Toggle, cx, useToast } from '@/components/ui'
 import { adminApi, adminSession, errText } from '@/lib/api'
+import { DISTRICTS as INDIA_DISTRICTS, STATES as INDIA_STATES } from '@/lib/catalog'
 import { inr } from '@/lib/money'
 import { ago, dateShort, time } from '@/lib/format'
 import { PageHead } from '../portal/common'
@@ -344,7 +345,12 @@ const toForm = (s) => ({
   supportWhatsApp: s.supportWhatsApp,
   minWithdrawal: s.minWithdrawal == null ? '' : String(s.minWithdrawal),
   challanFee: s.challanFee == null ? '' : String(s.challanFee),
+  challanPlatformFee: String(s.challanPlatformFee ?? 0),
   challanPayHours: String(s.challanPayHours ?? 24),
+  gstPlatformFee: String(s.gstPlatformFee ?? 0),
+  gstFees: Object.fromEntries(Object.entries(s.gstFees ?? {}).map(([k, v]) => [k, v == null ? '' : String(v)])),
+  itrPlatformFee: String(s.itrPlatformFee ?? 0),
+  itrFees: Object.fromEntries(Object.entries(s.itrFees ?? {}).map(([k, v]) => [k, v == null ? '' : String(v)])),
   invLegalName: s.invoice?.legalName ?? '',
   invGstin: s.invoice?.gstin ?? '',
   invAddress: s.invoice?.address ?? '',
@@ -520,7 +526,22 @@ function settingsPatch(f, s) {
   num('walletMaxUsePercent')
   num('minWithdrawal')
   num('challanFee')
+  num('challanPlatformFee', true)
   num('challanPayHours', true)
+  num('gstPlatformFee', true)
+  num('itrPlatformFee', true)
+  const feeRecordDiff = (curMap, origMap) => {
+    const out = {}
+    for (const k of Object.keys(origMap ?? {})) {
+      const v = numOrNull(curMap?.[k] ?? '')
+      if (v !== (origMap[k] ?? null)) out[k] = v
+    }
+    return out
+  }
+  const gstFeesPatch = feeRecordDiff(f.gstFees, s.gstFees)
+  if (Object.keys(gstFeesPatch).length) p.gstFees = gstFeesPatch
+  const itrFeesPatch = feeRecordDiff(f.itrFees, s.itrFees)
+  if (Object.keys(itrFeesPatch).length) p.itrFees = itrFeesPatch
   for (const k of ['districts', 'states', 'declineReasons']) {
     const list = [...new Set(f[k].split('\n').map((x) => x.trim()).filter(Boolean))]
     if (list.join('\n') !== (s[k] ?? []).join('\n')) p[k] = list
@@ -612,11 +633,42 @@ export function SettingsPage() {
       </Section>
 
       <Section title="Lists in the apps" sub="Shown on the website and in the app. One per line, in the order people see them.">
-        <div className="grid sm:grid-cols-3 gap-4">
-          <Field label="Cities / districts" as="textarea" rows={8} disabled={ro} value={f.districts} onChange={set('districts')} />
-          <Field label="States" as="textarea" rows={8} disabled={ro} value={f.states} onChange={set('states')} />
-          <Field label="Reasons an advocate can decline" as="textarea" rows={8} disabled={ro} value={f.declineReasons} onChange={set('declineReasons')} />
-        </div>
+        {(() => {
+          const lineList = (text) => [...new Set(String(text || '').split('\n').map((x) => x.trim()).filter(Boolean))]
+          const distList = lineList(f.districts)
+          const stateList = lineList(f.states)
+          const missingStates = INDIA_STATES.filter((x) => !stateList.includes(x))
+          const missingDist = INDIA_DISTRICTS.filter((x) => !distList.includes(x))
+          return (
+            <>
+              <div className="grid sm:grid-cols-3 gap-4">
+                <Field label="Cities / districts" as="textarea" rows={8} disabled={ro} value={f.districts} onChange={set('districts')} hint={`${distList.length} entries`} />
+                <Field label="States" as="textarea" rows={8} disabled={ro} value={f.states} onChange={set('states')} hint={`${stateList.length} states / UTs`} />
+                <Field label="Reasons an advocate can decline" as="textarea" rows={8} disabled={ro} value={f.declineReasons} onChange={set('declineReasons')} />
+              </div>
+              {!ro && (missingStates.length > 0 || missingDist.length > 0) ? (
+                <div className="flex items-center justify-between gap-3 pt-1">
+                  <span className="text-[12.5px] text-muted">
+                    {missingStates.length} state(s) and {missingDist.length} city/district(s) from the all-India directory are not in the lists above.
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="line"
+                    onClick={() =>
+                      setF({
+                        ...f,
+                        states: [...stateList, ...missingStates].join('\n'),
+                        districts: [...distList, ...missingDist].join('\n'),
+                      })
+                    }>
+                    Fill all India states & cities
+                  </Button>
+                </div>
+              ) : null}
+            </>
+          )
+        })()}
       </Section>
 
       <Section title="Court locations" sub="State → High Court benches → District → Tehsils shown in the advocate court picker.">
@@ -632,10 +684,53 @@ export function SettingsPage() {
         </div>
       </Section>
 
-      <Section title="e-Challan" sub="Vakeel Bhai pays the client’s challans to the department. The client pays the challan amounts plus this charge per challan, plus GST on the charge.">
-        <div className="grid sm:grid-cols-2 gap-4">
-          <Field label="Charge per challan (₹)" type="number" min={0} step="0.01" disabled={ro} value={f.challanFee} onChange={set('challanFee')} hint="Leave empty until decided: clients cannot pay challans until it is set. 0 = free." />
+      <Section title="e-Challan" sub="Vakeel Bhai pays the client’s challans to the department. The client pays the challan amounts plus legal charge per challan, platform charge, and GST on those charges.">
+        <div className="grid sm:grid-cols-3 gap-4">
+          <Field label="Legal charge per challan (₹)" type="number" min={0} step="0.01" disabled={ro} value={f.challanFee} onChange={set('challanFee')} hint="Leave empty until decided: clients cannot pay challans until set. 0 = free." />
+          <Field label="Platform charge per order (₹)" type="number" min={0} step="0.01" disabled={ro} value={f.challanPlatformFee} onChange={set('challanPlatformFee')} hint="Added once per e-Challan checkout before GST. 0 = none." />
           <Field label="Pay to the department within (hours)" type="number" min={1} max={240} disabled={ro} value={f.challanPayHours} onChange={set('challanPayHours')} hint="Shown to the client after paying. Default 24." />
+        </div>
+      </Section>
+
+      <Section title="GST filing pricing" sub="Set default service charges per GST type and a platform charge added before GST. Empty service charges are quoted per request.">
+        <div className="grid sm:grid-cols-2 gap-4">
+          <Field label="GST filing platform charge (₹)" type="number" min={0} step="0.01" disabled={ro} value={f.gstPlatformFee} onChange={set('gstPlatformFee')} hint="Added on top of the GST service charge before GST. 0 = none." />
+        </div>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-2 border-t border-line-soft">
+          {Object.keys(f.gstFees ?? {}).map((k) => (
+            <Field
+              key={k}
+              label={k + ' (₹)'}
+              type="number"
+              min={0}
+              step="0.01"
+              disabled={ro}
+              value={f.gstFees[k] ?? ''}
+              onChange={(e) => setF({ ...f, gstFees: { ...f.gstFees, [k]: e.target.value } })}
+              placeholder="Quote per request"
+            />
+          ))}
+        </div>
+      </Section>
+
+      <Section title="ITR filing pricing" sub="Set default service charges per ITR category and a platform charge added before GST. Empty service charges are quoted per application.">
+        <div className="grid sm:grid-cols-2 gap-4">
+          <Field label="ITR filing platform charge (₹)" type="number" min={0} step="0.01" disabled={ro} value={f.itrPlatformFee} onChange={set('itrPlatformFee')} hint="Added on top of the ITR service charge before GST. 0 = none." />
+        </div>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-2 border-t border-line-soft">
+          {Object.keys(f.itrFees ?? {}).map((k) => (
+            <Field
+              key={k}
+              label={k + ' (₹)'}
+              type="number"
+              min={0}
+              step="0.01"
+              disabled={ro}
+              value={f.itrFees[k] ?? ''}
+              onChange={(e) => setF({ ...f, itrFees: { ...f.itrFees, [k]: e.target.value } })}
+              placeholder="Quote per application"
+            />
+          ))}
         </div>
       </Section>
 
@@ -658,7 +753,7 @@ export function SettingsPage() {
           <Button variant="line" onClick={() => (setF(toForm(data)), setSaveError(''))}>
             Discard
           </Button>
-          <Button onClick={save} loading={busy} disabled={f.commissionPercent === '' || f.gstPercent === '' || f.autoConfirmDays === '' || f.quoteValidityDays === '' || f.challanPayHours === ''}>
+          <Button onClick={save} loading={busy} disabled={f.commissionPercent === '' || f.gstPercent === '' || f.autoConfirmDays === '' || f.quoteValidityDays === '' || f.challanPayHours === '' || f.challanPlatformFee === '' || f.gstPlatformFee === '' || f.itrPlatformFee === ''}>
             Save changes
           </Button>
         </div>
