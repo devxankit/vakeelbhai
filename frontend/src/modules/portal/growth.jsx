@@ -154,16 +154,17 @@ function offerScopeText(o, catName, planName) {
     .join(' · ')
 }
 
-export function OffersPage({ meta, apiBase = '/client' }) {
+export function OffersPage({ meta, apiBase = '/client', back = true }) {
   const { data, error, reload } = useApi(apiBase + '/offers')
   const toast = useToast()
   const catName = Object.fromEntries((meta?.categories ?? []).map((c) => [c.key, c.short || c.name]))
   const planName = Object.fromEntries((meta?.plans ?? []).map((p) => [p.id, p.name]))
+  const fallback = apiBase === '/advocate' ? '/advocate' : '/app'
   if (error) return <Failed error={error} onRetry={reload} />
   if (!data) return <PageLoader />
   return (
     <div className="flex flex-col gap-4 max-w-3xl">
-      <PageHead title="Offers" sub="Apply a code at checkout. Automatic offers apply by themselves." />
+      <PageHead title="Offers" sub="Apply a code at checkout. Automatic offers apply by themselves." back={back} backFallback={fallback} />
       {data.length === 0 ? (
         <EmptyState icon={Tag} title="No offers right now" sub="New offers appear here when Vakeel Bhai runs them." />
       ) : (
@@ -179,7 +180,7 @@ export function OffersPage({ meta, apiBase = '/client' }) {
                 <p className="text-[12px] text-muted">
                   {offerScopeText(o, catName, planName) + (o.minOrder ? ' · fee from ' + inr(o.minOrder) : '') + (o.firstServiceOnly ? ' · first paid service only' : '') + ' · till ' + dateShort(new Date(o.endAt).getTime())}
                 </p>
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   {o.code ? (
                     <button
                       type="button"
@@ -246,7 +247,7 @@ export function ReferPage() {
         <Card className="p-4 flex flex-col gap-2">
           <p className="font-bold text-[14px]">Got a code from a friend?</p>
           <form onSubmit={apply} className="flex gap-2">
-            <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={20} placeholder="e.g. VBRAHUL123" className="flex-1 h-11 rounded-xl border border-line-strong px-3 font-semibold outline-none focus:border-ink" aria-label="Friend's code" />
+            <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={20} placeholder="e.g. VBRAHUL123" className="flex-1 min-w-0 h-11 rounded-xl border border-line-strong px-3 font-semibold outline-none focus:border-ink" aria-label="Friend's code" />
             <Button type="submit" variant="line" loading={busy} disabled={code.trim().length < 5}>Apply</Button>
           </form>
           <p className="text-[12px] text-muted">Only before your first paid service.</p>
@@ -403,8 +404,8 @@ export function GstFilingPage({ meta, acct }) {
           <p className="font-bold">Your requests</p>
           {list.error ? <Note tone="orange">{list.error}</Note> : null}
           {list.data.map((g) => (
-            <Link key={g.id} to={'/app/gst/' + g.id} className="card p-4 flex items-center gap-3 hover:border-line-strong">
-              <span className="flex-1">
+            <Link key={g.id} to={'/app/gst/' + g.id} className="card p-4 flex flex-wrap items-center gap-2.5 sm:gap-3 hover:border-line-strong">
+              <span className="flex-1 min-w-[180px]">
                 <span className="block font-bold text-[14px]">{g.id} · {g.returnType}</span>
                 <span className="block text-[12px] text-muted">{(g.gstin || g.businessName) + (g.period ? ' · ' + g.period : '')}</span>
               </span>

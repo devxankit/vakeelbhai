@@ -354,7 +354,7 @@ export function Challan({ meta, apiBase = '/client', base = '/app/challan' }) {
               Add vehicle
             </Button>
           </div>
-          <div className="flex gap-2 items-center">
+          <div className="flex flex-wrap gap-2 items-center">
             <Chip active={tab === 'pending'} onClick={() => setTab('pending')}>
               Challans
             </Chip>

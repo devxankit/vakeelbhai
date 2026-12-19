@@ -337,8 +337,8 @@ export function ItrFilingPage({ meta, acct, apiBase = '/client', base = '/app/it
           <p className="font-bold">Your ITR applications</p>
           {listError ? <Note tone="orange">{listError}</Note> : null}
           {list.map((g) => (
-            <Link key={g.id} to={base + '/' + g.id} className="card p-4 flex items-center gap-3 hover:border-line-strong">
-              <span className="flex-1 min-w-0">
+            <Link key={g.id} to={base + '/' + g.id} className="card p-4 flex flex-wrap items-center gap-2.5 sm:gap-3 hover:border-line-strong">
+              <span className="flex-1 min-w-[180px]">
                 <span className="block font-bold text-[14px]">{g.id} · AY {g.assessmentYear}</span>
                 <span className="block text-[12px] text-muted truncate">{g.pan} · {g.filingType}</span>
               </span>

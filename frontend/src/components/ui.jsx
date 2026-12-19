@@ -653,7 +653,7 @@ export function ToastProvider({ children }) {
         }>
         {ask?.body ? <p className="text-[14px] text-text-2">{ask.body}</p> : null}
       </Modal>
-      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] flex flex-col gap-2 items-center pointer-events-none" aria-live="polite">
+      <div className="fixed bottom-20 lg:bottom-4 left-1/2 -translate-x-1/2 z-[60] max-w-[calc(100vw-2rem)] flex flex-col gap-2 items-center pointer-events-none" aria-live="polite">
         {items.map((t) => (
           <div key={t.id} className={cx('rounded-xl px-4 py-2.5 text-[14px] font-semibold shadow-pop', t.tone === 'green' ? 'bg-green text-white' : t.tone === 'red' ? 'bg-red text-white' : 'bg-ink text-white')}>
             {t.text}

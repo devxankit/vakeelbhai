@@ -43,16 +43,29 @@ const STATUS = { ...CASE_STATUS, new: { label: 'New request', tone: 'gold' }, de
 const ratesFor = (meta, category) => ({ commission: meta.categories.find((c) => c.key === category)?.commission ?? meta.rates.commission, gst: meta.rates.gst })
 const pct = (f) => Math.round(f * 10000) / 100 + '%'
 
+const EXTRA_NAV = [
+  { to: '/advocate/membership', label: 'Membership card', icon: IdCard },
+  { to: '/advocate/offers', label: 'Offers', icon: Tag },
+  { to: '/advocate/invoices', label: 'My invoices', icon: FileText },
+]
+
 export default function AdvocateArea({ me, meta, onLogout, onDeleteAccount, onRefresh }) {
   const loc = useLocation()
   const nav = useNavigate()
-  const title = NAV.find((n) => (n.end ? loc.pathname === n.to : loc.pathname.startsWith(n.to)))?.label ?? 'Advocate'
+  const title =
+    loc.pathname.startsWith('/advocate/offers')
+      ? 'Offers'
+      : loc.pathname.startsWith('/advocate/invoices')
+        ? 'My invoices'
+        : loc.pathname.startsWith('/advocate/membership')
+          ? 'Membership'
+          : NAV.find((n) => (n.end ? loc.pathname === n.to : loc.pathname.startsWith(n.to)))?.label ?? 'Advocate'
   const hasCasePerm = !!me.membership?.active && me.membership?.features?.receiveClientCases !== false
   const canSeeCases = hasCasePerm || !!me.hasCommittedCases
   const cases = useCases(canSeeCases)
   const user = { name: 'Adv. ' + me.user.name, photo: null, photoPath: me.hasPhoto ? '/advocate/photo' : null }
   return (
-    <PortalShell nav={NAV} user={user} userId={me.user.id} title={title} roleLabel="Verified advocate" onLogout={onLogout}>
+    <PortalShell nav={NAV} extraNav={EXTRA_NAV} user={user} userId={me.user.id} title={title} roleLabel="Verified advocate" onLogout={onLogout}>
       <Routes>
         <Route index element={<Dashboard me={me} meta={meta} cases={cases} />} />
         <Route path="cases" element={<Cases me={me} meta={meta} cases={cases} />} />

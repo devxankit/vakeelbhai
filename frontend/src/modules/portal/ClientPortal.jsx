@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Car, ChevronRight, Compass, FileCheck2, FileText, Gift, Headset, House, MessageCircle, Plus, Receipt, RefreshCw, ShieldCheck, Star, User, UserRound, Wallet, X } from 'lucide-react'
+import { Car, ChevronRight, Compass, FileCheck2, FileText, Gift, Headset, House, MessageCircle, Plus, Receipt, RefreshCw, ShieldCheck, Star, Tag, User, UserRound, Wallet, X } from 'lucide-react'
 import { Button, Card, CategoryArt, Chip, GlowArt, EmptyState, Field, Modal, Note, PageLoader, Pill, REQ_STATUS, SectionTitle, Select, Timeline, Toggle, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { allDistricts, categoryOf, DISPUTE_REASONS, districtsForState, REQ_LANGS, resolveDistrictForState, STATES, withValue } from '@/lib/catalog'
@@ -38,6 +38,11 @@ const NAV = [
   { to: '/app/refer', label: 'Refer and earn', icon: Gift },
   { to: '/app/help', label: 'Help desk', icon: Headset },
   { to: '/app/profile', label: 'Profile', icon: User, mobile: true },
+]
+
+const EXTRA_NAV = [
+  { to: '/app/offers', label: 'Offers', icon: Tag },
+  { to: '/app/invoices', label: 'My invoices', icon: Receipt },
 ]
 
 /** Catalog look (image, colours) + the admin's live name/description for a category. */
@@ -110,9 +115,16 @@ export default function ClientPortal() {
   if (acct === undefined || !meta) return <PageLoader />
   const me = { id: acct.user.id, name: acct.user.name, email: acct.user.email, city: acct.city, state: acct.state, phone: acct.user.phone }
   if (!acct.complete) return <Setup acct={acct} meta={meta} onSaved={setAcct} onLogout={logout} />
-  const title = NAV.find((n) => (n.end ? loc.pathname === n.to : loc.pathname.startsWith(n.to)))?.label ?? 'My account'
+  const title =
+    loc.pathname.startsWith('/app/offers')
+      ? 'Offers'
+      : loc.pathname.startsWith('/app/invoices')
+        ? 'My invoices'
+        : loc.pathname.startsWith('/app/new')
+          ? 'Request an advocate'
+          : NAV.find((n) => (n.end ? loc.pathname === n.to : loc.pathname.startsWith(n.to)))?.label ?? 'My account'
   return (
-    <PortalShell nav={NAV} user={me} userId={me.id} title={title} roleLabel="Client" onLogout={logout}>
+    <PortalShell nav={NAV} extraNav={EXTRA_NAV} user={me} userId={me.id} title={title} roleLabel="Client" onLogout={logout}>
       <Routes>
         <Route index element={<Home me={me} meta={meta} />} />
         <Route path="new" element={<NewRequest me={me} meta={meta} />} />
@@ -206,7 +218,7 @@ function Setup({ acct, meta, onSaved, onLogout }) {
       <form className="max-w-lg mx-auto p-5 flex flex-col gap-4" onSubmit={save}>
         <Field label="Your name" autoFocus value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={80} />
         <Field label="Email (for invoices)" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} maxLength={120} />
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Select label="State" value={f.state} onChange={onStateChange} options={withValue(meta?.states ?? STATES, f.state)} />
           <Select label="City / district" value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} options={cityOptions} />
         </div>
@@ -346,7 +358,7 @@ function Home({ me, meta }) {
         <p className="text-muted text-[14px]">{[me.city, me.state].filter(Boolean).join(', ')}</p>
       </div>
       {b ? (() => {
-        const cls = 'relative h-[190px] rounded-2xl overflow-hidden bg-ink text-left block w-full'
+        const cls = 'relative min-h-[170px] sm:h-[190px] rounded-2xl overflow-hidden bg-ink text-left block w-full'
         const body = (
           <>
             {b.img ? (
@@ -412,7 +424,7 @@ function Home({ me, meta }) {
       ) : null}
 
       <div className="grid gap-4 md:grid-cols-3">
-        <Link to="/app/challan" className="md:col-span-1 relative h-[130px] rounded-2xl overflow-hidden bg-ink text-white p-5 pr-[118px] flex flex-col justify-center gap-1.5">
+        <Link to="/app/challan" className="md:col-span-1 relative min-h-[130px] rounded-2xl overflow-hidden bg-ink text-white p-5 pr-24 sm:pr-[118px] flex flex-col justify-center gap-1.5">
           <GlowArt k="challan" className="absolute right-3 top-1/2 -translate-y-1/2 h-[72%] aspect-square" />
           <span className="relative font-bold text-[16px]">Check and pay e-Challan</span>
           <span className="relative text-[12px] text-on-ink">Add your vehicle. We pay the department for you.</span>
@@ -648,7 +660,7 @@ function Requests({ meta }) {
         ))}
       </div>
       {error ? (
-        <Card className="p-5 flex items-center justify-between gap-3">
+        <Card className="p-5 flex flex-wrap items-center justify-between gap-3">
           <span className="text-[14px] text-muted">{error}</span>
           <Button size="sm" variant="line" onClick={reload}>
             Try again
@@ -1286,7 +1298,7 @@ function Profile({ me, meta, onSaved, onLogout, onDeleteAccount }) {
       <Card className="p-5 flex flex-col gap-4">
         <Field label="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={80} />
         <Field label="Email (for invoices)" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} maxLength={120} />
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Select label="State" value={f.state} onChange={onStateChange} options={withValue(meta?.states ?? STATES, f.state)} />
           <Select label="City / district" value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} options={cityOptions} />
         </div>

@@ -338,7 +338,7 @@ function DetailsStep({ me, meta, setMe, wa, onNext }) {
       <Field label="Full name" value={f.name} onChange={set('name')} maxLength={80} placeholder="e.g. Rohan Malhotra" autoComplete="name" error={tried ? errs.name : ''} />
       <Field label="Email" type="email" value={f.email} onChange={set('email')} maxLength={120} placeholder="name@example.com" autoComplete="email" error={tried ? errs.email : ''} />
       <Field label="Address" value={f.address} onChange={set('address')} maxLength={300} placeholder="Chamber or office address" error={tried ? errs.address : ''} />
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <Select label="State" value={f.state} onChange={onStateChange} options={withValue(meta?.states ?? STATES, f.state)} error={tried ? errs.state : ''} />
         <Select label="District" value={f.district} onChange={set('district')} options={districtOptions} error={tried ? errs.district : ''} />
       </div>

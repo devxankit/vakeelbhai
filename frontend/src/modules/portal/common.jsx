@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import { useCallback, useEffect, useState } from 'react'
-import { Link, NavLink, useNavigate } from 'react-router-dom'
-import { ArrowLeft, Bell, ChevronRight, LogOut, ShieldCheck } from 'lucide-react'
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { ArrowLeft, Bell, ChevronRight, LogOut, Menu, ShieldCheck, X } from 'lucide-react'
 import { Avatar, Button, Field, Modal, Note, Wordmark, cx } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { errText, userApi, userFileUrl, userSession } from '@/lib/api'
@@ -254,9 +254,24 @@ function useNotices() {
   return { list, meta, loading, loadingMore, loadMore, unread, markRead, reload: load }
 }
 
-export function PortalShell({ nav, user, userId, title, onLogout, children, roleLabel }) {
+export function PortalShell({ nav, extraNav = [], user, userId, title, onLogout, children, roleLabel }) {
+  const loc = useLocation()
+  const [menuOpen, setMenuOpen] = useState(false)
   const [bell, setBell] = useState(false)
   const { list: notices, meta: noticeMeta, loading: loadingNotices, loadingMore, loadMore, unread, markRead, reload } = useNotices()
+
+  useEffect(() => {
+    setMenuOpen(false)
+  }, [loc.pathname])
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const onKey = (e) => {
+      if (e.key === 'Escape') setMenuOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [menuOpen])
 
   useEffect(() => {
     registerFCMToken({ userId }).catch(() => {})
@@ -271,38 +286,60 @@ export function PortalShell({ nav, user, userId, title, onLogout, children, role
       unsub()
     }
   }, [userId, reload])
+
+  const sideBody = (mobile = false) => (
+    <>
+      <Link to="/" className="px-2 mb-6 mt-2 flex items-center justify-between gap-2">
+        <Wordmark className="h-7" />
+        {mobile ? (
+          <button type="button" onClick={() => setMenuOpen(false)} aria-label="Close menu" className="grid size-8 place-items-center rounded-lg text-on-ink hover:bg-ink-2">
+            <X className="size-4" />
+          </button>
+        ) : null}
+      </Link>
+      {[...nav, ...extraNav].map((n) => (
+        <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => cx('flex items-center gap-3 h-10 px-3 rounded-lg text-[14px] font-medium shrink-0', isActive ? 'bg-gold text-ink font-bold' : 'text-on-ink hover:bg-ink-2')}>
+          <n.icon className="size-[18px] shrink-0" />
+          <span className="truncate">{n.label}</span>
+          {n.badge ? <span className="ml-auto rounded-full bg-ink-line px-2 text-[11px] font-bold">{n.badge}</span> : null}
+        </NavLink>
+      ))}
+      <div className="mt-auto border-t border-ink-line pt-4 flex items-center gap-3 px-1">
+        {user.photoPath ? <SecureImage load={userFileUrl} path={user.photoPath} alt="" className="size-9 rounded-full object-cover ring-2 ring-gold shrink-0" /> : <Avatar photo={user.photo} size={36} ring />}
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-bold truncate">{user.name || 'New user'}</p>
+          <p className="text-[11px] text-on-ink-muted">{roleLabel}</p>
+        </div>
+        <button onClick={onLogout} aria-label="Log out" className="grid size-9 place-items-center rounded-lg hover:bg-ink-2">
+          <LogOut className="size-[18px]" />
+        </button>
+      </div>
+    </>
+  )
+
   return (
     <div className="min-h-screen bg-page lg:flex">
       <aside className="hidden lg:flex w-[248px] shrink-0 flex-col bg-ink text-white sticky top-0 h-screen overflow-y-auto thin-scroll p-4 gap-1">
-        <Link to="/" className="px-2 mb-6 mt-2">
-          <Wordmark className="h-7" />
-        </Link>
-        {nav.map((n) => (
-          <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => cx('flex items-center gap-3 h-10 px-3 rounded-lg text-[14px] font-medium', isActive ? 'bg-gold text-ink font-bold' : 'text-on-ink hover:bg-ink-2')}>
-            <n.icon className="size-[18px]" />
-            {n.label}
-            {n.badge ? <span className="ml-auto rounded-full bg-ink-line px-2 text-[11px] font-bold">{n.badge}</span> : null}
-          </NavLink>
-        ))}
-        <div className="mt-auto border-t border-ink-line pt-4 flex items-center gap-3 px-1">
-          {user.photoPath ? <SecureImage load={userFileUrl} path={user.photoPath} alt="" className="size-9 rounded-full object-cover ring-2 ring-gold shrink-0" /> : <Avatar photo={user.photo} size={36} ring />}
-          <div className="min-w-0 flex-1">
-            <p className="text-[13px] font-bold truncate">{user.name || 'New user'}</p>
-            <p className="text-[11px] text-on-ink-muted">{roleLabel}</p>
-          </div>
-          <button onClick={onLogout} aria-label="Log out" className="grid size-9 place-items-center rounded-lg hover:bg-ink-2">
-            <LogOut className="size-[18px]" />
-          </button>
-        </div>
+        {sideBody(false)}
       </aside>
+      {menuOpen ? (
+        <div className="lg:hidden fixed inset-0 z-50 flex bg-ink/50" onMouseDown={(e) => e.target === e.currentTarget && setMenuOpen(false)}>
+          <aside role="dialog" aria-modal="true" aria-label="Navigation menu" className="w-[270px] max-w-[82vw] flex flex-col bg-ink text-white h-full overflow-y-auto thin-scroll p-4 gap-1">
+            {sideBody(true)}
+          </aside>
+        </div>
+      ) : null}
       <div className="flex-1 min-w-0 flex flex-col pb-[72px] lg:pb-0">
         <header className="sticky top-0 z-30 bg-white border-b border-line">
-          <div className="flex items-center gap-3 h-16 px-4 sm:px-6">
-            <Link to="/" className="lg:hidden">
-              <Wordmark dark={false} className="h-7" />
+          <div className="flex items-center gap-2.5 sm:gap-3 h-16 px-4 sm:px-6">
+            <button type="button" onClick={() => setMenuOpen(!menuOpen)} aria-label="Menu" aria-expanded={menuOpen} className="lg:hidden grid size-10 place-items-center rounded-xl border border-line shrink-0">
+              {menuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+            </button>
+            <Link to="/" className="lg:hidden shrink-0">
+              <Wordmark dark={false} className="h-6 sm:h-7" />
             </Link>
-            <h1 className="hidden lg:block text-[18px] font-bold">{title}</h1>
-            <div className="ml-auto flex items-center gap-2">
+            <h1 className="hidden lg:block text-[18px] font-bold truncate">{title}</h1>
+            <div className="ml-auto flex items-center gap-2 shrink-0">
               <button onClick={() => { setBell(true); markRead() }} aria-label="Notifications" className="relative grid size-10 place-items-center rounded-xl border border-line">
                 <Bell className="size-5" />
                 {unread ? <span className="absolute top-2 right-2.5 size-2.5 rounded-full bg-gold ring-2 ring-white" /> : null}
@@ -357,12 +394,19 @@ export function PortalShell({ nav, user, userId, title, onLogout, children, role
   )
 }
 
-export function PageHead({ title, sub, back, right }) {
+export function PageHead({ title, sub, back, backFallback, right }) {
   const nav = useNavigate()
+  const goBack = () => {
+    if (typeof back === 'function') back()
+    else if (back === true) {
+      if (window.history.length > 1) nav(-1)
+      else nav(backFallback || '/')
+    } else nav(back)
+  }
   return (
     <div className="flex flex-wrap items-start gap-3 mb-5">
       {back ? (
-        <button onClick={() => nav(back === true ? -1 : back)} aria-label="Back" className="grid size-10 place-items-center rounded-xl border border-line bg-white">
+        <button type="button" onClick={goBack} aria-label="Back" className="grid size-10 shrink-0 place-items-center rounded-xl border border-line bg-white hover:bg-page">
           <ArrowLeft className="size-5" />
         </button>
       ) : null}
@@ -399,7 +443,7 @@ export function CouponBox({ typed, setTyped, code, onApply, onRemove, error, off
           maxLength={20}
           placeholder="Coupon code"
           aria-label="Coupon code"
-          className="flex-1 h-10 rounded-xl border border-line-strong bg-white px-3 text-[13.5px] font-semibold tracking-wide outline-none focus:border-ink disabled:bg-surface-2"
+          className="flex-1 min-w-0 h-10 rounded-xl border border-line-strong bg-white px-3 text-[13.5px] font-semibold tracking-wide outline-none focus:border-ink disabled:bg-surface-2"
         />
         {code ? (
           <Button type="button" size="sm" variant="line" onClick={onRemove}>
