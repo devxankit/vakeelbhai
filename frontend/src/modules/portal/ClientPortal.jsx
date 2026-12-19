@@ -741,10 +741,10 @@ function RequestDetail({ meta }) {
     <div className="flex flex-col gap-4">
       <PageHead title={c.name} sub={r.id} back="/app/requests" right={<Pill tone={st.tone}>{st.label}</Pill>} />
       <div className="grid gap-5 lg:grid-cols-[380px_1fr]">
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-4 min-w-0">
           {adv ? (
             <Card className="p-4 flex items-center gap-3">
-              {advPhoto('size-12 rounded-full object-cover')}
+              {advPhoto('size-12 rounded-full object-cover shrink-0')}
               <div className="flex-1 min-w-0">
                 <p className="font-bold">
                   {adv.name} {adv.verified ? <ShieldCheck className="inline size-4 text-green" aria-label="Verified" /> : null}
@@ -983,8 +983,8 @@ function Checkout({ meta }) {
     <div className="flex flex-col gap-3.5 max-w-xl">
       <PageHead title="Checkout" back />
       <Card className="p-4 flex items-center gap-3">
-        {r.advocate?.hasPhoto ? <SecureImage load={userFileUrl} path={'/client/requests/' + id + '/advocate/photo'} alt="" className="size-12 rounded-xl object-cover" /> : null}
-        <div>
+        {r.advocate?.hasPhoto ? <SecureImage load={userFileUrl} path={'/client/requests/' + id + '/advocate/photo'} alt="" className="size-12 rounded-xl object-cover shrink-0" /> : null}
+        <div className="min-w-0 flex-1">
           <p className="font-bold text-[14px]">{c.name}</p>
           <p className="text-[12px] font-medium text-muted">
             {r.advocate?.name} · Request {id}
@@ -992,10 +992,10 @@ function Checkout({ meta }) {
         </div>
       </Card>
       <Card className="p-4 flex items-center gap-3">
-        <span className="grid size-10 place-items-center rounded-[10px] bg-ink">
+        <span className="grid size-10 shrink-0 place-items-center rounded-[10px] bg-ink">
           <Wallet className="size-5 text-gold" />
         </span>
-        <div className="flex-1">
+        <div className="flex-1 min-w-0">
           <p className="font-bold text-[14px]">Use wallet balance</p>
           <p className="text-[12px] font-medium text-muted">{bill ? inr(bill.walletBalance) + ' available' : '…'}</p>
         </div>
@@ -1003,7 +1003,7 @@ function Checkout({ meta }) {
       </Card>
       <Card className="p-4 flex flex-col gap-2">
         <form className="flex gap-2" onSubmit={(e) => (e.preventDefault(), setCodeError(''), setCode(typed.trim().toUpperCase()))}>
-          <input value={typed} onChange={(e) => (setTyped(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')), setCodeError(''))} maxLength={20} placeholder="Coupon code" aria-label="Coupon code" className="flex-1 h-11 rounded-xl border border-line-strong px-3 text-[14px] font-semibold tracking-wide outline-none focus:border-ink" />
+          <input value={typed} onChange={(e) => (setTyped(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')), setCodeError(''))} maxLength={20} placeholder="Coupon code" aria-label="Coupon code" className="flex-1 min-w-0 h-11 rounded-xl border border-line-strong px-3 text-[14px] font-semibold tracking-wide outline-none focus:border-ink" />
           {code ? (
             <Button type="button" variant="line" onClick={() => (setCode(''), setTyped(''))}>Remove</Button>
           ) : (
@@ -1225,12 +1225,12 @@ function ClientWallet() {
         <>
           {w.tx.map((t) => (
             <Card key={t.id} className="p-4 flex items-center gap-3">
-              <span className={cx('grid size-10 place-items-center rounded-[10px]', t.amount >= 0 ? 'bg-green-soft' : 'bg-surface-2')}>{t.amount >= 0 ? <Gift className="size-5 text-green" /> : <Receipt className="size-5" />}</span>
-              <div className="flex-1">
+              <span className={cx('grid size-10 shrink-0 place-items-center rounded-[10px]', t.amount >= 0 ? 'bg-green-soft' : 'bg-surface-2')}>{t.amount >= 0 ? <Gift className="size-5 text-green" /> : <Receipt className="size-5" />}</span>
+              <div className="flex-1 min-w-0">
                 <p className="font-bold text-[14px]">{t.title}</p>
                 <p className="text-[12px] text-muted">{(t.sub ? t.sub + ' · ' : '') + dateShort(new Date(t.at).getTime())}</p>
               </div>
-              <span className={cx('font-extrabold', t.amount >= 0 && 'text-green')}>{(t.amount >= 0 ? '+' : '') + inr(t.amount)}</span>
+              <span className={cx('font-extrabold tabular-nums shrink-0', t.amount >= 0 && 'text-green')}>{(t.amount >= 0 ? '+' : '') + inr(t.amount)}</span>
             </Card>
           ))}
           {meta && meta.page < meta.pages ? (
@@ -1287,11 +1287,11 @@ function Profile({ me, meta, onSaved, onLogout, onDeleteAccount }) {
     <div className="flex flex-col gap-4 max-w-xl">
       <PageHead title="Profile" />
       <Card className="p-5 flex items-center gap-4">
-        <span className="grid size-14 place-items-center rounded-full bg-surface-2">
+        <span className="grid size-14 shrink-0 place-items-center rounded-full bg-surface-2">
           <User className="size-7 text-[#4A4740]" />
         </span>
-        <div>
-          <p className="font-bold text-[17px]">{me.name}</p>
+        <div className="min-w-0 flex-1">
+          <p className="font-bold text-[17px] truncate">{me.name}</p>
           <p className="text-[13px] text-muted">+91 {phonePretty(me.phone)}</p>
         </div>
       </Card>

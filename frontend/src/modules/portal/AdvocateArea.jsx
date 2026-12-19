@@ -570,7 +570,7 @@ function CaseDetail({ me, meta, onChanged }) {
     <div className="flex flex-col gap-4">
       <PageHead title={cat.name} sub={c.id} back="/advocate/cases" right={<Pill tone={st.tone}>{st.label}</Pill>} />
       <div className={cx('grid gap-5', chatOpen && 'lg:grid-cols-[380px_1fr]')}>
-        <div className="flex flex-col gap-4 max-w-2xl">
+        <div className="flex flex-col gap-4 max-w-2xl min-w-0">
           <Card className="p-4 flex items-center gap-3">
             <ClientAvatar size={44} />
             <div className="flex-1">

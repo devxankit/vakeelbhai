@@ -99,7 +99,7 @@ export default function LiveChat({ number, side, status, onPay, onQuote, headerS
   }
 
   return (
-    <div className="card overflow-hidden flex flex-col h-[600px] max-h-[78vh]">
+    <div className="card overflow-hidden flex flex-col h-[460px] lg:h-[600px] max-h-[72vh] lg:max-h-[78vh]">
       {headerSlot}
       <div className="flex-1 overflow-y-auto thin-scroll bg-chat p-4 flex flex-col gap-2">
         <p className="self-center flex items-center gap-1.5 text-[12px] font-medium text-[#5F5B53] mb-1">

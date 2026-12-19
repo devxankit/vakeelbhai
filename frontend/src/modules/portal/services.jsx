@@ -628,7 +628,7 @@ export function HelpDesk({ base, wa }) {
       ) : (
         <>
           {data.map((t) => (
-            <Link key={t.id} to={base + '/' + t.id} className="card p-4 flex items-center gap-3 hover:border-line-strong">
+            <Link key={t.id} to={base + '/' + t.id} className="card p-4 flex flex-wrap items-center gap-2.5 sm:gap-3 hover:border-line-strong">
               {t.unread ? <span className="size-2.5 rounded-full bg-gold shrink-0" aria-label="New reply" /> : null}
               <span className="flex-1 min-w-0">
                 <span className="block font-bold text-[14px] truncate">{t.subject}</span>
@@ -760,7 +760,7 @@ export function Ticket({ base }) {
           ) : null
         }
       />
-      <div className="card overflow-hidden flex flex-col h-[600px] max-h-[75vh]">
+      <div className="card overflow-hidden flex flex-col h-[460px] lg:h-[600px] max-h-[72vh] lg:max-h-[75vh]">
         <div className="px-4 py-2.5 border-b border-line flex items-center gap-2 bg-white">
           <Headset className="size-5 text-gold-text" />
           <span className="font-bold text-[14px] flex-1">Vakeel Bhai support</span>
