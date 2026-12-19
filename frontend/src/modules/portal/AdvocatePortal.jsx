@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useLocation } from 'react-router-dom'
 import { ArrowLeft, Camera, Check, Clock, FileCheck, IdCard, Image as ImageIcon, LogOut, MessageCircle, Pencil, RotateCcw, ShieldCheck, TriangleAlert, X, XCircle } from 'lucide-react'
-import { Button, Card, CategoryArt, Field, Note, PageLoader, Pill, Radio, Select, Timeline, Wordmark, cx, useToast } from '@/components/ui'
+import { BillRow, Button, Card, CategoryArt, Field, Note, PageLoader, Pill, Radio, Select, Timeline, Wordmark, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import AdvocateArea from './AdvocateArea'
 import { districtsForState, DOC_STEPS, IMG, resolveDistrictForState, STATES, withValue } from '@/lib/catalog'
@@ -10,7 +10,8 @@ import { closeLive, useLive } from '@/lib/live'
 import { getSavedWebFcmToken, registerFCMToken, setupForegroundNotificationHandler, unregisterFCMToken } from '@/services/pushNotificationService'
 import { useGatewayPay } from '@/lib/pay'
 import { dateShort, phonePretty, useTitle } from '@/lib/format'
-import { inr } from '@/lib/money'
+import { inr, membershipTotal } from '@/lib/money'
+import { CouponBox } from './common'
 
 /**
  * Advocate area of the website. SAME FLOW AS THE APP (mobile-app/src/screens/advocate.tsx):
@@ -910,14 +911,45 @@ export function Plans({ me, meta, onBack, renew = false, onPaid }) {
     }
   }, [planId, plans])
   const [paying, setPaying] = useState(false)
+  const [typed, setTyped] = useState('')
   const [code, setCode] = useState('')
+  const [codeError, setCodeError] = useState('')
+  const [preview, setPreview] = useState(null)
+  const [previewBusy, setPreviewBusy] = useState(false)
   const { pay, dialog } = useGatewayPay()
   const sel = plans.find((p) => p.id === planId)
   const gstPct = Math.round(meta.rates.gst * 10000) / 100
+  useEffect(() => {
+    setCodeError('')
+  }, [planId])
+  useEffect(() => {
+    if (!planId || sel?.price == null) {
+      setPreview(null)
+      return
+    }
+    let live = true
+    setPreviewBusy(true)
+    userApi('/advocate/membership/checkout?planId=' + planId + (code ? '&code=' + encodeURIComponent(code) : ''))
+      .then((j) => live && setPreview(j.data))
+      .catch((e) => {
+        if (!live) return
+        if (code) {
+          setCodeError(errText(e))
+          setCode('')
+        }
+      })
+      .finally(() => live && setPreviewBusy(false))
+    return () => {
+      live = false
+    }
+  }, [planId, sel?.price, code])
+  const fallbackBill = sel?.price != null ? membershipTotal(sel.price, meta.rates) : null
+  const activeBill = preview?.bill ?? fallbackBill
+  const activeOffer = preview?.offer ?? null
   const buy = async () => {
     setPaying(true)
     try {
-      const co = (await userApi('/advocate/membership/checkout', { method: 'POST', body: { planId, ...(code.trim() ? { code: code.trim().toUpperCase() } : {}) } })).data
+      const co = (await userApi('/advocate/membership/checkout', { method: 'POST', body: { planId, ...(code ? { code } : {}) } })).data
       await pay(co, { description: sel.name + ' membership' })
       const casesIncluded = sel.features?.receiveClientCases !== false
       toast(
@@ -1018,19 +1050,41 @@ export function Plans({ me, meta, onBack, renew = false, onPaid }) {
         </Note>
       ) : null}
 
+      {activeBill ? (
+        <Card className="p-4 flex flex-col gap-2">
+          <BillRow label={sel.name + ' plan'} value={inr(activeBill.price)} />
+          {(activeBill.discount ?? 0) > 0 ? <BillRow label={'Offer' + (activeOffer?.code ? ' ' + activeOffer.code : '')} value={'−' + inr(activeBill.discount)} tone="green" /> : null}
+          <BillRow label={'GST ' + (activeBill.gstPercent ?? gstPct) + '%'} value={inr(activeBill.gst)} />
+          <span className="h-px bg-line" />
+          <BillRow label="To pay" value={inr(activeBill.total)} strong />
+          <div className="pt-1">
+            <CouponBox
+              typed={typed}
+              setTyped={(v) => (setTyped(v), setCodeError(''))}
+              code={code}
+              loading={previewBusy}
+              onApply={(c) => (setCodeError(''), setCode(c))}
+              onRemove={() => (setCode(''), setTyped(''), setCodeError(''))}
+              error={codeError}
+              offer={activeOffer}
+              offersPath={renew ? '/advocate/offers' : null}
+            />
+          </div>
+        </Card>
+      ) : null}
+
       <div className="flex items-center gap-4 mt-1">
         <div>
-          <p className="text-[18px] font-extrabold">{sel?.price == null ? '[PRICE]' : inr(sel.price)}</p>
+          <p className="text-[18px] font-extrabold">{activeBill ? inr(activeBill.total) : '[PRICE]'}</p>
           <p className="text-[11.5px] font-medium text-muted">
-            + {gstPct}% GST{sel ? ' · ' + sel.name + (sel.durationLabel ? ' (' + sel.durationLabel + ')' : '') : ''}
+            {activeBill ? 'Incl. ' + (activeBill.gstPercent ?? gstPct) + '% GST' : '+ ' + gstPct + '% GST'}
+            {sel ? ' · ' + sel.name + (sel.durationLabel ? ' (' + sel.durationLabel + ')' : '') : ''}
           </p>
         </div>
         <Button size="lg" className="flex-1" loading={paying} disabled={!sel || sel.price == null} onClick={buy}>
-          {paying ? 'Activating…' : renew ? 'Renew' : 'Pay and activate'}
+          {paying ? 'Activating…' : activeBill?.total === 0 ? 'Activate free with coupon' : renew ? 'Renew' : 'Pay and activate'}
         </Button>
       </div>
-      <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} maxLength={20} placeholder="Coupon code (optional)" aria-label="Coupon code" className="h-11 rounded-xl border border-line-strong px-3 text-[14px] font-semibold outline-none focus:border-ink max-w-xs" />
-      <p className="text-[12px] text-muted -mt-2">The discount and GST are shown in the payment window before you pay.</p>
       {dialog}
     </div>
   )

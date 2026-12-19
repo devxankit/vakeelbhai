@@ -39,10 +39,33 @@ export function advocatePayout(base: number, rates: Rates = DEFAULT_RATES) {
   return { base, commission, gstOnCommission, net: r2(base - commission - gstOnCommission) };
 }
 
-/** Membership fee plus GST. */
-export function membershipTotal(price: number, rates: Rates = DEFAULT_RATES) {
-  const gst = r2(price * rates.gst);
-  return { price, gst, total: r2(price + gst) };
+/** Membership fee after discount, plus GST. */
+export function membershipTotal(price: number, opts: Rates | { discount?: number; rates?: Rates } = DEFAULT_RATES) {
+  const asOpts = opts as { discount?: number; rates?: Rates; gst?: number };
+  const rates = asOpts.rates ?? (asOpts.gst != null ? (asOpts as Rates) : DEFAULT_RATES);
+  const discount = r2(Math.max(0, Math.min(asOpts.discount ?? 0, price)));
+  const base = r2(Math.max(0, price - discount));
+  const gst = r2(base * rates.gst);
+  return { price, discount, base, gst, total: r2(base + gst) };
+}
+
+/** e-Challan bill: coupon discounts apply only to legal + platform charges, never govt challan fines. */
+export function challanBill({ challans = 0, fee = 0, platformFee = 0, discount = 0, rates = DEFAULT_RATES }: { challans?: number; fee?: number; platformFee?: number; discount?: number; rates?: Rates } = {}) {
+  const charges = r2(Math.max(0, fee) + Math.max(0, platformFee));
+  const disc = r2(Math.max(0, Math.min(discount, charges)));
+  const taxableCharges = r2(Math.max(0, charges - disc));
+  const gst = r2(taxableCharges * rates.gst);
+  const base = r2(Math.max(0, challans) + taxableCharges);
+  return { challans, fee, platformFee, discount: disc, taxableCharges, base, gst, total: r2(base + gst) };
+}
+
+/** GST / ITR filing bill: fee + platform charges minus discount, then GST. */
+export function filingTotal({ fee = 0, platformFee = 0, discount = 0, rates = DEFAULT_RATES }: { fee?: number; platformFee?: number; discount?: number; rates?: Rates } = {}) {
+  const subtotal = r2(Math.max(0, fee) + Math.max(0, platformFee));
+  const disc = r2(Math.max(0, Math.min(discount, subtotal)));
+  const base = r2(Math.max(0, subtotal - disc));
+  const gst = r2(base * rates.gst);
+  return { fee, platformFee, discount: disc, base, gst, total: r2(base + gst) };
 }
 
 /** Indian-style rupees: ₹1,23,456 (paise only when present). */

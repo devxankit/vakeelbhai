@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { advocatePayout, clientBill, membershipTotal, ratesFor } from '../src/modules/pricing/pricing.js'
+import { advocatePayout, challanBill, clientBill, filingTotal, membershipTotal, ratesFor } from '../src/modules/pricing/pricing.js'
 
 /** The same cases as mobile-app/__tests__/money.test.ts, in paise. The app and the server must agree. */
 const R = (x) => Math.round(x * 100)
@@ -45,8 +45,44 @@ describe('pricing engine (parity with the app)', () => {
     assert.equal(advocatePayout(R(10000), { commissionBp: 1500, gstBp: 1800 }).netPaise, R(8230))
   })
 
-  test('membership GST (₹1,000 → ₹1,180)', () => {
+  test('membership GST (₹1,000 → ₹1,180; with ₹200 discount → ₹944)', () => {
     assert.equal(membershipTotal(R(1000), 1800).totalPaise, R(1180))
+    const discounted = membershipTotal(R(1000), 1800, R(200))
+    assert.equal(discounted.basePaise, R(800))
+    assert.equal(discounted.gstPaise, R(144))
+    assert.equal(discounted.totalPaise, R(944))
+  })
+
+  test('e-Challan bill discounts only legal + platform charges, never government challan fines', () => {
+    // 2 challans totalling ₹1,500 + ₹199 fee + ₹50 platform = charges ₹249; ₹500 coupon capped at ₹249
+    const b = challanBill({ challanPaise: [R(1000), R(500)], feePerChallanPaise: R(99.5), platformFeePaise: R(50), discountPaise: R(500), gstBp: 1800 })
+    assert.equal(b.challanPaise, R(1500))
+    assert.equal(b.discountPaise, R(249))
+    assert.equal(b.taxableChargesPaise, 0)
+    assert.equal(b.gstPaise, 0)
+    assert.equal(b.basePaise, R(1500))
+    assert.equal(b.totalPaise, R(1500))
+
+    // Partial discount: ₹100 off ₹249 charges -> ₹149 taxable charges -> 18% GST = ₹26.82 -> total ₹1,675.82
+    const p = challanBill({ challanPaise: [R(1000), R(500)], feePerChallanPaise: R(99.5), platformFeePaise: R(50), discountPaise: R(100), gstBp: 1800 })
+    assert.equal(p.discountPaise, R(100))
+    assert.equal(p.taxableChargesPaise, R(149))
+    assert.equal(p.gstPaise, 2682)
+    assert.equal(p.totalPaise, 167582)
+  })
+
+  test('filingTotal calculates GST after discount on service + platform fee', () => {
+    const f = filingTotal({ feePaise: R(1000), platformFeePaise: R(200), discountPaise: R(300), gstBp: 1800 })
+    assert.equal(f.discountPaise, R(300))
+    assert.equal(f.basePaise, R(900))
+    assert.equal(f.gstPaise, R(162))
+    assert.equal(f.totalPaise, R(1062))
+
+    const free = filingTotal({ feePaise: R(1000), platformFeePaise: R(200), discountPaise: R(1500), gstBp: 1800 })
+    assert.equal(free.discountPaise, R(1200))
+    assert.equal(free.basePaise, 0)
+    assert.equal(free.gstPaise, 0)
+    assert.equal(free.totalPaise, 0)
   })
 
   test('category override beats the global rate', () => {

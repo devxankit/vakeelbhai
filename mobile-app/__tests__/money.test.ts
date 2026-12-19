@@ -1,4 +1,4 @@
-import { advocatePayout, clientBill, inr, membershipTotal, offerDiscount } from '../src/utils/money';
+import { advocatePayout, challanBill, clientBill, filingTotal, inr, membershipTotal, offerDiscount } from '../src/utils/money';
 
 describe('money rules (SCOPE-OF-WORK section 5)', () => {
   test('offer discount is capped', () => {
@@ -35,8 +35,25 @@ describe('money rules (SCOPE-OF-WORK section 5)', () => {
     expect(advocatePayout(10000, { commission: 0.15, gst: 0.18 }).net).toBe(8230);
   });
 
-  test('membership GST', () => {
+  test('membership GST with and without discount', () => {
     expect(membershipTotal(1000).total).toBe(1180);
+    const d = membershipTotal(1000, { discount: 200 });
+    expect(d.base).toBe(800);
+    expect(d.gst).toBe(144);
+    expect(d.total).toBe(944);
+  });
+
+  test('challanBill never discounts govt challan fines and filingTotal calculates GST after discount', () => {
+    const ch = challanBill({ challans: 1500, fee: 199, platformFee: 50, discount: 500 });
+    expect(ch.discount).toBe(249);
+    expect(ch.taxableCharges).toBe(0);
+    expect(ch.gst).toBe(0);
+    expect(ch.total).toBe(1500);
+
+    const f = filingTotal({ fee: 1000, platformFee: 200, discount: 300 });
+    expect(f.base).toBe(900);
+    expect(f.gst).toBe(162);
+    expect(f.total).toBe(1062);
   });
 
   test('Indian rupee format', () => {

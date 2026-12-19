@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, ImageStyle, Modal, Pressable, StyleProp, View } from 'react-native';
+import { ActivityIndicator, Image, ImageStyle, Modal, Pressable, StyleProp, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { CloudOff, FlaskConical, ImageOff, User, X } from 'lucide-react-native';
+import { CloudOff, FlaskConical, ImageOff, Tag, User, X } from 'lucide-react-native';
 import T from './T';
-import { Button, Note } from './ui';
+import { Button, Note, Tap } from './ui';
 import { colors } from '../theme';
 import { api, ApiError, errText, fileSource, refresh } from '../api/client';
 import { inr } from '../utils/money';
@@ -228,4 +228,80 @@ export function usePay() {
   );
 
   return { pay, sheet };
+}
+
+export type CouponPreviewOffer = { title: string; code: string | null; kind?: string; auto?: boolean } | null;
+
+export function CouponBox({
+  typed,
+  setTyped,
+  code,
+  onApply,
+  onRemove,
+  error,
+  offer,
+  onSeeOffers,
+  loading,
+}: {
+  typed: string;
+  setTyped: (v: string) => void;
+  code: string;
+  onApply: (c: string) => void;
+  onRemove: () => void;
+  error?: string;
+  offer?: CouponPreviewOffer;
+  onSeeOffers?: () => void;
+  loading?: boolean;
+}) {
+  return (
+    <View style={{ gap: 6 }}>
+      <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+        <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: colors.goldTint, alignItems: 'center', justifyContent: 'center' }}>
+          <Tag size={18} color={colors.goldText} />
+        </View>
+        <TextInput
+          value={code || typed}
+          editable={!code && !loading}
+          onChangeText={t => setTyped(t.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+          placeholder={tr('Coupon code')}
+          placeholderTextColor={colors.faint}
+          autoCapitalize="characters"
+          maxLength={20}
+          style={{
+            flex: 1,
+            height: 40,
+            borderRadius: 10,
+            borderWidth: 1,
+            borderColor: colors.lineStrong,
+            backgroundColor: colors.white,
+            paddingHorizontal: 12,
+            fontSize: 13.5,
+            fontWeight: '700',
+            color: colors.text,
+          }}
+        />
+        {code ? (
+          <Button title="Remove" small variant="line" onPress={onRemove} />
+        ) : (
+          <Button title="Apply" small variant="line" loading={loading} disabled={typed.trim().length < 3} onPress={() => onApply(typed.trim().toUpperCase())} />
+        )}
+      </View>
+      {error ? (
+        <T size={12} color={colors.red} raw>
+          {error}
+        </T>
+      ) : null}
+      {offer ? (
+        <T size={12} w="semibold" color={colors.green} raw>
+          {(offer.code ? offer.code + ' · ' : tr('Applied automatically') + ' · ') + offer.title}
+        </T>
+      ) : onSeeOffers ? (
+        <Tap onPress={onSeeOffers} hitSlop={6}>
+          <T size={12} w="semibold" color={colors.goldText}>
+            See offers ›
+          </T>
+        </Tap>
+      ) : null}
+    </View>
+  );
 }

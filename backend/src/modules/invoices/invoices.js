@@ -30,7 +30,7 @@ const money = (p) => '₹' + toRupees(p).toLocaleString('en-IN', { minimumFracti
 const day = (d) => new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
 
 /** The lines and parties of an invoice for one payment. */
-async function invoiceData(p) {
+export async function invoiceData(p) {
   const [settings, user] = await Promise.all([getSettings(), User.findById(p.user).lean()])
   const prof = user?.role === 'client' ? await ClientProfile.findOne({ user: user._id }).lean() : null
   const gstPct = (p.rates?.gstBp ?? settings.gstBp) / 100
@@ -61,21 +61,25 @@ async function invoiceData(p) {
   } else if (p.purpose === 'challan') {
     const o = await ChallanOrder.findById(p.challanOrder).lean()
     const pf = o?.amounts.platformFeePaise ?? p.amounts.platformFeePaise ?? 0
+    const disc = p.amounts.discountPaise ?? o?.amounts?.discountPaise ?? 0
+    const feeOnly = o?.amounts.feePaise ?? 0
+    const taxableCharges = Math.max(0, feeOnly + pf - disc)
     subject = 'e-Challan payment ' + (o?.number ?? '') + ' · ' + (o ? prettyPlate(o.vehicle.plate) : '')
     for (const c of o?.items ?? []) lines.push(['Challan ' + c.challanNo + ' · ' + c.offence + ' (paid to the department, no GST)', c.amountPaise])
-    lines.push(['Legal charges (taxable)', o?.amounts.feePaise ?? 0, pf === 0])
-    if (pf > 0) {
-      lines.push(['Platform charges (taxable)', pf])
-      lines.push(['Taxable charges subtotal', (o?.amounts.feePaise ?? 0) + pf, true])
-    }
+    lines.push([pf > 0 || disc > 0 ? 'Legal charges' : 'Legal charges (taxable)', feeOnly, pf === 0 && disc === 0])
+    if (pf > 0) lines.push(['Platform charges', pf])
+    if (disc > 0) lines.push(['Offer' + (p.offer?.code ? ' ' + p.offer.code : ''), -disc])
+    if (pf > 0 || disc > 0) lines.push(['Taxable charges subtotal', taxableCharges, true])
     lines.push(['GST ' + gstPct + '% on charges', p.amounts.gstPaise])
   } else if (p.purpose === 'gst') {
     const g = await GstFiling.findById(p.gstFiling).lean()
     const pf = p.amounts.platformFeePaise ?? 0
+    const disc = p.amounts.discountPaise ?? 0
     subject = 'GST filing assistance · ' + (g?.number ?? '') + ' · ' + (g?.returnType ?? '')
-    if (pf > 0) {
+    if (pf > 0 || disc > 0) {
       lines.push(['GST filing service charge', p.amounts.feePaise])
-      lines.push(['Platform charges', pf])
+      if (pf > 0) lines.push(['Platform charges', pf])
+      if (disc > 0) lines.push(['Offer' + (p.offer?.code ? ' ' + p.offer.code : ''), -disc])
       lines.push(['Taxable value', p.amounts.basePaise, true])
     } else {
       lines.push(['GST filing service fee', p.amounts.basePaise, true])
@@ -84,10 +88,12 @@ async function invoiceData(p) {
   } else if (p.purpose === 'itr') {
     const g = await ItrFiling.findById(p.itrFiling).lean()
     const pf = p.amounts.platformFeePaise ?? 0
+    const disc = p.amounts.discountPaise ?? 0
     subject = 'ITR filing assistance · ' + (g?.number ?? '') + (g?.assessmentYear ? ' · AY ' + g.assessmentYear : '')
-    if (pf > 0) {
+    if (pf > 0 || disc > 0) {
       lines.push(['ITR filing service charge', p.amounts.feePaise])
-      lines.push(['Platform charges', pf])
+      if (pf > 0) lines.push(['Platform charges', pf])
+      if (disc > 0) lines.push(['Offer' + (p.offer?.code ? ' ' + p.offer.code : ''), -disc])
       lines.push(['Taxable value', p.amounts.basePaise, true])
     } else {
       lines.push(['ITR filing service fee', p.amounts.basePaise, true])

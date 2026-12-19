@@ -62,12 +62,28 @@ export function reportRoutes() {
       },
     ])
     const [challanFees, credits] = await Promise.all([
-      ChallanOrder.aggregate([{ $match: { status: { $in: ['processing', 'completed'] }, paidAt: { $gte: from, $lt: to } } }, { $group: { _id: { $dateToString: { format: '%Y-%m', date: '$paidAt', timezone: 'Asia/Kolkata' } }, fee: { $sum: '$amounts.feePaise' }, challans: { $sum: '$amounts.challanPaise' } } }]),
+      ChallanOrder.aggregate([
+        { $match: { status: { $in: ['processing', 'completed'] }, paidAt: { $gte: from, $lt: to } } },
+        {
+          $group: {
+            _id: { $dateToString: { format: '%Y-%m', date: '$paidAt', timezone: 'Asia/Kolkata' } },
+            fee: {
+              $sum: {
+                $max: [
+                  0,
+                  { $subtract: [{ $add: ['$amounts.feePaise', { $ifNull: ['$amounts.platformFeePaise', 0] }] }, { $ifNull: ['$amounts.discountPaise', 0] }] },
+                ],
+              },
+            },
+            challans: { $sum: '$amounts.challanPaise' },
+          },
+        },
+      ]),
       WalletTransaction.aggregate([{ $match: { type: { $in: ['cashback', 'referral'] }, createdAt: { $gte: from, $lt: to } } }, { $group: { _id: { m: { $dateToString: { format: '%Y-%m', date: '$createdAt', timezone: 'Asia/Kolkata' } }, t: '$type' }, s: { $sum: '$amountPaise' } } }]),
     ])
     const months = new Map()
     const m = (k) => {
-      if (!months.has(k)) months.set(k, { month: k, services: { count: 0, collected: 0, fees: 0, discounts: 0, gst: 0 }, commission: 0, gstOnCommission: 0, memberships: { count: 0, collected: 0, base: 0, gst: 0 }, challans: { count: 0, collected: 0, passedOn: 0, charges: 0, gst: 0 }, gstFiling: { count: 0, collected: 0, fees: 0, gst: 0 }, itrFiling: { count: 0, collected: 0, fees: 0, gst: 0 }, refunds: { count: 0, amount: 0 }, cashback: 0, referralRewards: 0, gstTotal: 0 })
+      if (!months.has(k)) months.set(k, { month: k, services: { count: 0, collected: 0, fees: 0, discounts: 0, gst: 0 }, commission: 0, gstOnCommission: 0, memberships: { count: 0, collected: 0, base: 0, discounts: 0, gst: 0 }, challans: { count: 0, collected: 0, passedOn: 0, charges: 0, discounts: 0, gst: 0 }, gstFiling: { count: 0, collected: 0, fees: 0, discounts: 0, gst: 0 }, itrFiling: { count: 0, collected: 0, fees: 0, discounts: 0, gst: 0 }, refunds: { count: 0, amount: 0 }, cashback: 0, referralRewards: 0, gstTotal: 0 })
       return months.get(k)
     }
     for (const x of rows) {
@@ -78,10 +94,10 @@ export function reportRoutes() {
         continue
       }
       if (x._id.purpose === 'service') Object.assign(o.services, { count: o.services.count + x.n, collected: o.services.collected + x.collected, fees: o.services.fees + x.base, discounts: o.services.discounts + x.discount, gst: o.services.gst + x.gst }), (o.commission += x.commission), (o.gstOnCommission += x.gstOnCommission)
-      if (x._id.purpose === 'membership') Object.assign(o.memberships, { count: o.memberships.count + x.n, collected: o.memberships.collected + x.collected, base: o.memberships.base + x.base, gst: o.memberships.gst + x.gst })
-      if (x._id.purpose === 'challan') Object.assign(o.challans, { count: o.challans.count + x.n, collected: o.challans.collected + x.collected, gst: o.challans.gst + x.gst })
-      if (x._id.purpose === 'gst') Object.assign(o.gstFiling, { count: o.gstFiling.count + x.n, collected: o.gstFiling.collected + x.collected, fees: o.gstFiling.fees + x.base, gst: o.gstFiling.gst + x.gst })
-      if (x._id.purpose === 'itr') Object.assign(o.itrFiling, { count: o.itrFiling.count + x.n, collected: o.itrFiling.collected + x.collected, fees: o.itrFiling.fees + x.base, gst: o.itrFiling.gst + x.gst })
+      if (x._id.purpose === 'membership') Object.assign(o.memberships, { count: o.memberships.count + x.n, collected: o.memberships.collected + x.collected, base: o.memberships.base + x.base, discounts: o.memberships.discounts + x.discount, gst: o.memberships.gst + x.gst })
+      if (x._id.purpose === 'challan') Object.assign(o.challans, { count: o.challans.count + x.n, collected: o.challans.collected + x.collected, discounts: o.challans.discounts + x.discount, gst: o.challans.gst + x.gst })
+      if (x._id.purpose === 'gst') Object.assign(o.gstFiling, { count: o.gstFiling.count + x.n, collected: o.gstFiling.collected + x.collected, fees: o.gstFiling.fees + x.base, discounts: o.gstFiling.discounts + x.discount, gst: o.gstFiling.gst + x.gst })
+      if (x._id.purpose === 'itr') Object.assign(o.itrFiling, { count: o.itrFiling.count + x.n, collected: o.itrFiling.collected + x.collected, fees: o.itrFiling.fees + x.base, discounts: o.itrFiling.discounts + x.discount, gst: o.itrFiling.gst + x.gst })
     }
     for (const c of challanFees) Object.assign(m(c._id).challans, { charges: m(c._id).challans.charges + c.fee, passedOn: m(c._id).challans.passedOn + c.challans })
     for (const c of credits) {
@@ -107,7 +123,10 @@ export function reportRoutes() {
     const rows = list.map((p) => {
       const u = users.get(String(p.user))
       const r2 = (x) => toRupees(x ?? 0).toFixed(2)
-      const taxablePaise = p.purpose === 'challan' ? (p.challanOrder?.amounts?.feePaise ?? 0) : p.amounts.basePaise
+      const taxablePaise =
+        p.purpose === 'challan'
+          ? Math.max(0, (p.challanOrder?.amounts?.feePaise ?? 0) + (p.challanOrder?.amounts?.platformFeePaise ?? p.amounts.platformFeePaise ?? 0) - (p.amounts.discountPaise ?? p.challanOrder?.amounts?.discountPaise ?? 0))
+          : p.amounts.basePaise
       return [ymd(p.paidAt), p.invoiceNo ?? '', p.number, p.purpose, p.request?.number ?? p.challanOrder?.number ?? p.gstFiling?.number ?? p.itrFiling?.number ?? p.planName ?? '', p.request?.category ?? '', u?.name ?? '', u?.phone ?? '', u?.role ?? '', r2(p.amounts.feePaise), r2(p.amounts.discountPaise), r2(taxablePaise), (p.rates?.gstBp ?? 0) / 100, r2(p.amounts.gstPaise), r2(p.amounts.walletPaise), r2(p.amounts.totalPaise), r2(p.payout?.commissionPaise), r2(p.payout?.gstOnCommissionPaise), r2(p.payout?.netPaise), p.offer?.code ?? p.offer?.title ?? '', p.status, p.refund?.status ?? '']
     })
     sendCsv(res, 'vakeel-bhai-payments-' + ymd(from) + '-to-' + ymd(new Date(to.getTime() - 86400000)) + '.csv', toCsv(['Date', 'Invoice no.', 'Payment', 'Type', 'For', 'Category', 'Customer', 'Phone', 'Role', 'Fee', 'Discount', 'Taxable value', 'GST %', 'GST', 'Wallet used', 'Paid online', 'Commission', 'GST on commission', 'Advocate net', 'Offer', 'Status', 'Refund'], rows))
@@ -119,7 +138,29 @@ export function reportRoutes() {
     const rows = await Payment.aggregate([
       { $match: { status: 'paid', paidAt: { $gte: from, $lt: to } } },
       { $lookup: { from: 'challanorders', localField: 'challanOrder', foreignField: '_id', as: 'co' } },
-      { $group: { _id: { m: { $dateToString: { format: '%Y-%m', date: '$paidAt', timezone: 'Asia/Kolkata' } }, p: '$purpose' }, n: { $sum: 1 }, taxable: { $sum: '$amounts.basePaise' }, challanFee: { $sum: { $ifNull: [{ $first: '$co.amounts.feePaise' }, 0] } }, gst: { $sum: '$amounts.gstPaise' }, comm: { $sum: { $ifNull: ['$payout.commissionPaise', 0] } }, gstComm: { $sum: { $ifNull: ['$payout.gstOnCommissionPaise', 0] } } } },
+      {
+        $group: {
+          _id: { m: { $dateToString: { format: '%Y-%m', date: '$paidAt', timezone: 'Asia/Kolkata' } }, p: '$purpose' },
+          n: { $sum: 1 },
+          taxable: { $sum: '$amounts.basePaise' },
+          challanFee: {
+            $sum: {
+              $max: [
+                0,
+                {
+                  $subtract: [
+                    { $add: [{ $ifNull: [{ $first: '$co.amounts.feePaise' }, 0] }, { $ifNull: ['$amounts.platformFeePaise', 0] }] },
+                    { $ifNull: ['$amounts.discountPaise', 0] },
+                  ],
+                },
+              ],
+            },
+          },
+          gst: { $sum: '$amounts.gstPaise' },
+          comm: { $sum: { $ifNull: ['$payout.commissionPaise', 0] } },
+          gstComm: { $sum: { $ifNull: ['$payout.gstOnCommissionPaise', 0] } },
+        },
+      },
       { $sort: { '_id.m': 1, '_id.p': 1 } },
     ])
     const label = { service: 'Legal service fees', membership: 'Advocate memberships', challan: 'e-Challan service charges', gst: 'GST filing fees', itr: 'ITR filing fees' }

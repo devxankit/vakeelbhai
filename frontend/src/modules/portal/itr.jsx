@@ -8,7 +8,7 @@ import { useLive } from '@/lib/live'
 import { useGatewayPay } from '@/lib/pay'
 import { inr } from '@/lib/money'
 import { dateShort, time } from '@/lib/format'
-import { PageHead } from './common'
+import { CouponBox, PageHead } from './common'
 import { ChecklistDetailCard, ChecklistStager, useDynamicChecklist } from './DocChecklist'
 
 const when = (d) => (d ? dateShort(new Date(d).getTime()) + ', ' + time(new Date(d).getTime()) : '')
@@ -455,8 +455,37 @@ export function ItrFilingDetailPage({ meta, apiBase = '/client', base = '/app/it
   const [editingDraft, setEditingDraft] = useState(false)
   const [savingDraft, setSavingDraft] = useState(false)
   const [draftEdit, setDraftEdit] = useState(null)
+  const [typed, setTyped] = useState('')
+  const [code, setCode] = useState('')
+  const [codeError, setCodeError] = useState('')
+  const [preview, setPreview] = useState(null)
+  const [previewBusy, setPreviewBusy] = useState(false)
 
   useLive('user', { 'itr:update': (p) => p.number === id && reload(), reconnect: reload })
+
+  const canPreviewFee = !!(g && g.fee && g.fee.total > 0 && !g.paid && g.status !== 'closed' && g.status !== 'draft' && ((g.missingRequiredDocs?.length ?? 0) === 0 || !!g.docOverride))
+  const feeTotalKey = g?.fee?.total ?? null
+  useEffect(() => {
+    if (!canPreviewFee) {
+      setPreview(null)
+      return
+    }
+    let live = true
+    setPreviewBusy(true)
+    userApi(apiBase + '/itr-filings/' + id + '/checkout' + (code ? '?code=' + encodeURIComponent(code) : ''))
+      .then((j) => live && setPreview(j.data))
+      .catch((e) => {
+        if (!live) return
+        if (code) {
+          setCodeError(errText(e))
+          setCode('')
+        }
+      })
+      .finally(() => live && setPreviewBusy(false))
+    return () => {
+      live = false
+    }
+  }, [apiBase, id, canPreviewFee, feeTotalKey, code])
 
   const cfg = meta?.itrConfig ?? {}
   const years = useMemo(() => (cfg.assessmentYears?.length ? cfg.assessmentYears : ['2026-27', '2025-26', '2024-25']), [cfg.assessmentYears])
@@ -524,7 +553,7 @@ export function ItrFilingDetailPage({ meta, apiBase = '/client', base = '/app/it
   const payFee = async () => {
     setPaying(true)
     try {
-      const co = (await userApi(apiBase + '/itr-filings/' + id + '/checkout', { method: 'POST' })).data
+      const co = (await userApi(apiBase + '/itr-filings/' + id + '/checkout', { method: 'POST', body: code ? { code } : {} })).data
       await pay(co, { description: 'ITR filing ' + id })
       toast('Paid. Our team will proceed with filing.', 'green')
       reload()
@@ -680,18 +709,40 @@ export function ItrFilingDetailPage({ meta, apiBase = '/client', base = '/app/it
       {g.status === 'documents_needed' ? <Note tone="orange">Our team needs more documents. Upload or replace them below, or check the chat.</Note> : null}
 
       {g.fee && g.fee.total > 0 && !g.paid && !closed && !isDraft ? (
-        <Card className="p-5 flex flex-col gap-2.5 border-ink border-[1.5px]">
-          <p className="font-bold">Service fee</p>
-          <BillRow label="ITR filing fee" value={inr(g.fee.fee)} />
-          {(g.fee.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(g.fee.platformFee)} /> : null}
-          <BillRow label={'GST ' + g.fee.gstPercent + '%'} value={inr(g.fee.gst)} />
-          <BillRow label="To pay" value={inr(g.fee.total)} strong />
-          <Button size="lg" loading={paying} disabled={docsBlocked} onClick={payFee}>
-            Pay {inr(g.fee.total)}
-          </Button>
-          {docsBlocked ? <p className="text-[12px] text-red">Upload required documents before paying.</p> : null}
-          {g.docOverride && missingCount > 0 ? <p className="text-[12px] text-muted">Document requirement overridden by team ({g.docOverride.reason}).</p> : null}
-        </Card>
+        (() => {
+          const activeBill = preview?.bill ?? g.fee
+          const activeOffer = preview?.offer ?? null
+          return (
+            <Card className="p-5 flex flex-col gap-2.5 border-ink border-[1.5px]">
+              <p className="font-bold">Service fee</p>
+              <BillRow label="ITR filing fee" value={inr(activeBill.fee)} />
+              {(activeBill.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(activeBill.platformFee)} /> : null}
+              {(activeBill.discount ?? 0) > 0 ? <BillRow label={'Offer' + (activeOffer?.code ? ' ' + activeOffer.code : '')} value={'−' + inr(activeBill.discount)} tone="green" /> : null}
+              <BillRow label={'GST ' + activeBill.gstPercent + '%'} value={inr(activeBill.gst)} />
+              <BillRow label="To pay" value={inr(activeBill.total)} strong />
+              {!docsBlocked ? (
+                <div className="pt-1">
+                  <CouponBox
+                    typed={typed}
+                    setTyped={(v) => (setTyped(v), setCodeError(''))}
+                    code={code}
+                    loading={previewBusy}
+                    onApply={(c) => (setCodeError(''), setCode(c))}
+                    onRemove={() => (setCode(''), setTyped(''), setCodeError(''))}
+                    error={codeError}
+                    offer={activeOffer}
+                    offersPath={apiBase === '/advocate' ? '/advocate/offers' : '/app/offers'}
+                  />
+                </div>
+              ) : null}
+              <Button size="lg" loading={paying} disabled={docsBlocked} onClick={payFee}>
+                {activeBill.total === 0 ? 'Complete free with coupon' : 'Pay ' + inr(activeBill.total)}
+              </Button>
+              {docsBlocked ? <p className="text-[12px] text-red">Upload required documents before paying.</p> : null}
+              {g.docOverride && missingCount > 0 ? <p className="text-[12px] text-muted">Document requirement overridden by team ({g.docOverride.reason}).</p> : null}
+            </Card>
+          )
+        })()
       ) : g.feeWaived && !closed ? (
         <Note tone="green">Fee waived — no payment required. Our team will proceed with your filing.</Note>
       ) : !g.fee && !closed && !isDraft ? (
@@ -718,7 +769,9 @@ export function ItrFilingDetailPage({ meta, apiBase = '/client', base = '/app/it
               sub: g.feeWaived
                 ? 'Fee waived (₹0)'
                 : g.fee
-                  ? inr(g.fee.total) + (g.paid ? ' · paid ' + when(g.paidAt) : g.refunded ? ' · refunded' : ' · to pay')
+                  ? inr(g.fee.total) +
+                    (g.paid ? ' · paid ' + when(g.paidAt) : g.refunded ? ' · refunded' : ' · to pay') +
+                    ((g.fee.discount ?? 0) > 0 ? ' (' + inr(g.fee.discount) + ' off' + (g.offer?.code ? ' · ' + g.offer.code : '') + ')' : '')
                   : 'Awaiting quotation',
               state: g.paid || g.feeWaived ? 'done' : g.fee && !closed && !isDraft ? 'now' : 'todo',
             },

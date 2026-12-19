@@ -9,12 +9,13 @@ import { badRequest, conflict, forbidden, notFound } from '../../utils/errors.js
 import { created, escapeRegex, ok, pageArgs, pageMeta } from '../../utils/http.js'
 import { toPaise, toRupees, twoDp } from '../../utils/money.js'
 import { sendPrivate } from '../../providers/storage/privateFiles.js'
-import { gateway } from '../../providers/payments/index.js'
+import { gateway, paymentsEnabled } from '../../providers/payments/index.js'
 import { toAdmins, toUser } from '../../realtime/io.js'
 import { audit } from '../audit/audit.service.js'
 import { nextSeq } from '../common/counter.model.js'
 import { defaultServiceFeePaise, getSettings } from '../settings/settings.service.js'
 import { filingTotal } from '../pricing/pricing.js'
+import { offerAmounts, pickOffer } from '../offers/offer.service.js'
 import { User } from '../users/user.model.js'
 import { Payment } from '../payments/payment.models.js'
 import { cancelOpenForGst, paymentView, refundPayment } from '../payments/payment.service.js'
@@ -34,8 +35,9 @@ export function gstView(g, settings) {
   const paidAmt = g.paidAt && g.paidPayment?.amounts
   const feePaise = paidAmt ? paidAmt.feePaise : g.feePaise
   const platformFeePaise = paidAmt ? (paidAmt.platformFeePaise ?? 0) : (g.platformFeePaise ?? 0)
+  const discountPaise = paidAmt ? (paidAmt.discountPaise ?? 0) : 0
   const effectiveGstBp = paidAmt ? (g.paidPayment.rates?.gstBp ?? gstBp) : gstBp
-  const t = feePaise != null ? filingTotal({ feePaise, platformFeePaise, gstBp: effectiveGstBp }) : null
+  const t = feePaise != null ? filingTotal({ feePaise, platformFeePaise, discountPaise, gstBp: effectiveGstBp }) : null
   const refunded = g.paidPayment?.status === 'refunded'
   const missing = missingRequiredDocs(g)
   return {
@@ -59,8 +61,16 @@ export function gstView(g, settings) {
     docs: g.docs.map((d) => ({ id: String(d._id), name: d.name ?? '', requirementKey: d.requirementKey || null, at: iso(d.createdAt) })),
     status: g.status,
     fee: t
-      ? { fee: toRupees(t.feePaise), platformFee: toRupees(t.platformFeePaise), gst: toRupees(t.gstPaise), total: toRupees(t.totalPaise), gstPercent: effectiveGstBp / 100 }
+      ? {
+          fee: toRupees(t.feePaise),
+          platformFee: toRupees(t.platformFeePaise),
+          ...(discountPaise > 0 ? { discount: toRupees(discountPaise) } : {}),
+          gst: toRupees(t.gstPaise),
+          total: toRupees(t.totalPaise),
+          gstPercent: effectiveGstBp / 100,
+        }
       : null,
+    offer: paidAmt && g.paidPayment?.offer?.title ? { title: g.paidPayment.offer.title, code: g.paidPayment.offer.code ?? null, kind: g.paidPayment.offer.kind } : null,
     feeWaived: g.feePaise === 0 && (g.platformFeePaise ?? 0) === 0 && !g.paidAt,
     paid: !!g.paidAt && !refunded,
     refunded,
@@ -80,7 +90,7 @@ function notify(g) {
 async function withTicket(g) {
   const [t, p] = await Promise.all([
     g.ticket ? SupportTicket.findById(g.ticket).select('number').lean() : null,
-    g.payment ? Payment.findById(g.payment).select('status amounts rates').lean() : null,
+    g.payment ? Payment.findById(g.payment).select('status amounts rates offer').lean() : null,
   ])
   return Object.assign(g, { ticketNumber: t?.number ?? null, paidPayment: p })
 }
@@ -242,8 +252,8 @@ export function clientGstRoutes() {
     await sendPrivate(res, d.file)
   })
 
-  /** Pay the fee the team set (service charge + platform charge + GST). */
-  r.post('/:number/checkout', validate({ params: numberParam }), async (req, res) => {
+  /** Preview GST fee totals with an optional coupon (or best auto-offer). */
+  r.get('/:number/checkout', validate({ params: numberParam, query: z.object({ code: z.string().trim().max(20).optional() }) }), async (req, res) => {
     const g = await own(req)
     if (g.status === 'draft') throw conflict('Submit your application before paying', 'DRAFT_APPLICATION')
     if (missingRequiredDocs(g).length && !hasDocOverride(g)) throw conflict('Required documents are missing', 'INCOMPLETE_DOCUMENTS')
@@ -252,25 +262,61 @@ export function clientGstRoutes() {
     if (g.paidAt) throw conflict('Already paid', 'ALREADY_PAID')
     if (g.status === 'closed') throw conflict('This request is closed')
     const settings = await getSettings()
-    const t = filingTotal({ feePaise: g.feePaise, platformFeePaise: g.platformFeePaise ?? 0, gstBp: settings.gstBp })
-    if (t.totalPaise <= 0) throw conflict('Fee is waived; no payment required', 'FEE_WAIVED')
-    const provider = gateway()
-    const { payment, reused } = await startLockedFilingCheckout({
+    const eligiblePaise = g.feePaise + (g.platformFeePaise ?? 0)
+    const openIds = await Payment.find({ gstFiling: g._id, status: 'created' }).distinct('_id')
+    const offer = await pickOffer({ code: req.valid.query.code || undefined, userId: req.auth.id, role: 'client', scope: 'gst', category: g.returnType, feePaise: eligiblePaise, ignorePaymentIds: openIds })
+    const oa = offer ? offerAmounts(offer, eligiblePaise) : { discountPaise: 0 }
+    const t = filingTotal({ feePaise: g.feePaise, platformFeePaise: g.platformFeePaise ?? 0, discountPaise: oa.discountPaise, gstBp: settings.gstBp })
+    ok(res, {
+      bill: {
+        fee: toRupees(t.feePaise),
+        platformFee: toRupees(t.platformFeePaise),
+        discount: toRupees(t.discountPaise),
+        base: toRupees(t.basePaise),
+        gst: toRupees(t.gstPaise),
+        total: toRupees(t.totalPaise),
+        gstPercent: settings.gstBp / 100,
+      },
+      offer: offer ? { title: offer.title, code: offer.code ?? null, kind: offer.kind, auto: !!offer.autoApply } : null,
+    })
+  })
+
+  /** Pay the fee the team set (service charge + platform charge - discount + GST). */
+  r.post('/:number/checkout', validate({ params: numberParam, body: z.object({ code: z.string().trim().max(20).optional() }).optional().default({}) }), async (req, res) => {
+    const g = await own(req)
+    if (g.status === 'draft') throw conflict('Submit your application before paying', 'DRAFT_APPLICATION')
+    if (missingRequiredDocs(g).length && !hasDocOverride(g)) throw conflict('Required documents are missing', 'INCOMPLETE_DOCUMENTS')
+    if (g.feePaise == null) throw conflict('Our team has not set the fee yet', 'NO_FEE')
+    if (g.feePaise === 0 && (g.platformFeePaise ?? 0) === 0) throw conflict('Fee is waived; no payment required', 'FEE_WAIVED')
+    if (g.paidAt) throw conflict('Already paid', 'ALREADY_PAID')
+    if (g.status === 'closed') throw conflict('This request is closed')
+    const settings = await getSettings()
+    const baseCheck = filingTotal({ feePaise: g.feePaise, platformFeePaise: g.platformFeePaise ?? 0, gstBp: settings.gstBp })
+    if (baseCheck.totalPaise <= 0) throw conflict('Fee is waived; no payment required', 'FEE_WAIVED')
+    const provider = paymentsEnabled() ? gateway() : null
+    const { payment, reused, zeroPay } = await startLockedFilingCheckout({
       Model: GstFiling,
       filingId: g._id,
       userId: req.auth.id,
+      role: 'client',
       purpose: 'gst',
+      category: g.returnType,
       filingField: 'gstFiling',
       filingNumber: g.number,
-      totals: t,
+      feePaise: g.feePaise,
+      platformFeePaise: g.platformFeePaise ?? 0,
       gstBp: settings.gstBp,
+      code: req.valid.body?.code || undefined,
       provider,
       createPaymentNumber: () => 'PAY-' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase(),
     })
-    const pc = provider.publicConfig()
+    const pc = !zeroPay && provider ? provider.publicConfig() : null
     res.status(reused ? 200 : 201).json({
       success: true,
-      data: { payment: paymentView(payment), gateway: { provider: pc.provider, keyId: pc.keyId ?? null, orderId: payment.orderId, amount: payment.amounts.totalPaise, currency: 'INR' } },
+      data: {
+        payment: paymentView(payment),
+        gateway: pc ? { provider: pc.provider, keyId: pc.keyId ?? null, orderId: payment.orderId, amount: payment.amounts.totalPaise, currency: 'INR' } : null,
+      },
     })
   })
 

@@ -12,8 +12,10 @@ import { ClientProfile } from '../clients/clientProfile.model.js'
 import { Payment } from '../payments/payment.models.js'
 import { User } from '../users/user.model.js'
 import { WalletTransaction } from '../wallet/wallet.models.js'
-import { Banner, Offer, OfferRedemption } from './offer.models.js'
-import { liveOffers, offerLabel, offerView } from './offer.service.js'
+import { ADVOCATE_OFFER_SCOPES, Banner, CLIENT_OFFER_SCOPES, OFFER_SCOPES, Offer, OfferRedemption } from './offer.models.js'
+import { effectiveScopes, effectiveSubcategories, liveOffers, offerLabel, offerView } from './offer.service.js'
+import { GST_RETURN_TYPES } from '../gstfiling/gstfiling.models.js'
+import { ITR_FILING_TYPES } from '../itrfiling/itrfiling.models.js'
 import { referralView } from '../referrals/referral.service.js'
 
 const idParam = z.object({ id: z.string().regex(/^[a-f0-9]{24}$/) })
@@ -25,7 +27,7 @@ export function clientOfferRoutes() {
   const r = Router()
   r.use(requireUser('client'))
 
-  r.get('/offers', async (req, res) => ok(res, await liveOffers('service', req.auth.id)))
+  r.get('/offers', async (req, res) => ok(res, await liveOffers(CLIENT_OFFER_SCOPES, req.auth.id)))
 
   r.get('/referral', async (req, res) => ok(res, await referralView(req.auth.id)))
 
@@ -48,7 +50,7 @@ export function clientOfferRoutes() {
 export function advocateOfferRoutes() {
   const r = Router()
   r.use(requireUser('advocate'))
-  r.get('/offers', async (req, res) => ok(res, await liveOffers('membership', req.auth.id)))
+  r.get('/offers', async (req, res) => ok(res, await liveOffers(ADVOCATE_OFFER_SCOPES, req.auth.id)))
   return r
 }
 
@@ -77,6 +79,8 @@ export function bannerRoutes() {
 
 /* ================================================================== admin */
 
+const subList = (max) => z.array(z.string().trim().min(1).max(80)).max(max).transform((l) => [...new Set(l)])
+
 const offerBody = z
   .object({
     title: z.string().trim().min(3).max(80),
@@ -89,8 +93,17 @@ const offerBody = z
     value: z.number().positive().refine(twoDp, 'Use at most two decimal places'),
     max: z.number().positive().refine(twoDp, 'Use at most two decimal places').nullable().default(null),
     minOrder: z.number().min(0).refine(twoDp, 'Use at most two decimal places').default(0),
-    scope: z.enum(['service', 'membership']).default('service'),
-    categories: z.array(z.string().trim().max(40)).max(20).default([]),
+    scope: z.enum([...OFFER_SCOPES, 'multi']).optional(),
+    scopes: z.array(z.enum(OFFER_SCOPES)).min(1).max(OFFER_SCOPES.length).optional(),
+    categories: subList(40).default([]),
+    subcategories: z
+      .object({
+        service: subList(40).default([]),
+        membership: z.array(z.string().trim().regex(/^[a-f0-9]{24}$/, 'Invalid plan id')).max(40).transform((l) => [...new Set(l)]).default([]),
+        gst: z.array(z.enum(GST_RETURN_TYPES)).max(20).transform((l) => [...new Set(l)]).default([]),
+        itr: z.array(z.enum(ITR_FILING_TYPES)).max(20).transform((l) => [...new Set(l)]).default([]),
+      })
+      .default({ service: [], membership: [], gst: [], itr: [] }),
     firstServiceOnly: z.boolean().default(false),
     startAt: z.coerce.date(),
     endAt: z.coerce.date(),
@@ -101,28 +114,48 @@ const offerBody = z
   .refine((b) => b.endAt > b.startAt, { message: 'The end date must be after the start date', path: ['endAt'] })
   .refine((b) => b.valueType !== 'percent' || b.value <= 100, { message: 'A percentage cannot be more than 100', path: ['value'] })
   .refine((b) => b.code || b.autoApply, { message: 'Give a coupon code, or make it apply automatically', path: ['code'] })
-  .refine((b) => b.scope !== 'membership' || b.kind !== 'cashback', { message: 'Cashback is only available for legal service requests', path: ['kind'] })
-  .refine((b) => b.scope !== 'membership' || !b.firstServiceOnly, { message: 'First-service restriction does not apply to memberships', path: ['firstServiceOnly'] })
+  .refine((b) => {
+    const sc = b.scopes?.length ? [...new Set(b.scopes)] : b.scope && b.scope !== 'multi' ? [b.scope] : ['service']
+    return b.kind !== 'cashback' || (sc.length === 1 && sc[0] === 'service')
+  }, { message: 'Cashback is only available for legal service requests', path: ['kind'] })
+  .refine((b) => {
+    const sc = b.scopes?.length ? [...new Set(b.scopes)] : b.scope && b.scope !== 'multi' ? [b.scope] : ['service']
+    return !b.firstServiceOnly || sc.includes('service')
+  }, { message: 'First-service restriction applies only when Legal Services is selected', path: ['firstServiceOnly'] })
 
-const toDoc = (b) => ({
-  title: b.title,
-  description: b.description,
-  code: b.code || undefined,
-  autoApply: b.autoApply,
-  kind: b.kind,
-  valueType: b.valueType,
-  value: b.valueType === 'percent' ? percentToBp(b.value) : toPaise(b.value),
-  maxPaise: b.max == null ? null : toPaise(b.max),
-  minOrderPaise: toPaise(b.minOrder),
-  scope: b.scope,
-  categories: b.scope === 'service' ? b.categories : [],
-  firstServiceOnly: b.firstServiceOnly,
-  startAt: b.startAt,
-  endAt: b.endAt,
-  usageLimit: b.usageLimit,
-  perUserLimit: b.perUserLimit,
-  active: b.active,
-})
+const toDoc = (b) => {
+  const scopes = b.scopes?.length ? [...new Set(b.scopes)] : b.scope && b.scope !== 'multi' ? [b.scope] : ['service']
+  const serviceSubs = scopes.includes('service')
+    ? (b.subcategories?.service?.length ? b.subcategories.service : b.categories ?? [])
+    : []
+  const subcategories = {
+    service: serviceSubs,
+    membership: scopes.includes('membership') ? (b.subcategories?.membership ?? []) : [],
+    gst: scopes.includes('gst') ? (b.subcategories?.gst ?? []) : [],
+    itr: scopes.includes('itr') ? (b.subcategories?.itr ?? []) : [],
+  }
+  return {
+    title: b.title,
+    description: b.description,
+    code: b.code || undefined,
+    autoApply: b.autoApply,
+    kind: b.kind,
+    valueType: b.valueType,
+    value: b.valueType === 'percent' ? percentToBp(b.value) : toPaise(b.value),
+    maxPaise: b.max == null ? null : toPaise(b.max),
+    minOrderPaise: toPaise(b.minOrder),
+    scope: scopes.length === 1 ? scopes[0] : 'multi',
+    scopes,
+    categories: serviceSubs,
+    subcategories,
+    firstServiceOnly: scopes.includes('service') ? b.firstServiceOnly : false,
+    startAt: b.startAt,
+    endAt: b.endAt,
+    usageLimit: b.usageLimit,
+    perUserLimit: b.perUserLimit,
+    active: b.active,
+  }
+}
 
 export function adminOfferRoutes() {
   const r = Router()
@@ -162,7 +195,7 @@ export function adminOfferRoutes() {
     if (o.usedCount > 0 && (d.value !== o.value || d.valueType !== o.valueType || d.kind !== o.kind || d.maxPaise !== o.maxPaise)) throw conflict('This offer has been used: its value cannot change. End it and create a new one.', 'OFFER_USED')
     try {
       const upd = await Offer.findByIdAndUpdate(o._id, { $set: d, ...(d.code ? {} : { $unset: { code: 1 } }) }, { new: true })
-      await audit(req, { action: 'offer.updated', entityType: 'Offer', entityId: String(o._id), after: req.valid.body })
+      await audit(req, { action: 'offer.updated', entityType: 'Offer', entityId: String(o._id), after: { ...req.valid.body, scopes: effectiveScopes(upd), subcategories: { service: effectiveSubcategories(upd, 'service'), membership: effectiveSubcategories(upd, 'membership'), gst: effectiveSubcategories(upd, 'gst'), itr: effectiveSubcategories(upd, 'itr') } } })
       ok(res, offerView(upd))
     } catch (e) {
       if (e?.code === 11000) throw conflict('Another offer already uses this code', 'DUPLICATE_CODE')

@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { Download, ImagePlus, Plus, Search, Send, Trash2 } from 'lucide-react'
 import { BillRow, Button, Card, Chip, Field, Modal, Note, PageLoader, Pill, Select, Table, Toggle, useConfirm, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
-import { adminApi, adminFileUrl, errText, uploadForm } from '@/lib/api'
+import { adminApi, adminFileUrl, errText, publicApi, uploadForm } from '@/lib/api'
 import { useLive } from '@/lib/live'
 import { inr } from '@/lib/money'
 import { dateShort, time } from '@/lib/format'
@@ -43,21 +43,81 @@ export async function adminDownload(path, name) {
 
 /* ================================================================== offers */
 
-const blankOffer = () => ({ title: '', description: '', code: '', autoApply: false, kind: 'discount', valueType: 'percent', value: '10', max: '', minOrder: '0', scope: 'service', categories: [], firstServiceOnly: false, startAt: dayInput(new Date()), endAt: dayInput(new Date(Date.now() + 30 * 86400000)), usageLimit: '', perUserLimit: '1', active: true })
+const OFFER_SCOPES = [
+  { value: 'service', label: 'Legal Services' },
+  { value: 'membership', label: 'Memberships' },
+  { value: 'challan', label: 'e-Challan' },
+  { value: 'gst', label: 'GST Filing' },
+  { value: 'itr', label: 'ITR Filing' },
+]
+const SCOPE_LABEL = Object.fromEntries(OFFER_SCOPE_OPTIONS())
+function OFFER_SCOPE_OPTIONS() {
+  return OFFER_SCOPES.map((s) => [s.value, s.label])
+}
 
-function OfferForm({ open, initial, categories, onClose, onSaved }) {
+const emptySubs = () => ({ service: [], membership: [], gst: [], itr: [] })
+const blankOffer = () => ({ title: '', description: '', code: '', autoApply: false, kind: 'discount', valueType: 'percent', value: '10', max: '', minOrder: '0', scopes: ['service'], subcategories: emptySubs(), firstServiceOnly: false, startAt: dayInput(new Date()), endAt: dayInput(new Date(Date.now() + 30 * 86400000)), usageLimit: '', perUserLimit: '1', active: true })
+
+function OfferForm({ open, initial, categories, plans, gstTypes, itrTypes, onClose, onSaved }) {
   const toast = useToast()
   const [f, setF] = useState(blankOffer())
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     if (!open) return
-    setF(initial ? { ...blankOffer(), ...initial, code: initial.code ?? '', value: String(initial.value), max: initial.max == null ? '' : String(initial.max), minOrder: String(initial.minOrder ?? 0), usageLimit: initial.usageLimit == null ? '' : String(initial.usageLimit), perUserLimit: String(initial.perUserLimit ?? 1), startAt: dayInput(initial.startAt), endAt: dayInput(initial.endAt) } : blankOffer())
+    if (!initial) {
+      setF(blankOffer())
+      return
+    }
+    const scopes = initial.scopes?.length ? initial.scopes : [initial.scope && initial.scope !== 'multi' ? initial.scope : 'service']
+    const sub = {
+      service: [...(initial.subcategories?.service ?? initial.categories ?? [])],
+      membership: [...(initial.subcategories?.membership ?? [])],
+      gst: [...(initial.subcategories?.gst ?? [])],
+      itr: [...(initial.subcategories?.itr ?? [])],
+    }
+    setF({
+      ...blankOffer(),
+      ...initial,
+      code: initial.code ?? '',
+      value: String(initial.value),
+      max: initial.max == null ? '' : String(initial.max),
+      minOrder: String(initial.minOrder ?? 0),
+      scopes,
+      subcategories: sub,
+      usageLimit: initial.usageLimit == null ? '' : String(initial.usageLimit),
+      perUserLimit: String(initial.perUserLimit ?? 1),
+      startAt: dayInput(initial.startAt),
+      endAt: dayInput(initial.endAt),
+    })
   }, [open, initial])
   if (!open) return null
   const set = (k) => (e) => setF({ ...f, [k]: e?.target ? (e.target.type === 'checkbox' ? e.target.checked : e.target.value) : e })
+  const onlyService = f.scopes.length === 1 && f.scopes[0] === 'service'
+  const hasService = f.scopes.includes('service')
+  const toggleScope = (sc) => {
+    const next = f.scopes.includes(sc) ? f.scopes.filter((x) => x !== sc) : [...f.scopes, sc]
+    const nextOnlyService = next.length === 1 && next[0] === 'service'
+    const nextHasService = next.includes('service')
+    setF({
+      ...f,
+      scopes: next,
+      kind: nextOnlyService ? f.kind : 'discount',
+      firstServiceOnly: nextHasService ? f.firstServiceOnly : false,
+    })
+  }
+  const toggleSub = (sc, val) => {
+    const cur = f.subcategories[sc] ?? []
+    const next = cur.includes(val) ? cur.filter((x) => x !== val) : [...cur, val]
+    setF({ ...f, subcategories: { ...f.subcategories, [sc]: next } })
+  }
+  const clearSub = (sc) => setF({ ...f, subcategories: { ...f.subcategories, [sc]: [] } })
   const save = async () => {
     if (f.title.trim().length < 3) {
       toast('Enter an offer title (at least 3 characters)', 'red')
+      return
+    }
+    if (!f.scopes.length) {
+      toast('Choose at least one main category', 'red')
       return
     }
     if (!f.startAt || !f.endAt) {
@@ -104,14 +164,21 @@ function OfferForm({ open, initial, categories, onClose, onSaved }) {
         description: f.description.trim(),
         code: f.code.trim().toUpperCase(),
         autoApply: f.autoApply,
-        kind: f.scope === 'membership' ? 'discount' : f.kind,
+        kind: onlyService ? f.kind : 'discount',
         valueType: f.valueType,
         value: val,
         max: maxVal,
         minOrder,
-        scope: f.scope,
-        categories: f.scope === 'service' ? f.categories : [],
-        firstServiceOnly: f.scope === 'service' ? f.firstServiceOnly : false,
+        scope: f.scopes.length === 1 ? f.scopes[0] : 'multi',
+        scopes: f.scopes,
+        categories: hasService ? f.subcategories.service : [],
+        subcategories: {
+          service: f.scopes.includes('service') ? f.subcategories.service : [],
+          membership: f.scopes.includes('membership') ? f.subcategories.membership : [],
+          gst: f.scopes.includes('gst') ? f.subcategories.gst : [],
+          itr: f.scopes.includes('itr') ? f.subcategories.itr : [],
+        },
+        firstServiceOnly: hasService ? f.firstServiceOnly : false,
         startAt: new Date(f.startAt + 'T00:00:00+05:30').toISOString(),
         endAt: new Date(f.endAt + 'T23:59:59+05:30').toISOString(),
         usageLimit,
@@ -128,14 +195,30 @@ function OfferForm({ open, initial, categories, onClose, onSaved }) {
       setBusy(false)
     }
   }
+  const subSections = [
+    { key: 'service', title: 'Legal Services subcategories', items: categories.map((c) => ({ id: c.key, label: c.name })) },
+    { key: 'membership', title: 'Membership plans', items: plans.map((p) => ({ id: p.id, label: p.name })) },
+    { key: 'gst', title: 'GST filing subcategories', items: gstTypes.map((t) => ({ id: t, label: t })) },
+    { key: 'itr', title: 'ITR filing subcategories', items: itrTypes.map((t) => ({ id: t, label: t })) },
+  ].filter((s) => f.scopes.includes(s.key) && s.items.length > 0)
+
   return (
     <Modal open wide onClose={() => !busy && onClose()} title={initial ? 'Edit offer' : 'New offer'} footer={<Button loading={busy} onClick={save}>Save offer</Button>}>
+      <div className="flex flex-col gap-2">
+        <p className="text-[13px] font-semibold text-text-2">Main categories (select one or more)</p>
+        <div className="flex flex-wrap gap-2">
+          {OFFER_SCOPES.map((s) => (
+            <Chip key={s.value} active={f.scopes.includes(s.value)} onClick={() => toggleScope(s.value)}>
+              {s.label}
+            </Chip>
+          ))}
+        </div>
+      </div>
       <div className="grid sm:grid-cols-2 gap-4">
         <Field label="Title (shown to users)" value={f.title} onChange={set('title')} maxLength={80} placeholder="10% off your first consultation" />
         <Field label="Coupon code" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') })} maxLength={20} placeholder="FIRST10" hint="Leave empty for an automatic offer" />
         <Field className="sm:col-span-2" label="Description (optional)" value={f.description} onChange={set('description')} maxLength={300} />
-        <Select label="For" value={f.scope} onChange={(e) => setF({ ...f, scope: e.target.value, ...(e.target.value === 'membership' ? { kind: 'discount', firstServiceOnly: false, categories: [] } : {}) })} options={[{ value: 'service', label: 'Legal services (clients)' }, { value: 'membership', label: 'Memberships (advocates)' }]} />
-        <Select label="Type" value={f.kind} onChange={set('kind')} options={f.scope === 'membership' ? [{ value: 'discount', label: 'Discount at checkout' }] : [{ value: 'discount', label: 'Discount at checkout' }, { value: 'cashback', label: 'Cashback to wallet after completion' }]} />
+        <Select label="Type" value={onlyService ? f.kind : 'discount'} onChange={set('kind')} options={onlyService ? [{ value: 'discount', label: 'Discount at checkout' }, { value: 'cashback', label: 'Cashback to wallet after completion' }] : [{ value: 'discount', label: 'Discount at checkout (cashback is Legal Services only)' }]} />
         <Select label="Value is" value={f.valueType} onChange={set('valueType')} options={[{ value: 'percent', label: 'Percent of the fee' }, { value: 'flat', label: 'Fixed amount (₹)' }]} />
         <Field label={f.valueType === 'percent' ? 'Value (%)' : 'Value (₹)'} type="number" min={0.01} max={f.valueType === 'percent' ? 100 : undefined} step="0.01" value={f.value} onChange={set('value')} />
         {f.valueType === 'percent' ? <Field label="Maximum (₹)" type="number" min={0.01} step="0.01" value={f.max} onChange={set('max')} hint="Cap for percent offers. Empty = no cap" /> : null}
@@ -145,23 +228,32 @@ function OfferForm({ open, initial, categories, onClose, onSaved }) {
         <Field label="Total uses" type="number" min={1} value={f.usageLimit} onChange={set('usageLimit')} hint="Empty = unlimited" />
         <Field label="Uses per user" type="number" min={1} value={f.perUserLimit} onChange={set('perUserLimit')} />
       </div>
-      {f.scope === 'service' ? (
-        <div className="flex flex-col gap-2">
-          <p className="text-[13px] font-semibold text-text-2">Categories (none selected = all)</p>
-          <div className="flex flex-wrap gap-2">
-            {categories.map((c) => (
-              <Chip key={c.key} active={f.categories.includes(c.key)} onClick={() => setF({ ...f, categories: f.categories.includes(c.key) ? f.categories.filter((x) => x !== c.key) : [...f.categories, c.key] })}>
-                {c.name}
+      {subSections.map((sec) => {
+        const chosen = f.subcategories[sec.key] ?? []
+        const allSelected = chosen.length === 0
+        return (
+          <div key={sec.key} className="flex flex-col gap-2 rounded-xl border border-hairline p-3 bg-surface/60">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[13px] font-semibold text-text-2">{sec.title}</p>
+              <Chip active={allSelected} onClick={() => clearSub(sec.key)}>
+                All subcategories
               </Chip>
-            ))}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {sec.items.map((item) => (
+                <Chip key={item.id} active={chosen.includes(item.id)} onClick={() => toggleSub(sec.key, item.id)}>
+                  {item.label}
+                </Chip>
+              ))}
+            </div>
           </div>
-        </div>
-      ) : null}
+        )
+      })}
       <div className="flex flex-wrap gap-6">
         <label className="flex items-center gap-2 text-[14px] font-semibold">
           <Toggle checked={f.autoApply} onChange={(v) => setF({ ...f, autoApply: v })} label="Apply automatically" /> Apply automatically
         </label>
-        {f.scope === 'service' ? (
+        {hasService ? (
           <label className="flex items-center gap-2 text-[14px] font-semibold">
             <Toggle checked={f.firstServiceOnly} onChange={(v) => setF({ ...f, firstServiceOnly: v })} label="First paid service only" /> First paid service only
           </label>
@@ -170,7 +262,7 @@ function OfferForm({ open, initial, categories, onClose, onSaved }) {
           <Toggle checked={f.active} onChange={(v) => setF({ ...f, active: v })} label="Active" /> Active
         </label>
       </div>
-      <Note tone="neutral">GST and the advocate's commission are calculated on the fee after the discount, so the advocate shares the discount.</Note>
+      <Note tone="neutral">GST is calculated after the discount. For e-Challan, discounts apply only to legal and platform charges — government challan fines are never discounted.</Note>
     </Modal>
   )
 }
@@ -209,15 +301,43 @@ function Offers() {
   const [page, setPage] = useState(1)
   const { data, meta, error, loading, reload } = useAdminData('/admin/offers?limit=25&page=' + page)
   const cats = useAdminData('/admin/categories')
+  const plans = useAdminData('/admin/plans')
+  const [appMeta, setAppMeta] = useState(null)
+  useEffect(() => {
+    publicApi('/meta').then((j) => setAppMeta(j?.data ?? j)).catch(() => {})
+  }, [])
   const catName = Object.fromEntries((cats.data ?? []).map((c) => [c.key, c.short || c.name]))
+  const planName = Object.fromEntries((plans.data ?? []).map((p) => [p.id, p.name]))
   const [edit, setEdit] = useState(null)
   if (error) return <LoadError error={error} onRetry={reload} />
   if (loading && !data) return <PageLoader />
+  const formatTarget = (o) => {
+    const scopes = o.scopes?.length ? o.scopes : [o.scope === 'multi' ? 'service' : o.scope]
+    const sub = o.subcategories ?? {}
+    return scopes
+      .map((sc) => {
+        const lbl = SCOPE_LABEL[sc] ?? sc
+        if (sc === 'service') {
+          const list = sub.service?.length ? sub.service : o.categories ?? []
+          return list.length ? lbl + ': ' + list.map((k) => catName[k] ?? k).join(', ') : lbl + ' (All)'
+        }
+        if (sc === 'membership') {
+          const list = sub.membership ?? []
+          return list.length ? lbl + ': ' + list.map((id) => planName[id] ?? id).join(', ') : lbl + ' (All)'
+        }
+        if (sc === 'gst' || sc === 'itr') {
+          const list = sub[sc] ?? []
+          return list.length ? lbl + ': ' + list.join(', ') : lbl + ' (All)'
+        }
+        return lbl
+      })
+      .join(' · ')
+  }
   return (
     <>
       {isSuper ? <Button icon={Plus} className="self-start" onClick={() => setEdit('new')}>New offer</Button> : null}
       <Table
-        head={['Offer', 'Code', 'Value', 'For', 'Dates', 'Used', 'Given', 'Status']}
+        head={['Offer', 'Code', 'Value', 'Applies to', 'Dates', 'Used', 'Given', 'Status']}
         empty="No offers yet"
         rowKey={(_r, i) => data[i].id}
         onRow={isSuper ? (_r, i) => setEdit(data[i]) : undefined}
@@ -226,7 +346,7 @@ function Offers() {
             <span key="t" className="font-semibold whitespace-normal max-w-[220px] block">{o.title}</span>,
             o.code ? <span key="c" className="font-mono font-bold">{o.code}</span> : <Pill key="c" tone="blue">Automatic</Pill>,
             o.label,
-            o.scope === 'service' ? (o.categories.length ? o.categories.map((k) => catName[k] ?? k).join(', ') : 'All services') : 'Memberships',
+            <span key="f" className="whitespace-normal max-w-[240px] block text-[12.5px]">{formatTarget(o)}</span>,
             <span key="d" className="text-[12.5px]">{dateShort(new Date(o.startAt).getTime())} – {dateShort(new Date(o.endAt).getTime())}</span>,
             o.usedCount + (o.usageLimit ? ' / ' + o.usageLimit : ''),
             inr(o.totalDiscount + o.totalCashback),
@@ -235,7 +355,16 @@ function Offers() {
         }))}
       />
       <Pager meta={meta} page={page} setPage={setPage} />
-      <OfferForm open={!!edit} initial={edit === 'new' ? null : edit} categories={cats.data ?? []} onClose={() => setEdit(null)} onSaved={() => (setEdit(null), reload())} />
+      <OfferForm
+        open={!!edit}
+        initial={edit === 'new' ? null : edit}
+        categories={cats.data ?? []}
+        plans={plans.data ?? []}
+        gstTypes={appMeta?.gstReturnTypes ?? []}
+        itrTypes={appMeta?.itrConfig?.filingTypes ?? []}
+        onClose={() => setEdit(null)}
+        onSaved={() => (setEdit(null), reload())}
+      />
     </>
   )
 }
@@ -619,6 +748,7 @@ export function GstFilingDetail() {
               <>
                 <BillRow label="Service charge" value={inr(g.fee.fee)} />
                 {(g.fee.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(g.fee.platformFee)} /> : null}
+                {(g.fee.discount ?? 0) > 0 ? <BillRow label={'Offer' + (g.offer?.code ? ' ' + g.offer.code : '')} value={'−' + inr(g.fee.discount)} tone="green" /> : null}
                 <BillRow label={'GST ' + g.fee.gstPercent + '%'} value={inr(g.fee.gst)} />
                 <BillRow label="Total" value={inr(g.fee.total) + (g.paid ? ' · paid' : g.refunded ? ' · refunded' : ' · unpaid')} strong />
               </>

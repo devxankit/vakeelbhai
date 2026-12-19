@@ -24,7 +24,7 @@ import { getWallet, post, txView, walletView } from '../wallet/wallet.service.js
 import { Payment, PayoutAccount, PendingWebhookEvent, WebhookEvent, Withdrawal } from './payment.models.js'
 import { notifyUser } from '../notifications/notifications.js'
 import { toAdmins } from '../../realtime/io.js'
-import { completeRequest, executeGatewayRefund, finalizePaid, markFailed, nextInvoiceNo, paymentView, previewServiceBill, refundPayment, startMembershipCheckout, startServiceCheckout, verifyFromClient } from './payment.service.js'
+import { completeRequest, executeGatewayRefund, finalizePaid, markFailed, nextInvoiceNo, paymentView, previewMembershipBill, previewServiceBill, refundPayment, startMembershipCheckout, startServiceCheckout, verifyFromClient } from './payment.service.js'
 
 const numberParam = z.object({ number: z.string().regex(/^VB-\d{4,9}$/, 'Invalid request number') })
 const payParam = z.object({ pay: z.string().regex(/^PAY-[A-Z0-9]{6,20}$/, 'Invalid payment') })
@@ -192,6 +192,23 @@ export function advocatePaymentRoutes() {
       return doc
     })
     created(res, { id: w.number, amount: toRupees(w.amountPaise), to: w.to, status: w.status })
+  })
+
+  r.get('/membership/checkout', validate({ query: z.object({ planId: z.string().regex(/^[a-f0-9]{24}$/, 'Choose a plan'), code: z.string().trim().max(20).optional() }) }), async (req, res) => {
+    const { plan, bill, gstPercent, offer } = await previewMembershipBill(req.auth, req.valid.query.planId, req.valid.query.code || undefined)
+    ok(res, {
+      planId: String(plan._id),
+      planName: plan.name,
+      bill: {
+        price: toRupees(bill.pricePaise),
+        discount: toRupees(bill.discountPaise),
+        base: toRupees(bill.basePaise),
+        gst: toRupees(bill.gstPaise),
+        total: toRupees(bill.totalPaise),
+        gstPercent,
+      },
+      offer: offer ? { title: offer.title, code: offer.code ?? null, kind: offer.kind, auto: !!offer.autoApply } : null,
+    })
   })
 
   r.post('/membership/checkout', validate({ body: z.object({ planId: z.string().regex(/^[a-f0-9]{24}$/, 'Choose a plan'), code: z.string().trim().max(20).optional() }) }), async (req, res) => {

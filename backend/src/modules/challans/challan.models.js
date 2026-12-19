@@ -63,8 +63,13 @@ const challanOrderSchema = new mongoose.Schema(
       challanPaise: { type: Number, required: true },
       feePaise: { type: Number, required: true },
       platformFeePaise: { type: Number, default: 0 },
+      discountPaise: { type: Number, default: 0 },
       gstPaise: { type: Number, required: true },
       totalPaise: { type: Number, required: true },
+    },
+    offer: {
+      type: new mongoose.Schema({ id: mongoose.Schema.Types.ObjectId, title: String, code: String, kind: String }, { _id: false }),
+      default: undefined,
     },
     rates: { feePerChallanPaise: Number, platformFeePaise: Number, gstBp: Number, payHours: Number },
     payment: { type: mongoose.Schema.Types.ObjectId, ref: 'Payment', default: null },

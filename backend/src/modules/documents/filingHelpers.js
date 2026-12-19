@@ -2,8 +2,10 @@ import mongoose from 'mongoose'
 import { withTransaction } from '../../config/db.js'
 import { removePrivate, savePrivate } from '../../providers/storage/privateFiles.js'
 import { Payment } from '../payments/payment.models.js'
-import { persistOrderAndReconcile } from '../payments/payment.service.js'
-import { conflict, notFound } from '../../utils/errors.js'
+import { closeUnpaid, finalizePaid, persistOrderAndReconcile } from '../payments/payment.service.js'
+import { offerAmounts, pickOffer, reserveOffer } from '../offers/offer.service.js'
+import { filingTotal } from '../pricing/pricing.js'
+import { conflict, notFound, unavailable } from '../../utils/errors.js'
 import { env } from '../../config/env.js'
 
 export const FILING_MAX_DOCS = 15
@@ -61,26 +63,57 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
  * - Reuses an existing valid non-expired open order when amounts match.
  * - Expires stale/elapsed checkouts cleanly.
  */
-export async function startLockedFilingCheckout({ Model, filingId, userId, purpose, filingField, filingNumber, totals, gstBp, provider, createPaymentNumber }) {
+export async function startLockedFilingCheckout({
+  Model,
+  filingId,
+  userId,
+  role = 'client',
+  purpose,
+  category = null,
+  filingField,
+  filingNumber,
+  feePaise,
+  platformFeePaise = 0,
+  gstBp,
+  code,
+  provider,
+  createPaymentNumber,
+}) {
   const now = () => new Date()
+  const cleanCode = code?.trim() ? code.trim().toUpperCase() : null
 
-  // Fast-check for a valid open payment before waiting
-  const findValidOpen = async () =>
-    Payment.findOne({
+  // Fast-check for a valid open payment matching fee, rate, and requested coupon (or active auto-offer)
+  const findValidOpen = async () => {
+    const existing = await Payment.findOne({
       [filingField]: filingId,
       status: 'created',
       orderId: { $ne: null },
       expiresAt: { $gt: now() },
-      'amounts.feePaise': totals.pricePaise,
-      'amounts.platformFeePaise': totals.platformFeePaise ?? 0,
-      'amounts.basePaise': totals.basePaise,
+      'amounts.feePaise': feePaise,
+      'amounts.platformFeePaise': platformFeePaise,
       'rates.gstBp': gstBp,
+      'offer.code': cleanCode ?? null,
     }).sort({ createdAt: -1 })
+    if (!existing) return null
+    if (!cleanCode) {
+      const auto = await pickOffer({
+        code: undefined,
+        userId,
+        role,
+        scope: purpose,
+        category,
+        feePaise: feePaise + platformFeePaise,
+        ignorePaymentIds: [existing._id],
+      })
+      if (String(auto?._id ?? '') !== String(existing.offer?.id ?? '')) return null
+    }
+    return existing
+  }
 
   let locked = false
   for (let attempt = 0; attempt < 25; attempt++) {
     const existing = await findValidOpen()
-    if (existing) return { payment: existing, reused: true }
+    if (existing) return { payment: existing, reused: true, zeroPay: existing.amounts.totalPaise === 0 }
 
     const leaseUntil = new Date(Date.now() + 15000)
     const claimed = await Model.findOneAndUpdate(
@@ -107,35 +140,61 @@ export async function startLockedFilingCheckout({ Model, filingId, userId, purpo
 
   if (!locked) {
     const existing = await findValidOpen()
-    if (existing) return { payment: existing, reused: true }
+    if (existing) return { payment: existing, reused: true, zeroPay: existing.amounts.totalPaise === 0 }
     throw conflict('Checkout is already in progress, please try again', 'CHECKOUT_IN_PROGRESS')
   }
 
   try {
     // Re-check after acquiring lease
     const existing = await findValidOpen()
-    if (existing) return { payment: existing, reused: true }
+    if (existing) return { payment: existing, reused: true, zeroPay: existing.amounts.totalPaise === 0 }
 
-    // Expire elapsed open checkouts, and cancel any mismatched/incomplete ones
-    await Payment.updateMany(
-      { [filingField]: filingId, status: 'created', expiresAt: { $lte: now() } },
-      { $set: { status: 'expired', failureReason: 'Checkout expired' } },
-    )
-    await Payment.updateMany(
-      { [filingField]: filingId, status: 'created' },
-      { $set: { status: 'cancelled', failureReason: 'A new checkout was started' } },
-    )
+    const eligiblePaise = feePaise + platformFeePaise
+    let totals = null
+    let payment = await withTransaction(async (session) => {
+      const open = await Payment.find({ [filingField]: filingId, status: 'created' }).session(session)
+      const ts = now()
+      for (const op of open) {
+        const exp = op.expiresAt && op.expiresAt <= ts
+        await closeUnpaid(session, op, exp ? 'expired' : 'cancelled', exp ? 'Checkout expired' : 'A new checkout was started')
+      }
 
-    let payment = await Payment.create({
-      number: createPaymentNumber(),
-      user: userId,
-      purpose,
-      [filingField]: filingId,
-      amounts: { feePaise: totals.pricePaise, platformFeePaise: totals.platformFeePaise ?? 0, basePaise: totals.basePaise, gstPaise: totals.gstPaise, totalPaise: totals.totalPaise },
-      rates: { gstBp },
-      provider: provider.name,
-      expiresAt: new Date(Date.now() + env.PAYMENT_EXPIRY_MINUTES * 60000),
+      const offer = await pickOffer({ code: cleanCode, userId, role, scope: purpose, category, feePaise: eligiblePaise }, session)
+      const oa = offer ? offerAmounts(offer, eligiblePaise) : { discountPaise: 0 }
+      totals = filingTotal({ feePaise, platformFeePaise, discountPaise: oa.discountPaise, gstBp })
+      if (totals.totalPaise > 0 && !provider) throw unavailable('Online payment is not available yet', 'PAYMENTS_DISABLED')
+
+      const [p] = await Payment.create(
+        [
+          {
+            number: createPaymentNumber(),
+            user: userId,
+            purpose,
+            [filingField]: filingId,
+            amounts: {
+              feePaise: totals.pricePaise,
+              platformFeePaise: totals.platformFeePaise,
+              discountPaise: totals.discountPaise,
+              basePaise: totals.basePaise,
+              gstPaise: totals.gstPaise,
+              totalPaise: totals.totalPaise,
+            },
+            rates: { gstBp },
+            offer: offer ? { id: offer._id, title: offer.title, code: offer.code, kind: offer.kind, cashbackPaise: 0 } : undefined,
+            provider: totals.totalPaise > 0 ? provider.name : 'wallet',
+            expiresAt: new Date(Date.now() + env.PAYMENT_EXPIRY_MINUTES * 60000),
+          },
+        ],
+        { session },
+      )
+      if (offer) await reserveOffer(session, offer, { userId, paymentId: p._id, discountPaise: totals.discountPaise, cashbackPaise: 0 })
+      return p
     })
+
+    if (totals.totalPaise === 0) {
+      await finalizePaid(payment._id, { gatewayPaymentId: null, method: 'free' })
+      return { payment: await Payment.findById(payment._id), reused: false, zeroPay: true }
+    }
 
     try {
       const { orderId } = await provider.createOrder({
@@ -145,10 +204,10 @@ export async function startLockedFilingCheckout({ Model, filingId, userId, purpo
       })
       payment = await persistOrderAndReconcile(payment, orderId, provider)
     } catch (e) {
-      await Payment.updateOne({ _id: payment._id, status: 'created' }, { $set: { status: 'failed', failureReason: 'Gateway order failed' } })
+      await withTransaction((session) => closeUnpaid(session, payment, 'failed', 'Gateway order failed'))
       throw e
     }
-    return { payment, reused: false }
+    return { payment, reused: false, zeroPay: false }
   } finally {
     await Model.updateOne({ _id: filingId }, { $set: { checkoutLockUntil: null } })
   }

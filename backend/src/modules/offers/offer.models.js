@@ -1,12 +1,18 @@
 import mongoose from 'mongoose'
 
+export const OFFER_SCOPES = ['service', 'membership', 'challan', 'gst', 'itr']
+export const CLIENT_OFFER_SCOPES = ['service', 'challan', 'gst', 'itr']
+export const ADVOCATE_OFFER_SCOPES = ['membership', 'challan', 'itr']
+
 /**
  * Offers (SCOPE-OF-WORK 8): created by the admin.
- *   kind      discount (taken off the fee at checkout) | cashback (credited to the client's
- *             wallet when the service is completed)
- *   value     percent (basis points) or flat (paise), capped by maxPaise
- *   scope     service (client fees) | membership (advocate plans)
- *   code      coupon code the user types, or autoApply (best automatic offer is applied)
+ *   kind          discount (taken off the eligible fee at checkout) | cashback (service only:
+ *                 credited to the client's wallet when the service is completed)
+ *   value         percent (basis points) or flat (paise), capped by maxPaise
+ *   scopes        one or more main categories: service | membership | challan | gst | itr
+ *                 (`scope` kept for backward compatibility: single scope or 'multi')
+ *   subcategories optional per-scope subcategory lists (empty array = all subcategories)
+ *   code          coupon code the user types, or autoApply (best automatic offer is applied)
  * Earnings and GST are calculated on the discounted amount (the pricing engine does this).
  */
 const offerSchema = new mongoose.Schema(
@@ -21,9 +27,18 @@ const offerSchema = new mongoose.Schema(
     value: { type: Number, required: true, min: 1 },
     maxPaise: { type: Number, default: null, min: 1 },
     minOrderPaise: { type: Number, default: 0, min: 0 },
-    scope: { type: String, enum: ['service', 'membership'], default: 'service' },
-    /** Category keys (service offers). Empty = every category. */
+    scope: { type: String, enum: [...OFFER_SCOPES, 'multi'], default: 'service' },
+    /** Multi-scope targets: one or more of service, membership, challan, gst, itr. */
+    scopes: { type: [{ type: String, enum: OFFER_SCOPES }], default: [] },
+    /** Legacy/alias category keys (service offers). Empty = every category. */
     categories: { type: [String], default: [] },
+    /** Per-scope subcategory targets (empty = all subcategories for that scope). */
+    subcategories: {
+      service: { type: [String], default: [] },
+      membership: { type: [String], default: [] },
+      gst: { type: [String], default: [] },
+      itr: { type: [String], default: [] },
+    },
     /** Only on the client's first paid service. */
     firstServiceOnly: { type: Boolean, default: false },
     startAt: { type: Date, required: true },
@@ -38,6 +53,7 @@ const offerSchema = new mongoose.Schema(
 )
 offerSchema.index({ code: 1 }, { unique: true, partialFilterExpression: { code: { $type: 'string' } } })
 offerSchema.index({ active: 1, scope: 1, startAt: 1, endAt: 1 })
+offerSchema.index({ active: 1, scopes: 1, startAt: 1, endAt: 1 })
 export const Offer = mongoose.model('Offer', offerSchema)
 
 /**

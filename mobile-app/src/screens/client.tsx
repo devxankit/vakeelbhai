@@ -1536,12 +1536,57 @@ export function AdvocateProfile({ navigation, route }: P) {
 
 /* ---------- offers, wallet, refer ---------- */
 
-type LiveOffer = { id: string; title: string; description: string; code: string | null; label: string; categories: string[]; minOrder: number; firstServiceOnly: boolean; endAt: string; used: boolean };
+type LiveOffer = {
+  id: string;
+  title: string;
+  description: string;
+  code: string | null;
+  label: string;
+  scope?: string;
+  scopes?: string[];
+  categories: string[];
+  subcategories?: { service?: string[]; membership?: string[]; gst?: string[]; itr?: string[] };
+  minOrder: number;
+  firstServiceOnly: boolean;
+  endAt: string;
+  used: boolean;
+};
+
+const OFFER_SCOPE_LBL: Record<string, string> = {
+  service: 'Legal Services',
+  membership: 'Memberships',
+  challan: 'e-Challan',
+  gst: 'GST Filing',
+  itr: 'ITR Filing',
+};
+
+function mobileOfferScopeText(o: LiveOffer, meta: any) {
+  const scopes = o.scopes?.length ? o.scopes : [o.scope && o.scope !== 'multi' ? o.scope : 'service'];
+  const sub = o.subcategories ?? {};
+  return scopes
+    .map(sc => {
+      const lbl = OFFER_SCOPE_LBL[sc] ?? sc;
+      if (sc === 'service') {
+        const list = sub.service?.length ? sub.service : o.categories ?? [];
+        return list.length ? lbl + ' (' + list.map(k => categoryOf(k, meta).short).join(', ') + ')' : tr('All legal services');
+      }
+      if (sc === 'membership') {
+        const list = sub.membership ?? [];
+        return list.length ? lbl + ' (' + list.map(id => meta?.plans?.find((p: any) => p.id === id)?.name ?? id).join(', ') + ')' : tr('All membership plans');
+      }
+      if (sc === 'gst' || sc === 'itr') {
+        const list = sub[sc] ?? [];
+        return list.length ? lbl + ' (' + list.join(', ') + ')' : lbl;
+      }
+      return lbl;
+    })
+    .join(' · ');
+}
 
 export function Offers({ navigation }: P) {
-  const { meta } = useApp();
+  const { meta, user } = useApp();
   useLang();
-  const list = useApi<LiveOffer[]>('/client/offers');
+  const list = useApi<LiveOffer[]>(user?.role === 'advocate' ? '/advocate/offers' : '/client/offers');
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Offers" onBack={() => navigation.goBack()} />
@@ -1559,7 +1604,7 @@ export function Offers({ navigation }: P) {
           ListEmptyComponent={<EmptyState icon={Tag} title="No offers right now" sub="New offers appear here when Vakeelbhai runs them." />}
           ListFooterComponent={
             <T size={12} color={colors.muted} center style={{ marginTop: 4 }}>
-              Discounts apply to the advocate's fee. GST is calculated after the discount.
+              Discounts apply to eligible service and platform charges (never government e-Challan fines). GST is calculated after the discount.
             </T>
           }
           renderItem={({ item: o }) => (
@@ -1579,7 +1624,7 @@ export function Offers({ navigation }: P) {
                   </T>
                 ) : null}
                 <T size={12} color={colors.muted} raw>
-                  {(o.categories.length ? o.categories.map(k => categoryOf(k, meta).short).join(', ') : tr('All legal services')) + (o.minOrder ? ' · ' + tr('fee from {x}', { x: inr(o.minOrder) }) : '') + (o.firstServiceOnly ? ' · ' + tr('first paid service only') : '') + ' · ' + tr('till {d}', { d: dateShort(ts(o.endAt)) })}
+                  {mobileOfferScopeText(o, meta) + (o.minOrder ? ' · ' + tr('fee from {x}', { x: inr(o.minOrder) }) : '') + (o.firstServiceOnly ? ' · ' + tr('first paid service only') : '') + ' · ' + tr('till {d}', { d: dateShort(ts(o.endAt)) })}
                 </T>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                   {o.code ? (

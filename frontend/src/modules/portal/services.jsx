@@ -8,7 +8,7 @@ import { useLive } from '@/lib/live'
 import { useGatewayPay } from '@/lib/pay'
 import { inr } from '@/lib/money'
 import { ago, dateShort, time } from '@/lib/format'
-import { PageHead } from './common'
+import { CouponBox, PageHead } from './common'
 
 /**
  * Explore, e-Challan and help desk on the website. SAME FLOW AS THE APP
@@ -242,24 +242,64 @@ export function Challan({ meta, apiBase = '/client', base = '/app/challan' }) {
   const challans = useApi(v && tab === 'pending' ? apiBase + '/vehicles/' + v.id + '/challans' : null)
   const orders = usePagedApi(tab === 'orders' ? apiBase + '/challans/orders' : null, 25)
   const [sel, setSel] = useState([])
+  const [typed, setTyped] = useState('')
+  const [code, setCode] = useState('')
+  const [codeError, setCodeError] = useState('')
+  const [preview, setPreview] = useState(null)
+  const [previewBusy, setPreviewBusy] = useState(false)
   const [busy, setBusy] = useState(false)
   const [removing, setRemoving] = useState(false)
   const [removingBusy, setRemovingBusy] = useState(false)
   useLive('user', { 'challan:update': () => (challans.reload(), orders.reload()) })
-  useEffect(() => setSel([]), [v?.id])
+  useEffect(() => {
+    setSel([])
+    setPreview(null)
+  }, [v?.id])
 
-  if (vehicles.error) return <Failed error={vehicles.error} onRetry={vehicles.reload} />
-  if (vehicles.loading && !vehicles.data) return <PageLoader />
   const cfg = meta.challan ?? {}
   const due = (challans.data?.challans ?? []).filter((c) => c.state === 'due')
   const chosen = due.filter((c) => sel.includes(c.id))
-  const bill = challanPreview(chosen, cfg.fee, cfg.platformFee, meta.rates.gst)
+  const chosenKey = chosen.map((c) => c.id).join(',')
+
+  useEffect(() => {
+    setCodeError('')
+  }, [v?.id, chosenKey])
+
+  useEffect(() => {
+    if (!v?.id || !chosenKey || cfg.fee == null) {
+      setPreview(null)
+      return
+    }
+    let live = true
+    setPreviewBusy(true)
+    userApi(apiBase + '/challans/checkout?vehicleId=' + v.id + '&challans=' + encodeURIComponent(chosenKey) + (code ? '&code=' + encodeURIComponent(code) : ''))
+      .then((j) => {
+        if (!live) return
+        setPreview(j.data)
+      })
+      .catch((e) => {
+        if (!live) return
+        if (code) {
+          setCodeError(errText(e))
+          setCode('')
+        }
+      })
+      .finally(() => live && setPreviewBusy(false))
+    return () => {
+      live = false
+    }
+  }, [apiBase, v?.id, chosenKey, cfg.fee, code])
+
+  if (vehicles.error) return <Failed error={vehicles.error} onRetry={vehicles.reload} />
+  if (vehicles.loading && !vehicles.data) return <PageLoader />
+  const fallbackBill = challanPreview(chosen, cfg.fee, cfg.platformFee, meta.rates.gst)
+  const bill = preview?.bill ?? { ...fallbackBill, fee: fallbackBill.charge, platformFee: fallbackBill.platform, discount: 0 }
   const hours = cfg.payWithinHours ?? 24
 
   const checkout = async () => {
     setBusy(true)
     try {
-      const co = (await userApi(apiBase + '/challans/checkout', { method: 'POST', body: { vehicleId: v.id, challans: chosen.map((c) => c.id) } })).data
+      const co = (await userApi(apiBase + '/challans/checkout', { method: 'POST', body: { vehicleId: v.id, challans: chosen.map((c) => c.id), ...(code ? { code } : {}) } })).data
       await pay(co, { description: 'e-Challan ' + co.order.id })
       nav(base + '/orders/' + co.order.id)
     } catch (e) {
@@ -388,9 +428,25 @@ export function Challan({ meta, apiBase = '/client', base = '/app/challan' }) {
                     {chosen.length ? (
                       <div className="flex flex-col gap-1.5">
                         <BillRow label={'Challans (' + chosen.length + ')'} value={inr(bill.challans)} />
-                        <BillRow label="Legal charges" value={cfg.fee == null ? '—' : inr(bill.charge)} />
-                        {bill.platform > 0 ? <BillRow label="Platform charges" value={inr(bill.platform)} /> : null}
+                        <BillRow label="Legal charges" value={cfg.fee == null ? '—' : inr(bill.fee ?? bill.charge)} />
+                        {(bill.platformFee ?? bill.platform ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(bill.platformFee ?? bill.platform)} /> : null}
+                        {(bill.discount ?? 0) > 0 ? <BillRow label={'Offer' + (preview?.offer?.code ? ' ' + preview.offer.code : '')} value={'−' + inr(bill.discount)} tone="green" /> : null}
                         <BillRow label={'GST on charge (' + r2(meta.rates.gst * 100) + '%)'} value={cfg.fee == null ? '—' : inr(bill.gst)} />
+                        {cfg.fee != null ? (
+                          <div className="pt-1.5 mt-1 border-t border-line-soft">
+                            <CouponBox
+                              typed={typed}
+                              setTyped={(v) => (setTyped(v), setCodeError(''))}
+                              code={code}
+                              loading={previewBusy}
+                              onApply={(c) => (setCodeError(''), setCode(c))}
+                              onRemove={() => (setCode(''), setTyped(''), setCodeError(''))}
+                              error={codeError}
+                              offer={preview?.offer}
+                              offersPath={apiBase === '/advocate' ? '/advocate/offers' : '/app/offers'}
+                            />
+                          </div>
+                        ) : null}
                       </div>
                     ) : null}
                     <div className="flex items-center gap-4">
@@ -529,6 +585,7 @@ export function ChallanOrder({ apiBase = '/client', base = '/app/challan', helpB
         <span className="h-px bg-line my-1" />
         <BillRow label="Legal charges" value={inr(o.amounts.fee)} />
         {(o.amounts.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(o.amounts.platformFee)} /> : null}
+        {(o.amounts.discount ?? 0) > 0 ? <BillRow label={'Offer' + (o.offer?.code ? ' ' + o.offer.code : '')} value={'−' + inr(o.amounts.discount)} tone="green" /> : null}
         <BillRow label={'GST on charge (' + o.amounts.gstPercent + '%)'} value={inr(o.amounts.gst)} />
         <BillRow label="Total paid" value={inr(o.amounts.total)} strong />
       </Card>

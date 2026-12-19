@@ -4,7 +4,7 @@ import { toast, confirm, choose } from '../components/feedback';
 import { Camera, Car, CircleCheck, Clock, MessageCircle, Plus, Receipt, Search, Trash2, Upload, Image as ImageIcon } from 'lucide-react-native';
 import T from '../components/T';
 import { AppBar, BillRow, Body, BottomBar, Button, Card, CheckBox, Chip, Divider, EmptyState, Field, Note, Pill, Tap, Timeline } from '../components/ui';
-import { LoadError, Loading, SecureImage, usePay } from '../components/data';
+import { CouponBox, CouponPreviewOffer, LoadError, Loading, SecureImage, usePay } from '../components/data';
 import { colors, font } from '../theme';
 import { plateOk } from '../data/catalog';
 import { DocChecklistItem, useApp } from '../store/AppStore';
@@ -29,7 +29,8 @@ type Order = {
   id: string;
   vehicle: { plate: string; number: string; type: string };
   items: { id: string; offence: string; amount: number; date: string; place: string; court: boolean }[];
-  amounts: { challans: number; fee: number; platformFee?: number; gst: number; total: number; gstPercent: number };
+  amounts: { challans: number; fee: number; platformFee?: number; discount?: number; gst: number; total: number; gstPercent: number };
+  offer?: { title: string; code: string | null; kind: string } | null;
   status: 'processing' | 'completed' | 'refunded' | 'awaiting_payment' | 'cancelled';
   payWithinHours: number;
   paidAt: string | null;
@@ -112,6 +113,14 @@ export function Challan({ navigation }: P) {
     setOrderItems(prev => (orderPage === 1 ? orders.data! : [...prev, ...orders.data!.filter(x => !prev.some(p => p.id === x.id))]));
   }, [orders.data, orderPage]);
   const [sel, setSel] = useState<string[]>([]);
+  const [typed, setTyped] = useState('');
+  const [code, setCode] = useState('');
+  const [codeError, setCodeError] = useState('');
+  const [preview, setPreview] = useState<{
+    bill: { challans: number; fee: number; platformFee: number; discount: number; gst: number; total: number };
+    offer: CouponPreviewOffer;
+  } | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
   const [paying, setPaying] = useState(false);
   const { pay, sheet } = usePay();
   useLive({
@@ -125,7 +134,10 @@ export function Challan({ navigation }: P) {
       challans.reload();
     },
   });
-  useEffect(() => setSel([]), [v?.id]);
+  useEffect(() => {
+    setSel([]);
+    setPreview(null);
+  }, [v?.id]);
   useEffect(() => {
     if (!adding || !list.length) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -140,18 +152,47 @@ export function Challan({ navigation }: P) {
   const gstRate = meta?.rates.gst ?? 0.18;
   const due = (challans.data?.challans ?? []).filter(c => c.state === 'due');
   const chosen = due.filter(c => sel.includes(c.id));
+  const chosenKey = chosen.map(c => c.id).join(',');
+  useEffect(() => {
+    setCodeError('');
+  }, [v?.id, chosenKey]);
+  useEffect(() => {
+    if (!v?.id || !chosenKey || cfg?.fee == null) {
+      setPreview(null);
+      return;
+    }
+    let live = true;
+    setPreviewBusy(true);
+    api(
+      apiBase + '/challans/checkout?vehicleId=' + v.id + '&challans=' + encodeURIComponent(chosenKey) + (code ? '&code=' + encodeURIComponent(code) : ''),
+    )
+      .then((j: any) => live && setPreview(j.data))
+      .catch((e: any) => {
+        if (!live) return;
+        if (code) {
+          setCodeError(errText(e));
+          setCode('');
+        }
+      })
+      .finally(() => live && setPreviewBusy(false));
+    return () => {
+      live = false;
+    };
+  }, [apiBase, v?.id, chosenKey, cfg?.fee, code]);
+
   // Preview only: the server prices the checkout itself (same formula).
   const sum = r2(chosen.reduce((a, c) => a + c.amount, 0));
   const charge = r2((cfg?.fee ?? 0) * chosen.length);
   const platformFee = r2(cfg?.platformFee ?? 0);
-  const gst = r2((charge + platformFee) * gstRate);
-  const total = r2(sum + charge + platformFee + gst);
+  const fallbackGst = r2((charge + platformFee) * gstRate);
+  const fallbackTotal = r2(sum + charge + platformFee + fallbackGst);
+  const bill = preview?.bill ?? { challans: sum, fee: charge, platformFee, discount: 0, gst: fallbackGst, total: fallbackTotal };
 
   const checkout = async () => {
     if (!v) return;
     setPaying(true);
     try {
-      const co = (await api(apiBase + '/challans/checkout', { method: 'POST', body: { vehicleId: v.id, challans: chosen.map(c => c.id) } })).data;
+      const co = (await api(apiBase + '/challans/checkout', { method: 'POST', body: { vehicleId: v.id, challans: chosen.map(c => c.id), ...(code ? { code } : {}) } })).data;
       await pay(co);
       setSel([]);
       navigation.navigate('ChallanReceipt', { id: co.order.id });
@@ -335,16 +376,42 @@ export function Challan({ navigation }: P) {
         <BottomBar>
           {chosen.length ? (
             <View style={{ gap: 4 }}>
-              <BillRow label={tr('Challans') + ' (' + chosen.length + ')'} value={inr(sum)} raw />
-              <BillRow label="Legal charges" value={cfg?.fee == null ? '—' : inr(charge)} />
-              {platformFee > 0 ? <BillRow label="Platform charges" value={inr(platformFee)} /> : null}
-              <BillRow label={tr('GST on charge') + ' (' + r2(gstRate * 100) + '%)'} value={cfg?.fee == null ? '—' : inr(gst)} raw />
+              <BillRow label={tr('Challans') + ' (' + chosen.length + ')'} value={inr(bill.challans)} raw />
+              <BillRow label="Legal charges" value={cfg?.fee == null ? '—' : inr(bill.fee)} />
+              {bill.platformFee > 0 ? <BillRow label="Platform charges" value={inr(bill.platformFee)} /> : null}
+              {bill.discount > 0 ? <BillRow label={tr('Offer') + (preview?.offer?.code ? ' ' + preview.offer.code : '')} value={'−' + inr(bill.discount)} color={colors.green} raw /> : null}
+              <BillRow label={tr('GST on charge') + ' (' + r2(gstRate * 100) + '%)'} value={cfg?.fee == null ? '—' : inr(bill.gst)} raw />
+              {cfg?.fee != null ? (
+                <View style={{ paddingTop: 6 }}>
+                  <CouponBox
+                    typed={typed}
+                    setTyped={t => {
+                      setTyped(t);
+                      setCodeError('');
+                    }}
+                    code={code}
+                    loading={previewBusy}
+                    onApply={c => {
+                      setCodeError('');
+                      setCode(c);
+                    }}
+                    onRemove={() => {
+                      setCode('');
+                      setTyped('');
+                      setCodeError('');
+                    }}
+                    error={codeError}
+                    offer={preview?.offer}
+                    onSeeOffers={() => navigation.navigate('Offers')}
+                  />
+                </View>
+              ) : null}
             </View>
           ) : null}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             <View>
               <T w="extrabold" size={19} raw>
-                {cfg?.fee == null ? '—' : inr(total)}
+                {cfg?.fee == null ? '—' : inr(bill.total)}
               </T>
               <T size={11.5} w="medium" color={colors.muted} raw>
                 {tr('{a} of {b} selected', { a: chosen.length, b: due.length })}
@@ -447,6 +514,7 @@ export function ChallanReceipt({ navigation, route }: P) {
           <Divider />
           <BillRow label="Legal charges" value={inr(o.amounts.fee)} />
           {(o.amounts.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(o.amounts.platformFee ?? 0)} /> : null}
+          {(o.amounts.discount ?? 0) > 0 ? <BillRow label={tr('Offer') + (o.offer?.code ? ' ' + o.offer.code : '')} value={'−' + inr(o.amounts.discount ?? 0)} color={colors.green} raw /> : null}
           <BillRow label={tr('GST on charge') + ' (' + o.amounts.gstPercent + '%)'} value={inr(o.amounts.gst)} raw />
           <BillRow label="Total paid" value={inr(o.amounts.total)} strong />
         </Card>
@@ -488,7 +556,8 @@ type Gst = {
   status: 'draft' | 'requested' | 'in_review' | 'documents_needed' | 'filed' | 'closed';
   feeWaived?: boolean;
   refunded?: boolean;
-  fee: { fee: number; platformFee?: number; gst: number; total: number; gstPercent: number } | null;
+  fee: { fee: number; platformFee?: number; discount?: number; gst: number; total: number; gstPercent: number } | null;
+  offer?: { title: string; code: string | null; kind: string } | null;
   paid: boolean;
   paidAt: string | null;
   filedRef: string | null;
@@ -777,7 +846,38 @@ export function GstDetail({ navigation, route }: P) {
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [typed, setTyped] = useState('');
+  const [code, setCode] = useState('');
+  const [codeError, setCodeError] = useState('');
+  const [preview, setPreview] = useState<{
+    bill: { fee: number; platformFee: number; discount: number; gst: number; total: number; gstPercent: number };
+    offer: CouponPreviewOffer;
+  } | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
   useLive({ 'gst:update': p => p.number === id && reload(), reconnect: reload });
+  const canPreviewFee = !!(g && g.fee && g.fee.total > 0 && !g.paid && g.status !== 'closed' && g.status !== 'draft' && ((g.missingRequiredDocs?.length ?? 0) === 0 || !!g.docOverride));
+  const feeTotalKey = g?.fee?.total ?? null;
+  useEffect(() => {
+    if (!canPreviewFee) {
+      setPreview(null);
+      return;
+    }
+    let live = true;
+    setPreviewBusy(true);
+    api('/client/gst-filings/' + id + '/checkout' + (code ? '?code=' + encodeURIComponent(code) : ''))
+      .then((j: any) => live && setPreview(j.data))
+      .catch((e: any) => {
+        if (!live) return;
+        if (code) {
+          setCodeError(errText(e));
+          setCode('');
+        }
+      })
+      .finally(() => live && setPreviewBusy(false));
+    return () => {
+      live = false;
+    };
+  }, [id, canPreviewFee, feeTotalKey, code]);
   if (error) return <GstShell navigation={navigation}><LoadError error={error} onRetry={reload} /></GstShell>;
   if (!g) return <GstShell navigation={navigation}><Loading /></GstShell>;
   const maxDocs = meta?.documentMaxCount ?? 15;
@@ -824,7 +924,7 @@ export function GstDetail({ navigation, route }: P) {
   const payFee = async () => {
     setPaying(true);
     try {
-      const co = (await api('/client/gst-filings/' + id + '/checkout', { method: 'POST' })).data;
+      const co = (await api('/client/gst-filings/' + id + '/checkout', { method: 'POST', body: code ? { code } : {} })).data;
       await pay(co);
       toast.success(tr('Paid'), tr('Our team starts the filing.'));
       reload();
@@ -842,6 +942,8 @@ export function GstDetail({ navigation, route }: P) {
   const missingCount = g.missingRequiredDocs?.length ?? 0;
   const docsBlocked = missingCount > 0 && !g.docOverride;
   const canDeleteDocs = !g.paid && !['filed', 'closed'].includes(g.status);
+  const activeBill = preview?.bill ?? g.fee;
+  const activeOffer = preview?.offer ?? null;
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title={g.id + ' · ' + g.returnType} sub={(g.gstin || g.businessName) + (g.period ? ' · ' + g.period : '')} onBack={() => navigation.goBack()} right={<Pill label={(GST_PILL[g.status] ?? { label: g.status, tone: 'neutral' as const }).label} tone={(GST_PILL[g.status] ?? { label: g.status, tone: 'neutral' as const }).tone} />} />
@@ -865,12 +967,38 @@ export function GstDetail({ navigation, route }: P) {
             <T w="bold" size={15}>
               Service fee
             </T>
-            <BillRow label="GST filing fee" value={inr(g.fee.fee)} />
-            {(g.fee.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(g.fee.platformFee ?? 0)} /> : null}
-            <BillRow label={tr('GST') + ' ' + g.fee.gstPercent + '%'} value={inr(g.fee.gst)} raw />
+            <BillRow label="GST filing fee" value={inr(activeBill!.fee)} />
+            {(activeBill!.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(activeBill!.platformFee ?? 0)} /> : null}
+            {(preview?.bill?.discount ?? 0) > 0 ? <BillRow label={tr('Offer') + (activeOffer?.code ? ' ' + activeOffer.code : '')} value={'−' + inr(preview!.bill.discount)} color={colors.green} raw /> : null}
+            <BillRow label={tr('GST') + ' ' + activeBill!.gstPercent + '%'} value={inr(activeBill!.gst)} raw />
             <Divider />
-            <BillRow label="To pay" value={inr(g.fee.total)} strong />
-            <Button title={tr('Pay') + ' ' + inr(g.fee.total)} loading={paying} disabled={docsBlocked} onPress={payFee} />
+            <BillRow label="To pay" value={inr(activeBill!.total)} strong />
+            {!docsBlocked ? (
+              <View style={{ paddingTop: 4 }}>
+                <CouponBox
+                  typed={typed}
+                  setTyped={t => {
+                    setTyped(t);
+                    setCodeError('');
+                  }}
+                  code={code}
+                  loading={previewBusy}
+                  onApply={c => {
+                    setCodeError('');
+                    setCode(c);
+                  }}
+                  onRemove={() => {
+                    setCode('');
+                    setTyped('');
+                    setCodeError('');
+                  }}
+                  error={codeError}
+                  offer={activeOffer}
+                  onSeeOffers={() => navigation.navigate('Offers')}
+                />
+              </View>
+            ) : null}
+            <Button title={activeBill!.total === 0 ? 'Complete free with coupon' : tr('Pay') + ' ' + inr(activeBill!.total)} loading={paying} disabled={docsBlocked} onPress={payFee} />
             {docsBlocked ? <T size={12} color={colors.red}>Upload required documents before paying.</T> : null}
             {g.docOverride && missingCount > 0 ? <T size={12} color={colors.muted} raw>{'Document requirement overridden by team (' + g.docOverride.reason + ').'}</T> : null}
           </Card>
@@ -884,7 +1012,7 @@ export function GstDetail({ navigation, route }: P) {
           <Timeline
             steps={[
               { title: isDraft ? tr('Draft') : tr('Requested'), sub: dateShort(ts(g.createdAt)), state: isDraft ? 'now' : 'done' },
-              { title: tr('Team review and fee'), sub: g.feeWaived ? 'Fee waived (₹0)' : g.fee ? inr(g.fee.total) + ' · ' + tr(g.paid ? 'paid' : g.refunded ? 'refunded' : 'to pay') : tr('Awaiting quotation'), state: isDraft ? 'todo' : g.fee || g.status === 'in_review' || filed ? 'done' : closed ? 'todo' : 'now' },
+              { title: tr('Team review and fee'), sub: g.feeWaived ? 'Fee waived (₹0)' : g.fee ? inr(g.fee.total) + ' · ' + tr(g.paid ? 'paid' : g.refunded ? 'refunded' : 'to pay') + ((g.fee.discount ?? 0) > 0 ? ' (' + inr(g.fee.discount!) + ' off' + (g.offer?.code ? ' · ' + g.offer.code : '') + ')' : '') : tr('Awaiting quotation'), state: isDraft ? 'todo' : g.fee || g.status === 'in_review' || filed ? 'done' : closed ? 'todo' : 'now' },
               { title: tr('Documents'), sub: tr('{n} added', { n: g.docs.length }), state: isDraft ? 'todo' : g.status === 'documents_needed' ? 'now' : filed || g.paid || reviewed ? 'done' : 'todo' },
               { title: closed && !g.filedRef ? tr('Closed') : tr('Filed'), sub: g.filedRef ? 'ARN ' + g.filedRef : closed ? tr(g.refunded ? 'Fee refunded' : 'Closed without filing') : undefined, state: filed || closed ? 'done' : g.paid || g.feeWaived ? 'now' : 'todo' },
             ]}

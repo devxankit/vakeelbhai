@@ -36,11 +36,13 @@ export async function previewServiceBill(r, clientId, { useWallet, code }, sessi
   if (r.status !== 'quoted' || !r.quote) throw conflict('There is no quote to pay', 'NOTHING_TO_PAY')
   if (r.quote.validTill < new Date()) throw conflict('This quote has expired. Ask your advocate for a new one in the chat.', 'QUOTE_EXPIRED')
   const [settings, category, wallet] = await Promise.all([getSettings(), Category.findOne({ key: r.category }).lean(), getWallet(clientId, 'client', session)])
-  // Money already reserved by this client's own open checkout for the same request is available again.
-  const reserved = session ? 0 : await openWalletFor(r._id, clientId)
+  // Money and single-use coupons reserved by this client's own open checkout for the same request are available again.
+  const open = session ? [] : await Payment.find({ request: r._id, user: clientId, status: 'created' }).select('_id amounts.walletPaise').lean()
+  const reserved = open.reduce((a, p) => a + (p.amounts.walletPaise ?? 0), 0)
+  const ignorePaymentIds = open.map((p) => p._id)
   const available = wallet.balancePaise + reserved
   const rates = ratesFor(category, settings)
-  const offer = await pickOffer({ code, userId: clientId, scope: 'service', category: r.category, feePaise: r.quote.feePaise }, session)
+  const offer = await pickOffer({ code, userId: clientId, role: 'client', scope: 'service', category: r.category, feePaise: r.quote.feePaise, ignorePaymentIds }, session)
   const oa = offer ? offerAmounts(offer, r.quote.feePaise) : { discountPaise: 0, cashbackPaise: 0 }
   const bill = clientBill({ feePaise: r.quote.feePaise, discountPaise: oa.discountPaise, gstOnService: category?.gstOnService ?? true, gstBp: rates.gstBp, walletAvailablePaise: available, useWallet, walletMaxUseBp: settings.walletMaxUseBp })
   return { bill, rates, payout: advocatePayout(bill.basePaise, rates), walletBalancePaise: available, gstOnService: category?.gstOnService ?? true, offer, cashbackPaise: oa.cashbackPaise }
@@ -69,7 +71,7 @@ export async function cancelOpenForItr(session, itrFilingId, why) {
   await cancelOpen(session, { itrFiling: itrFilingId }, why)
 }
 
-async function closeUnpaid(session, p, status, reason) {
+export async function closeUnpaid(session, p, status, reason) {
   const u = await Payment.updateOne({ _id: p._id, status: 'created' }, { $set: { status, failureReason: reason } }, { session })
   if (!u.modifiedCount) return false
   if (p.offer?.id) await releaseOffer(session, p._id)
@@ -173,6 +175,18 @@ export async function startServiceCheckout(r, client, { useWallet, code }) {
   return { payment, gateway: { ...provider.publicConfig(), orderId: payment.orderId, amountPaise: bill.totalPaise, currency: 'INR' } }
 }
 
+/** Preview membership bill + optional coupon for an advocate before opening gateway checkout. */
+export async function previewMembershipBill(advocate, planId, code) {
+  const plan = await MembershipPlan.findOne({ _id: planId, active: true }).lean()
+  if (!plan) throw notFound('Plan')
+  if (plan.pricePaise == null) throw conflict('This plan has no price yet', 'NO_PRICE')
+  const [settings, openIds] = await Promise.all([getSettings(), Payment.find({ user: advocate.id, purpose: 'membership', status: 'created' }).distinct('_id')])
+  const offer = await pickOffer({ code, userId: advocate.id, role: 'advocate', scope: 'membership', category: String(plan._id), feePaise: plan.pricePaise, ignorePaymentIds: openIds })
+  const oa = offer ? offerAmounts(offer, plan.pricePaise) : { discountPaise: 0 }
+  const bill = membershipTotal(plan.pricePaise, settings.gstBp, oa.discountPaise)
+  return { plan, bill, gstPercent: settings.gstBp / 100, offer }
+}
+
 /** Advocate membership checkout (SOW 4.4: membership becomes active only after approval AND payment). */
 export async function startMembershipCheckout(advocate, planId, code) {
   const profile = await AdvocateProfile.findOne({ user: advocate.id }).lean()
@@ -188,7 +202,7 @@ export async function startMembershipCheckout(advocate, planId, code) {
   let payment = await withTransaction(async (session) => {
     // Cancel any open checkout FIRST so any previously reserved coupon is released cleanly.
     await cancelOpen(session, { user: advocate.id, purpose: 'membership' }, 'A new checkout was started')
-    const offer = await pickOffer({ code, userId: advocate.id, scope: 'membership', feePaise: plan.pricePaise }, session)
+    const offer = await pickOffer({ code, userId: advocate.id, role: 'advocate', scope: 'membership', category: String(plan._id), feePaise: plan.pricePaise }, session)
     const oa = offer ? offerAmounts(offer, plan.pricePaise) : { discountPaise: 0 }
     totalBill = membershipTotal(plan.pricePaise, settings.gstBp, oa.discountPaise)
     if (totalBill.totalPaise > 0 && !providerCandidate) throw unavailable('Online payment is not available yet', 'PAYMENTS_DISABLED')
@@ -231,13 +245,30 @@ export async function startMembershipCheckout(advocate, planId, code) {
   return { payment, gateway: { ...providerCandidate.publicConfig(), orderId: payment.orderId, amountPaise: totalBill.totalPaise, currency: 'INR' } }
 }
 
+/** Preview e-Challan bill with eligible legal+platform fee coupon (never discounts govt challan principal). */
+export async function previewChallanBill(client, { vehicleId, challanNos, code }) {
+  const [settings, vehicle] = await Promise.all([getSettings(), Vehicle.findOne({ _id: vehicleId, user: client.id, removedAt: null }).lean()])
+  if (!vehicle) throw notFound('Vehicle')
+  if (settings.challanFeePaise == null) throw unavailable('e-Challan payments open soon', 'CHALLAN_CLOSED')
+  const live = await challanProvider().lookup({ plate: vehicle.plate, type: vehicle.type })
+  const wanted = [...new Set(challanNos)]
+  const items = wanted.map((no) => live.find((c) => c.challanNo === no))
+  if (items.some((x) => !x)) throw conflict('One of these challans is no longer due. Refresh and try again.', 'CHALLAN_CHANGED')
+  const [platformFeePaise, openIds] = [settings.challanPlatformFeePaise ?? 0, await Payment.find({ user: client.id, purpose: 'challan', status: 'created' }).distinct('_id')]
+  const eligiblePaise = items.length * settings.challanFeePaise + platformFeePaise
+  const offer = await pickOffer({ code, userId: client.id, role: client.role || 'client', scope: 'challan', feePaise: eligiblePaise, ignorePaymentIds: openIds })
+  const oa = offer ? offerAmounts(offer, eligiblePaise) : { discountPaise: 0 }
+  const bill = challanBill({ challanPaise: items.map((c) => c.amountPaise), feePerChallanPaise: settings.challanFeePaise, platformFeePaise, discountPaise: oa.discountPaise, gstBp: settings.gstBp })
+  return { items, bill, gstPercent: settings.gstBp / 100, offer }
+}
+
 /**
  * e-Challan checkout (SCOPE-OF-WORK 9). The challans and their amounts are fetched again
  * from the provider here, never taken from the app. Each challan is locked to this order,
  * so the same challan cannot be paid twice. Vakeel Bhai then pays the department within
  * settings.challanPayHours.
  */
-export async function startChallanCheckout(client, { vehicleId, challanNos }) {
+export async function startChallanCheckout(client, { vehicleId, challanNos, code }) {
   const [settings, vehicle] = await Promise.all([getSettings(), Vehicle.findOne({ _id: vehicleId, user: client.id, removedAt: null }).lean()])
   if (!vehicle) throw notFound('Vehicle')
   if (settings.challanFeePaise == null) throw unavailable('e-Challan payments open soon', 'CHALLAN_CLOSED')
@@ -246,10 +277,15 @@ export async function startChallanCheckout(client, { vehicleId, challanNos }) {
   const items = wanted.map((no) => live.find((c) => c.challanNo === no))
   if (items.some((x) => !x)) throw conflict('One of these challans is no longer due. Refresh and try again.', 'CHALLAN_CHANGED')
   const platformFeePaise = settings.challanPlatformFeePaise ?? 0
-  const bill = challanBill({ challanPaise: items.map((c) => c.amountPaise), feePerChallanPaise: settings.challanFeePaise, platformFeePaise, gstBp: settings.gstBp })
-  const provider = gateway()
+  const eligiblePaise = items.length * settings.challanFeePaise + platformFeePaise
+  const provider = paymentsEnabled() ? gateway() : null
+  let bill = null
   let { payment, order } = await withTransaction(async (session) => {
     await cancelOpen(session, { user: client.id, purpose: 'challan' }, 'A new checkout was started')
+    const offer = await pickOffer({ code, userId: client.id, role: client.role || 'client', scope: 'challan', feePaise: eligiblePaise }, session)
+    const oa = offer ? offerAmounts(offer, eligiblePaise) : { discountPaise: 0 }
+    bill = challanBill({ challanPaise: items.map((c) => c.amountPaise), feePerChallanPaise: settings.challanFeePaise, platformFeePaise, discountPaise: oa.discountPaise, gstBp: settings.gstBp })
+    if (bill.totalPaise > 0 && !provider) throw unavailable('Online payment is not available yet', 'PAYMENTS_DISABLED')
     const [o] = await ChallanOrder.create(
       [
         {
@@ -257,8 +293,9 @@ export async function startChallanCheckout(client, { vehicleId, challanNos }) {
           user: client.id,
           vehicle: { plate: vehicle.plate, type: vehicle.type },
           items,
-          amounts: { challanPaise: bill.challanPaise, feePaise: bill.feePaise, platformFeePaise: bill.platformFeePaise, gstPaise: bill.gstPaise, totalPaise: bill.totalPaise },
+          amounts: { challanPaise: bill.challanPaise, feePaise: bill.feePaise, platformFeePaise: bill.platformFeePaise, discountPaise: bill.discountPaise, gstPaise: bill.gstPaise, totalPaise: bill.totalPaise },
           rates: { feePerChallanPaise: settings.challanFeePaise, platformFeePaise: bill.platformFeePaise, gstBp: settings.gstBp, payHours: settings.challanPayHours ?? 24 },
+          offer: offer ? { id: offer._id, title: offer.title, code: offer.code, kind: offer.kind } : undefined,
         },
       ],
       { session },
@@ -276,18 +313,24 @@ export async function startChallanCheckout(client, { vehicleId, challanNos }) {
           user: client.id,
           purpose: 'challan',
           challanOrder: o._id,
-          amounts: { feePaise: bill.challanPaise + bill.feePaise, platformFeePaise: bill.platformFeePaise, basePaise: bill.challanPaise + bill.feePaise + bill.platformFeePaise, gstPaise: bill.gstPaise, totalPaise: bill.totalPaise },
+          amounts: { feePaise: bill.challanPaise + bill.feePaise, platformFeePaise: bill.platformFeePaise, discountPaise: bill.discountPaise, basePaise: bill.basePaise, gstPaise: bill.gstPaise, totalPaise: bill.totalPaise },
           rates: { gstBp: settings.gstBp },
-          provider: provider.name,
+          offer: offer ? { id: offer._id, title: offer.title, code: offer.code, kind: offer.kind, cashbackPaise: 0 } : undefined,
+          provider: bill.totalPaise > 0 ? provider.name : 'wallet',
           expiresAt: new Date(Date.now() + env.PAYMENT_EXPIRY_MINUTES * 60000),
         },
       ],
       { session },
     )
+    if (offer) await reserveOffer(session, offer, { userId: client.id, paymentId: p._id, discountPaise: bill.discountPaise, cashbackPaise: 0 })
     o.payment = p._id
     await o.save({ session })
     return { payment: p, order: o }
   })
+  if (bill.totalPaise === 0) {
+    await finalizePaid(payment._id, { gatewayPaymentId: null, method: 'free' })
+    return { payment: await Payment.findById(payment._id), order: await ChallanOrder.findById(order._id), gateway: null }
+  }
   try {
     const { orderId } = await provider.createOrder({ amountPaise: bill.totalPaise, receipt: payment.number, notes: { purpose: 'challan', order: order.number, payment: payment.number } })
     payment = await persistOrderAndReconcile(payment, orderId, provider)

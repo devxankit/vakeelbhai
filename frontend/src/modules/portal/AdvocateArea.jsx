@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { ArrowDownLeft, ArrowUpRight, Briefcase, Car, Check, ChevronRight, Clock, FileCheck, FileCheck2, FileText, IdCard, Landmark, LayoutDashboard, LogOut, MessageCircle, RefreshCw, ShieldCheck, User, Wallet, Headset, X } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Briefcase, Car, Check, ChevronRight, Clock, FileCheck, FileCheck2, FileText, IdCard, Landmark, LayoutDashboard, LogOut, MessageCircle, RefreshCw, ShieldCheck, Tag, User, Wallet, Headset, X } from 'lucide-react'
 import { BillRow, Button, Card, CASE_STATUS, Chip, EmptyState, Field, GlowArt, Modal, Note, PageLoader, Pill, SectionTitle, Stat, Timeline, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { categoryOf, DECLINE_REASONS, IMG } from '@/lib/catalog'
@@ -12,7 +12,7 @@ import { PageHead, PortalShell } from './common'
 import LiveChat from './LiveChat'
 import { Challan, ChallanOrder, HelpDesk, NewTicket, Ticket } from './services'
 import { ItrFilingDetailPage, ItrFilingPage } from './itr'
-import { Invoices } from './growth'
+import { Invoices, OffersPage } from './growth'
 import { Plans } from './AdvocatePortal'
 import { CASE_STAGES, CaseFileSection, useCaseFileData } from './CaseFileSection'
 import { CaseTransfersPage } from './CaseTransfersPage'
@@ -68,6 +68,7 @@ export default function AdvocateArea({ me, meta, onLogout, onDeleteAccount, onRe
         <Route path="wallet/withdraw" element={<Withdraw meta={meta} />} />
         <Route path="wallet/bank" element={<Bank me={me} />} />
         <Route path="membership/plans" element={<Plans me={me} meta={meta} renew onBack={() => (window.history.length > 1 ? nav(-1) : nav('/advocate/membership'))} onPaid={onRefresh} />} />
+        <Route path="offers" element={<OffersPage meta={meta} apiBase="/advocate" />} />
         <Route path="invoices" element={<Invoices back="/advocate/profile" />} />
         <Route path="profile" element={<Profile me={me} meta={meta} onLogout={onLogout} onDeleteAccount={onDeleteAccount} />} />
         <Route path="help" element={<HelpDesk base="/advocate/help" wa={meta.supportWhatsApp} />} />
@@ -1256,6 +1257,7 @@ function Profile({ me, meta, onLogout, onDeleteAccount }) {
         {row(Car, 'e-Challan', 'Vehicles and challan receipts', () => nav('/advocate/challan'))}
         {row(FileCheck2, 'ITR filing', 'File your Income Tax Return', () => nav('/advocate/itr'))}
         {row(FileText, 'My invoices', 'GST invoices for payments', () => nav('/advocate/invoices'))}
+        {row(Tag, 'Offers & coupons', 'Discounts for membership, e-Challan & ITR', () => nav('/advocate/offers'))}
         {row(FileCheck, 'My documents', me.documents.every((d) => d.status === 'approved') ? 'All approved' : 'View verification status', () => document.getElementById('adv-docs')?.scrollIntoView({ behavior: 'smooth' }))}
         {row(Briefcase, 'Practice details', me.practice.map((k) => catOf(meta, k).short).join(', '), () => setShowPractice((v) => !v))}
         {row(MessageCircle, 'Help and support', 'Write to the Vakeel Bhai team', () => nav('/advocate/help'))}

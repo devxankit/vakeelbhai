@@ -315,6 +315,7 @@ export function ItrFilingDetail() {
               <>
                 <BillRow label="Service charge" value={inr(g.fee.fee)} />
                 {(g.fee.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(g.fee.platformFee)} /> : null}
+                {(g.fee.discount ?? 0) > 0 ? <BillRow label={'Offer' + (g.offer?.code ? ' ' + g.offer.code : '')} value={'−' + inr(g.fee.discount)} tone="green" /> : null}
                 <BillRow label={'GST ' + g.fee.gstPercent + '%'} value={inr(g.fee.gst)} />
                 <BillRow label="Total" value={inr(g.fee.total) + (g.paid ? ' · paid' : g.refunded ? ' · refunded' : ' · unpaid')} strong />
               </>

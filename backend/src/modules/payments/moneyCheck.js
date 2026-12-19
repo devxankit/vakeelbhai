@@ -1,5 +1,6 @@
 import { applyBp } from '../../utils/money.js'
 import { Payment } from './payment.models.js'
+import { ChallanOrder } from '../challans/challan.models.js'
 import { ServiceRequest } from '../requests/request.models.js'
 import { Wallet, WalletTransaction } from '../wallet/wallet.models.js'
 import { Category } from '../categories/category.model.js'
@@ -24,6 +25,7 @@ export async function checkMoney() {
   const gstFree = new Set((await Category.find({ gstOnService: false }).select('key').lean()).map((c) => c.key))
   const payments = await Payment.find({ status: { $in: ['paid', 'refunded'] } }).lean()
   const requests = new Map((await ServiceRequest.find({ payment: { $in: payments.map((p) => p._id) } }).select('number status category advocate payment').lean()).map((r) => [String(r.payment), r]))
+  const challanOrders = new Map((await ChallanOrder.find({ payment: { $in: payments.filter((p) => p.purpose === 'challan').map((p) => p._id) } }).select('number amounts payment').lean()).map((o) => [String(o.payment), o]))
   // Only the ledger rows these payments need (not the whole ledger).
   const keys = payments.flatMap((p) => {
     const r = p.purpose === 'service' ? requests.get(String(p._id)) : null
@@ -44,8 +46,14 @@ export async function checkMoney() {
     if (!p.invoiceNo && (p.status === 'paid' || p.paidAt)) bad(w, 'paid but has no invoice number')
     if (p.purpose === 'service' || p.purpose === 'membership') {
       expect(w, 'taxable value', a.basePaise, a.feePaise - (a.discountPaise ?? 0))
-    } else if (p.purpose === 'gst' || p.purpose === 'itr') {
+    } else if (p.purpose === 'gst' || p.purpose === 'itr' || p.purpose === 'challan') {
       expect(w, 'taxable value', a.basePaise, a.feePaise + (a.platformFeePaise ?? 0) - (a.discountPaise ?? 0))
+    }
+    if (p.purpose === 'challan') {
+      const co = challanOrders.get(String(p._id))
+      if (co && (a.discountPaise ?? 0) > co.amounts.feePaise + (co.amounts.platformFeePaise ?? 0)) {
+        bad(w, 'challan discount exceeds eligible legal + platform charges')
+      }
     }
     expect(w, 'amount paid (gateway + wallet)', a.totalPaise + (a.walletPaise ?? 0), a.basePaise + (a.gstPaise ?? 0))
     if (a.totalPaise < 0 || (a.walletPaise ?? 0) < 0) bad(w, 'negative amount')

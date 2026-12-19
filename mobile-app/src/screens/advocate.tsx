@@ -27,6 +27,7 @@ import {
   RotateCcw,
   Settings as SettingsIcon,
   ShieldCheck,
+  Tag,
   TriangleAlert,
   User,
   X,
@@ -35,7 +36,7 @@ import T from '../components/T';
 import { AppBar, BillRow, Body, BottomBar, Button, Card, Chip, Select, Divider, EmptyState, Field, IconBtn, InkHeader, ListRow, Note, Pill, Radio, SectionHeader, Tap, Timeline, useBarStyle } from '../components/ui';
 import { CASE_STATUS, Emblem, MembershipCard } from '../components/brand';
 import { CategoryArt, GlowArt } from '../components/art';
-import { LoadError, Loading, SecureImage, usePay } from '../components/data';
+import { CouponBox, CouponPreviewOffer, LoadError, Loading, SecureImage, usePay } from '../components/data';
 import { CaseFileCard, CaseFilePayload } from '../components/CaseFileCard';
 import { colors, categoryTone } from '../theme';
 import { CATEGORIES, categoryOf, districtsForState, DOC_STEPS, resolveDistrictForState, STATES, withValue } from '../data/catalog';
@@ -44,7 +45,7 @@ import { advocateRoute } from '../navigation/routes';
 import { api, errText, photoForm } from '../api/client';
 import { useApi } from '../api/hooks';
 import { useLive } from '../api/live';
-import { advocatePayout, inr } from '../utils/money';
+import { advocatePayout, inr, membershipTotal } from '../utils/money';
 import { APP_VERSION } from '../utils/version';
 import { ago, dateShort, greeting, phonePretty } from '../utils/format';
 import { choosePhoto, openWhatsApp, takePhoto } from '../utils/media';
@@ -927,10 +928,44 @@ export function Plans({ navigation, route }: P) {
     }
   }, [plan, plans]);
   const [paying, setPaying] = useState(false);
+  const [typed, setTyped] = useState('');
   const [code, setCode] = useState('');
+  const [codeError, setCodeError] = useState('');
+  const [preview, setPreview] = useState<{
+    bill: { price: number; discount: number; base: number; gst: number; total: number; gstPercent: number };
+    offer: CouponPreviewOffer;
+  } | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
   const { pay, sheet } = usePay();
   const sel = plans.find(p => p.id === plan);
   const gstRate = meta?.rates.gst ?? 0.18;
+  useEffect(() => {
+    setCodeError('');
+  }, [sel?.id]);
+  useEffect(() => {
+    if (!a || !sel?.id || sel.price == null) {
+      setPreview(null);
+      return;
+    }
+    let live = true;
+    setPreviewBusy(true);
+    api('/advocate/membership/checkout?planId=' + sel.id + (code ? '&code=' + encodeURIComponent(code) : ''))
+      .then((j: any) => live && setPreview(j.data))
+      .catch((e: any) => {
+        if (!live) return;
+        if (code) {
+          setCodeError(errText(e));
+          setCode('');
+        }
+      })
+      .finally(() => live && setPreviewBusy(false));
+    return () => {
+      live = false;
+    };
+  }, [a, sel?.id, sel?.price, code]);
+  const fallbackBill = sel?.price != null ? membershipTotal(sel.price, meta?.rates) : null;
+  const activeBill = preview?.bill ?? (fallbackBill ? { ...fallbackBill, gstPercent: Math.round(gstRate * 10000) / 100 } : null);
+  const activeOffer = preview?.offer ?? null;
   if (!a) return null;
   const buy = async () => {
     if (!sel) return;
@@ -1010,7 +1045,38 @@ export function Plans({ navigation, route }: P) {
             </Tap>
           );
         })}
-        <Field label="Coupon code (optional)" value={code} onChangeText={t => setCode(t.toUpperCase().replace(/[^A-Z0-9]/g, ''))} maxLength={20} autoCapitalize="characters" hint="The discount and GST are shown in the payment window before you pay" />
+        {activeBill ? (
+          <Card style={{ gap: 8 }}>
+            <BillRow label={sel!.name + ' plan'} value={inr(activeBill.price)} raw />
+            {activeBill.discount > 0 ? <BillRow label={tr('Offer') + (activeOffer?.code ? ' ' + activeOffer.code : '')} value={'−' + inr(activeBill.discount)} color={colors.green} raw /> : null}
+            <BillRow label={tr('GST') + ' ' + activeBill.gstPercent + '%'} value={inr(activeBill.gst)} raw />
+            <Divider />
+            <BillRow label="To pay" value={inr(activeBill.total)} strong />
+            <View style={{ paddingTop: 4 }}>
+              <CouponBox
+                typed={typed}
+                setTyped={t => {
+                  setTyped(t);
+                  setCodeError('');
+                }}
+                code={code}
+                loading={previewBusy}
+                onApply={c => {
+                  setCodeError('');
+                  setCode(c);
+                }}
+                onRemove={() => {
+                  setCode('');
+                  setTyped('');
+                  setCodeError('');
+                }}
+                error={codeError}
+                offer={activeOffer}
+                onSeeOffers={renewing ? () => navigation.navigate('Offers') : undefined}
+              />
+            </View>
+          </Card>
+        ) : null}
         {sel ? (
           <Card style={{ gap: 10 }}>
             <T w="bold" size={14}>
@@ -1046,13 +1112,13 @@ export function Plans({ navigation, route }: P) {
       <BottomBar row>
         <View>
           <T w="extrabold" size={18} raw>
-            {sel?.price != null ? inr(sel.price) : '—'}
+            {activeBill ? inr(activeBill.total) : '—'}
           </T>
           <T size={11.5} w="medium" color={colors.muted} raw>
-            {'+ ' + Math.round(gstRate * 100) + '% GST' + (sel ? ' · ' + sel.name + (sel.durationLabel ? ' (' + sel.durationLabel + ')' : '') : '')}
+            {(activeBill ? tr('Incl. {p}% GST', { p: activeBill.gstPercent }) : '+ ' + Math.round(gstRate * 100) + '% GST') + (sel ? ' · ' + sel.name + (sel.durationLabel ? ' (' + sel.durationLabel + ')' : '') : '')}
           </T>
         </View>
-        <Button title={paying ? 'Processing…' : renewing ? 'Renew' : 'Pay and activate'} loading={paying} disabled={!sel || sel.price == null} style={{ flex: 1 }} onPress={buy} />
+        <Button title={paying ? 'Processing…' : activeBill?.total === 0 ? 'Activate free with coupon' : renewing ? 'Renew' : 'Pay and activate'} loading={paying} disabled={!sel || sel.price == null} style={{ flex: 1 }} onPress={buy} />
       </BottomBar>
       {sheet}
     </View>
@@ -2116,6 +2182,8 @@ export function AdvProfile({ navigation }: P) {
           <ListRow icon={Landmark} title="Bank and UPI" sub={acct.data ? acct.data.upi || '••' + acct.data.accountLast4 : tr('Not added')} onPress={() => navigation.navigate('Bank')} />
           <Divider />
           <ListRow icon={CreditCard} title="My invoices" sub="Membership GST invoices" onPress={() => navigation.navigate('Invoices')} />
+          <Divider />
+          <ListRow icon={Tag} title="Offers & coupons" sub="Discounts for membership, e-Challan & ITR" onPress={() => navigation.navigate('Offers')} />
         </Card>
         <Card style={{ padding: 0 }}>
           <ListRow icon={Globe} title="Language" sub={LANGS.find(l => l.code === prefs.lang)?.native} onPress={() => navigation.navigate('Language', { change: true })} />

@@ -28,9 +28,29 @@ export function advocatePayout(base, rates = DEFAULT_RATES) {
   return { base, commission, gstOnCommission, net: r2(base - commission - gstOnCommission) }
 }
 
-export function membershipTotal(price, rates = DEFAULT_RATES) {
-  const gst = r2(price * rates.gst)
-  return { price, gst, total: r2(price + gst) }
+export function membershipTotal(price, opts = DEFAULT_RATES) {
+  const rates = opts?.rates ?? (opts?.gst != null ? opts : DEFAULT_RATES)
+  const discount = r2(Math.max(0, Math.min(opts?.discount ?? 0, price)))
+  const base = r2(Math.max(0, price - discount))
+  const gst = r2(base * rates.gst)
+  return { price, discount, base, gst, total: r2(base + gst) }
+}
+
+export function challanBill({ challans = 0, fee = 0, platformFee = 0, discount = 0, rates = DEFAULT_RATES } = {}) {
+  const charges = r2(Math.max(0, fee) + Math.max(0, platformFee))
+  const disc = r2(Math.max(0, Math.min(discount, charges)))
+  const taxableCharges = r2(Math.max(0, charges - disc))
+  const gst = r2(taxableCharges * rates.gst)
+  const base = r2(Math.max(0, challans) + taxableCharges)
+  return { challans, fee, platformFee, discount: disc, taxableCharges, base, gst, total: r2(base + gst) }
+}
+
+export function filingTotal({ fee = 0, platformFee = 0, discount = 0, rates = DEFAULT_RATES } = {}) {
+  const subtotal = r2(Math.max(0, fee) + Math.max(0, platformFee))
+  const disc = r2(Math.max(0, Math.min(discount, subtotal)))
+  const base = r2(Math.max(0, subtotal - disc))
+  const gst = r2(base * rates.gst)
+  return { fee, platformFee, discount: disc, base, gst, total: r2(base + gst) }
 }
 
 /** ₹1,23,456 */

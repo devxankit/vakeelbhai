@@ -382,3 +382,46 @@ export function TrustNote() {
     </p>
   )
 }
+
+export function CouponBox({ typed, setTyped, code, onApply, onRemove, error, offer, offersPath = '/app/offers', loading = false }) {
+  const apply = () => {
+    const c = typed.trim().toUpperCase()
+    if (c.length >= 3 && !loading) onApply(c)
+  }
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex gap-2">
+        <input
+          value={typed}
+          disabled={!!code || loading}
+          onChange={(e) => setTyped(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+          onKeyDown={(e) => e.key === 'Enter' && !code && typed.trim().length >= 3 && (e.preventDefault(), apply())}
+          maxLength={20}
+          placeholder="Coupon code"
+          aria-label="Coupon code"
+          className="flex-1 h-10 rounded-xl border border-line-strong bg-white px-3 text-[13.5px] font-semibold tracking-wide outline-none focus:border-ink disabled:bg-surface-2"
+        />
+        {code ? (
+          <Button type="button" size="sm" variant="line" onClick={onRemove}>
+            Remove
+          </Button>
+        ) : (
+          <Button type="button" size="sm" variant="line" loading={loading} disabled={typed.trim().length < 3} onClick={apply}>
+            Apply
+          </Button>
+        )}
+      </div>
+      {error ? <p className="text-[12px] text-red">{error}</p> : null}
+      {offer ? (
+        <p className="text-[12px] font-semibold text-green">
+          {offer.code ? offer.code + ' · ' : 'Applied automatically · '}
+          {offer.title}
+        </p>
+      ) : offersPath ? (
+        <Link to={offersPath} className="text-[12px] font-semibold text-gold-text self-start">
+          See offers ›
+        </Link>
+      ) : null}
+    </div>
+  )
+}

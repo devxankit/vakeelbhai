@@ -8,7 +8,7 @@ import { useLive } from '@/lib/live'
 import { useGatewayPay } from '@/lib/pay'
 import { inr } from '@/lib/money'
 import { dateShort, time } from '@/lib/format'
-import { PageHead } from './common'
+import { CouponBox, PageHead } from './common'
 import { ChecklistDetailCard, ChecklistStager, useDynamicChecklist } from './DocChecklist'
 
 /**
@@ -129,10 +129,36 @@ export function useBanners() {
 
 /* ---------------- offers ---------------- */
 
-export function OffersPage({ meta }) {
-  const { data, error, reload } = useApi('/client/offers')
+const SCOPE_LABELS = { service: 'Legal Services', membership: 'Memberships', challan: 'e-Challan', gst: 'GST Filing', itr: 'ITR Filing' }
+
+function offerScopeText(o, catName, planName) {
+  const scopes = o.scopes?.length ? o.scopes : [o.scope === 'multi' ? 'service' : o.scope]
+  const sub = o.subcategories ?? {}
+  return scopes
+    .map((sc) => {
+      const lbl = SCOPE_LABELS[sc] ?? sc
+      if (sc === 'service') {
+        const list = sub.service?.length ? sub.service : o.categories ?? []
+        return list.length ? lbl + ' (' + list.map((k) => catName[k] ?? k).join(', ') + ')' : 'All legal services'
+      }
+      if (sc === 'membership') {
+        const list = sub.membership ?? []
+        return list.length ? lbl + ' (' + list.map((id) => planName[id] ?? id).join(', ') + ')' : 'All membership plans'
+      }
+      if (sc === 'gst' || sc === 'itr') {
+        const list = sub[sc] ?? []
+        return list.length ? lbl + ' (' + list.join(', ') + ')' : 'All ' + lbl
+      }
+      return lbl
+    })
+    .join(' · ')
+}
+
+export function OffersPage({ meta, apiBase = '/client' }) {
+  const { data, error, reload } = useApi(apiBase + '/offers')
   const toast = useToast()
   const catName = Object.fromEntries((meta?.categories ?? []).map((c) => [c.key, c.short || c.name]))
+  const planName = Object.fromEntries((meta?.plans ?? []).map((p) => [p.id, p.name]))
   if (error) return <Failed error={error} onRetry={reload} />
   if (!data) return <PageLoader />
   return (
@@ -151,7 +177,7 @@ export function OffersPage({ meta }) {
               <div className="p-4 flex flex-col gap-2">
                 {o.description ? <p className="text-[13px] text-text-2">{o.description}</p> : null}
                 <p className="text-[12px] text-muted">
-                  {(o.categories.length ? o.categories.map((k) => catName[k] ?? k).join(', ') : 'All legal services') + (o.minOrder ? ' · fee from ' + inr(o.minOrder) : '') + (o.firstServiceOnly ? ' · first paid service only' : '') + ' · till ' + dateShort(new Date(o.endAt).getTime())}
+                  {offerScopeText(o, catName, planName) + (o.minOrder ? ' · fee from ' + inr(o.minOrder) : '') + (o.firstServiceOnly ? ' · first paid service only' : '') + ' · till ' + dateShort(new Date(o.endAt).getTime())}
                 </p>
                 <div className="flex items-center justify-between">
                   {o.code ? (
@@ -171,7 +197,7 @@ export function OffersPage({ meta }) {
           ))}
         </div>
       )}
-      <p className="text-[12px] text-muted">Discounts apply to the advocate's fee. GST is calculated after the discount.</p>
+      <p className="text-[12px] text-muted">Discounts apply to eligible service and platform charges (never government e-Challan fines). GST is calculated after the discount.</p>
     </div>
   )
 }
@@ -528,7 +554,7 @@ export function GstFilingDetailPage({ meta }) {
   const payFee = async () => {
     setPaying(true)
     try {
-      const co = (await userApi('/client/gst-filings/' + id + '/checkout', { method: 'POST' })).data
+      const co = (await userApi('/client/gst-filings/' + id + '/checkout', { method: 'POST', body: code ? { code } : {} })).data
       await pay(co, { description: 'GST filing ' + id })
       toast('Paid. Our team starts the filing.', 'green')
       reload()
@@ -538,6 +564,34 @@ export function GstFilingDetailPage({ meta }) {
       setPaying(false)
     }
   }
+  const [typed, setTyped] = useState('')
+  const [code, setCode] = useState('')
+  const [codeError, setCodeError] = useState('')
+  const [preview, setPreview] = useState(null)
+  const [previewBusy, setPreviewBusy] = useState(false)
+  const canPreviewFee = !!(g && g.fee && g.fee.total > 0 && !g.paid && g.status !== 'closed' && g.status !== 'draft' && ((g.missingRequiredDocs?.length ?? 0) === 0 || !!g.docOverride))
+  const feeTotalKey = g?.fee?.total ?? null
+  useEffect(() => {
+    if (!canPreviewFee) {
+      setPreview(null)
+      return
+    }
+    let live = true
+    setPreviewBusy(true)
+    userApi('/client/gst-filings/' + id + '/checkout' + (code ? '?code=' + encodeURIComponent(code) : ''))
+      .then((j) => live && setPreview(j.data))
+      .catch((e) => {
+        if (!live) return
+        if (code) {
+          setCodeError(errText(e))
+          setCode('')
+        }
+      })
+      .finally(() => live && setPreviewBusy(false))
+    return () => {
+      live = false
+    }
+  }, [id, canPreviewFee, feeTotalKey, code])
   const isDraft = g.status === 'draft'
   const closed = g.status === 'closed'
   const reviewed = !!(g.fee || g.paid || g.filedRef || ['in_review', 'documents_needed', 'filed'].includes(g.status))
@@ -546,6 +600,8 @@ export function GstFilingDetailPage({ meta }) {
   const missingCount = g.missingRequiredDocs?.length ?? 0
   const docsBlocked = missingCount > 0 && !g.docOverride
   const canDeleteDocs = !g.paid && !['filed', 'closed'].includes(g.status)
+  const activeBill = preview?.bill ?? g.fee
+  const activeOffer = preview?.offer ?? null
   return (
     <div className="flex flex-col gap-4 max-w-2xl">
       <PageHead back="/app/gst" title={g.id + ' · ' + g.returnType} sub={(g.gstin || g.businessName) + (g.period ? ' · ' + g.period : '')} right={<Pill tone={gstSt[1]}>{gstSt[0]}</Pill>} />
@@ -566,11 +622,29 @@ export function GstFilingDetailPage({ meta }) {
       {g.fee && g.fee.total > 0 && !g.paid && !closed && !isDraft ? (
         <Card className="p-5 flex flex-col gap-2.5 border-ink border-[1.5px]">
           <p className="font-bold">Service fee</p>
-          <BillRow label="GST filing fee" value={inr(g.fee.fee)} />
-          {(g.fee.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(g.fee.platformFee)} /> : null}
-          <BillRow label={'GST ' + g.fee.gstPercent + '%'} value={inr(g.fee.gst)} />
-          <BillRow label="To pay" value={inr(g.fee.total)} strong />
-          <Button size="lg" loading={paying} disabled={docsBlocked} onClick={payFee}>Pay {inr(g.fee.total)}</Button>
+          <BillRow label="GST filing fee" value={inr(activeBill.fee)} />
+          {(activeBill.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(activeBill.platformFee)} /> : null}
+          {(activeBill.discount ?? 0) > 0 ? <BillRow label={'Offer' + (activeOffer?.code ? ' ' + activeOffer.code : '')} value={'−' + inr(activeBill.discount)} tone="green" /> : null}
+          <BillRow label={'GST ' + activeBill.gstPercent + '%'} value={inr(activeBill.gst)} />
+          <BillRow label="To pay" value={inr(activeBill.total)} strong />
+          {!docsBlocked ? (
+            <div className="pt-1">
+              <CouponBox
+                typed={typed}
+                setTyped={(v) => (setTyped(v), setCodeError(''))}
+                code={code}
+                loading={previewBusy}
+                onApply={(c) => (setCodeError(''), setCode(c))}
+                onRemove={() => (setCode(''), setTyped(''), setCodeError(''))}
+                error={codeError}
+                offer={activeOffer}
+                offersPath="/app/offers"
+              />
+            </div>
+          ) : null}
+          <Button size="lg" loading={paying} disabled={docsBlocked} onClick={payFee}>
+            {activeBill.total === 0 ? 'Complete free with coupon' : 'Pay ' + inr(activeBill.total)}
+          </Button>
           {docsBlocked ? <p className="text-[12px] text-red">Upload required documents before paying.</p> : null}
           {g.docOverride && missingCount > 0 ? <p className="text-[12px] text-muted">Document requirement overridden by team ({g.docOverride.reason}).</p> : null}
         </Card>
@@ -584,7 +658,7 @@ export function GstFilingDetailPage({ meta }) {
         <Timeline
           steps={[
             { title: isDraft ? 'Draft' : 'Requested', sub: when(g.createdAt), state: isDraft ? 'now' : 'done' },
-            { title: 'Team review and fee', sub: g.feeWaived ? 'Fee waived (₹0)' : g.fee ? inr(g.fee.total) + (g.paid ? ' · paid ' + when(g.paidAt) : g.refunded ? ' · refunded' : ' · to pay') : 'Awaiting quotation', state: isDraft ? 'todo' : g.fee || g.status === 'in_review' || filed ? 'done' : closed ? 'todo' : 'now' },
+            { title: 'Team review and fee', sub: g.feeWaived ? 'Fee waived (₹0)' : g.fee ? inr(g.fee.total) + (g.paid ? ' · paid ' + when(g.paidAt) : g.refunded ? ' · refunded' : ' · to pay') + ((g.fee.discount ?? 0) > 0 ? ' (' + inr(g.fee.discount) + ' off' + (g.offer?.code ? ' · ' + g.offer.code : '') + ')' : '') : 'Awaiting quotation', state: isDraft ? 'todo' : g.fee || g.status === 'in_review' || filed ? 'done' : closed ? 'todo' : 'now' },
             { title: 'Documents', sub: g.docs.length + ' added', state: isDraft ? 'todo' : g.status === 'documents_needed' ? 'now' : filed || g.paid ? 'done' : reviewed ? 'done' : 'todo' },
             { title: closed && !g.filedRef ? 'Closed' : 'Filed', sub: g.filedRef ? 'ARN ' + g.filedRef : closed ? (g.refunded ? 'Fee refunded' : 'Closed without filing') : undefined, state: filed ? 'done' : closed ? 'done' : g.paid || g.feeWaived ? 'now' : 'todo' },
           ]}

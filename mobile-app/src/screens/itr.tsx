@@ -4,7 +4,7 @@ import { toast, choose, confirm } from '../components/feedback';
 import { Camera, Check, CircleCheck, Image as ImageIcon, MessageCircle, Pencil, RefreshCw, Trash2, TriangleAlert, Upload } from 'lucide-react-native';
 import T from '../components/T';
 import { AppBar, BillRow, Body, BottomBar, Button, Card, Chip, Divider, Field, Note, Pill, Tap, Timeline } from '../components/ui';
-import { LoadError, Loading, SecureImage, usePay } from '../components/data';
+import { CouponBox, CouponPreviewOffer, LoadError, Loading, SecureImage, usePay } from '../components/data';
 import { colors } from '../theme';
 import { DocChecklistItem, DocRequirement, useApp } from '../store/AppStore';
 import { CAPITAL_GAINS_LABEL, CapitalGainsType, ITR_CAPITAL_GAINS_OPTIONS, ItrEligibilityResult, evaluateItrEligibility } from '../lib/itrEligibility';
@@ -450,7 +450,8 @@ type Itr = {
   status: 'draft' | 'requested' | 'in_review' | 'documents_needed' | 'fee_pending' | 'paid' | 'processing' | 'filed' | 'closed';
   feeWaived?: boolean;
   refunded?: boolean;
-  fee: { fee: number; platformFee?: number; gst: number; total: number; gstPercent: number } | null;
+  fee: { fee: number; platformFee?: number; discount?: number; gst: number; total: number; gstPercent: number } | null;
+  offer?: { title: string; code: string | null; kind: string } | null;
   paid: boolean;
   paidAt: string | null;
   filedRef: string | null;
@@ -962,7 +963,39 @@ export function ItrDetail({ navigation, route }: P) {
     taxRegime: 'new' | 'old' | 'unsure';
     note: string;
   } | null>(null);
+  const [typed, setTyped] = useState('');
+  const [code, setCode] = useState('');
+  const [codeError, setCodeError] = useState('');
+  const [preview, setPreview] = useState<{
+    bill: { fee: number; platformFee: number; discount: number; gst: number; total: number; gstPercent: number };
+    offer: CouponPreviewOffer;
+  } | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
   useLive({ 'itr:update': p => p.number === id && reload(), reconnect: reload });
+
+  const canPreviewFee = !!(g && g.fee && g.fee.total > 0 && !g.paid && g.status !== 'closed' && g.status !== 'draft' && ((g.missingRequiredDocs?.length ?? 0) === 0 || !!g.docOverride));
+  const feeTotalKey = g?.fee?.total ?? null;
+  useEffect(() => {
+    if (!canPreviewFee) {
+      setPreview(null);
+      return;
+    }
+    let live = true;
+    setPreviewBusy(true);
+    api(apiBase + '/itr-filings/' + id + '/checkout' + (code ? '?code=' + encodeURIComponent(code) : ''))
+      .then((j: any) => live && setPreview(j.data))
+      .catch((e: any) => {
+        if (!live) return;
+        if (code) {
+          setCodeError(errText(e));
+          setCode('');
+        }
+      })
+      .finally(() => live && setPreviewBusy(false));
+    return () => {
+      live = false;
+    };
+  }, [apiBase, id, canPreviewFee, feeTotalKey, code]);
 
   const cfg = meta?.itrConfig;
   const years = useMemo(() => (cfg?.assessmentYears?.length ? cfg.assessmentYears : ['2026-27', '2025-26', '2024-25']), [cfg?.assessmentYears]);
@@ -1021,7 +1054,7 @@ export function ItrDetail({ navigation, route }: P) {
   const payFee = async () => {
     setPaying(true);
     try {
-      const co = (await api(apiBase + '/itr-filings/' + id + '/checkout', { method: 'POST' })).data;
+      const co = (await api(apiBase + '/itr-filings/' + id + '/checkout', { method: 'POST', body: code ? { code } : {} })).data;
       await pay(co);
       toast.success(tr('Paid'), tr('Our team will proceed with filing.'));
       reload();
@@ -1177,19 +1210,51 @@ export function ItrDetail({ navigation, route }: P) {
         {g.status === 'documents_needed' ? <Note tone="orange">Our team needs more documents. Add or replace them below, or check the chat.</Note> : null}
 
         {g.fee && g.fee.total > 0 && !g.paid && !closed && !isDraft ? (
-          <Card style={{ gap: 8, borderColor: colors.ink, borderWidth: 1.5 }}>
-            <T w="bold" size={15}>
-              Service fee
-            </T>
-            <BillRow label="ITR filing fee" value={inr(g.fee.fee)} />
-            {(g.fee.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(g.fee.platformFee ?? 0)} /> : null}
-            <BillRow label={tr('GST') + ' ' + g.fee.gstPercent + '%'} value={inr(g.fee.gst)} raw />
-            <Divider />
-            <BillRow label="To pay" value={inr(g.fee.total)} strong />
-            <Button title={tr('Pay') + ' ' + inr(g.fee.total)} loading={paying} disabled={docsBlocked} onPress={payFee} />
-            {docsBlocked ? <T size={12} color={colors.red}>Upload required documents before paying.</T> : null}
-            {g.docOverride && missingCount > 0 ? <T size={12} color={colors.muted} raw>{'Document requirement overridden by team (' + g.docOverride.reason + ').'}</T> : null}
-          </Card>
+          (() => {
+            const activeBill = preview?.bill ?? g.fee;
+            const activeOffer = preview?.offer ?? null;
+            return (
+              <Card style={{ gap: 8, borderColor: colors.ink, borderWidth: 1.5 }}>
+                <T w="bold" size={15}>
+                  Service fee
+                </T>
+                <BillRow label="ITR filing fee" value={inr(activeBill.fee)} />
+                {(activeBill.platformFee ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(activeBill.platformFee ?? 0)} /> : null}
+                {(preview?.bill?.discount ?? 0) > 0 ? <BillRow label={tr('Offer') + (activeOffer?.code ? ' ' + activeOffer.code : '')} value={'−' + inr(preview!.bill.discount)} color={colors.green} raw /> : null}
+                <BillRow label={tr('GST') + ' ' + activeBill.gstPercent + '%'} value={inr(activeBill.gst)} raw />
+                <Divider />
+                <BillRow label="To pay" value={inr(activeBill.total)} strong />
+                {!docsBlocked ? (
+                  <View style={{ paddingTop: 4 }}>
+                    <CouponBox
+                      typed={typed}
+                      setTyped={t => {
+                        setTyped(t);
+                        setCodeError('');
+                      }}
+                      code={code}
+                      loading={previewBusy}
+                      onApply={c => {
+                        setCodeError('');
+                        setCode(c);
+                      }}
+                      onRemove={() => {
+                        setCode('');
+                        setTyped('');
+                        setCodeError('');
+                      }}
+                      error={codeError}
+                      offer={activeOffer}
+                      onSeeOffers={() => navigation.navigate('Offers')}
+                    />
+                  </View>
+                ) : null}
+                <Button title={activeBill.total === 0 ? 'Complete free with coupon' : tr('Pay') + ' ' + inr(activeBill.total)} loading={paying} disabled={docsBlocked} onPress={payFee} />
+                {docsBlocked ? <T size={12} color={colors.red}>Upload required documents before paying.</T> : null}
+                {g.docOverride && missingCount > 0 ? <T size={12} color={colors.muted} raw>{'Document requirement overridden by team (' + g.docOverride.reason + ').'}</T> : null}
+              </Card>
+            );
+          })()
         ) : g.feeWaived && !closed ? (
           <Note tone="green">Fee waived — no payment required. Our team will proceed with your filing.</Note>
         ) : !g.fee && !closed && !isDraft ? (
@@ -1209,7 +1274,7 @@ export function ItrDetail({ navigation, route }: P) {
               },
               {
                 title: tr('Fee & Payment'),
-                sub: g.feeWaived ? 'Fee waived (₹0)' : g.fee ? inr(g.fee.total) + ' · ' + tr(g.paid ? 'paid' : g.refunded ? 'refunded' : 'to pay') : 'Awaiting quotation',
+                sub: g.feeWaived ? 'Fee waived (₹0)' : g.fee ? inr(g.fee.total) + ' · ' + tr(g.paid ? 'paid' : g.refunded ? 'refunded' : 'to pay') + ((g.fee.discount ?? 0) > 0 ? ' (' + inr(g.fee.discount!) + ' off' + (g.offer?.code ? ' · ' + g.offer.code : '') + ')' : '') : 'Awaiting quotation',
                 state: g.paid || g.feeWaived ? 'done' : g.fee && !closed && !isDraft ? 'now' : 'todo',
               },
               {

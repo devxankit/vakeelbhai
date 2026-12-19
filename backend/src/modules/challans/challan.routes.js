@@ -7,7 +7,7 @@ import { created, escapeRegex, ok, pageArgs, pageMeta } from '../../utils/http.j
 import { toRupees } from '../../utils/money.js'
 import { audit } from '../audit/audit.service.js'
 import { User } from '../users/user.model.js'
-import { paymentView, startChallanCheckout } from '../payments/payment.service.js'
+import { paymentView, previewChallanBill, startChallanCheckout } from '../payments/payment.service.js'
 import { ChallanOrder, normalisePlate, PLATE_RE, VEHICLE_TYPES, Vehicle } from './challan.models.js'
 import { challansForVehicle, completeChallanOrder, orderView, refundChallanOrder, vehicleView } from './challan.service.js'
 
@@ -51,11 +51,43 @@ function challanRoutesFor(role) {
     ok(res, { vehicle: vehicleView(v), challans: await challansForVehicle(v, req.auth.id) })
   })
 
+  /** Preview challan checkout totals with an optional coupon (or best auto-offer). */
+  r.get(
+    '/challans/checkout',
+    validate({
+      query: z.object({
+        vehicleId: idParam.shape.id,
+        challans: z
+          .union([z.string(), z.array(z.string())])
+          .transform((v) => (Array.isArray(v) ? v : String(v).split(',')).map((s) => s.trim()).filter(Boolean))
+          .refine((a) => a.length >= 1 && a.length <= 20, 'Select 1 to 20 challans'),
+        code: z.string().trim().max(20).optional(),
+      }),
+    }),
+    async (req, res) => {
+      const { bill, gstPercent, offer } = await previewChallanBill(req.auth, { vehicleId: req.valid.query.vehicleId, challanNos: req.valid.query.challans, code: req.valid.query.code || undefined })
+      ok(res, {
+        bill: {
+          challans: toRupees(bill.challanPaise),
+          fee: toRupees(bill.feePaise),
+          platformFee: toRupees(bill.platformFeePaise),
+          discount: toRupees(bill.discountPaise),
+          taxableCharges: toRupees(bill.taxableChargesPaise),
+          base: toRupees(bill.basePaise),
+          gst: toRupees(bill.gstPaise),
+          total: toRupees(bill.totalPaise),
+          gstPercent,
+        },
+        offer: offer ? { title: offer.title, code: offer.code ?? null, kind: offer.kind, auto: !!offer.autoApply } : null,
+      })
+    },
+  )
+
   /** Pay challans: amounts come from the provider again on the server. */
-  r.post('/challans/checkout', validate({ body: z.object({ vehicleId: idParam.shape.id, challans: z.array(z.string().trim().min(4).max(40)).min(1).max(20) }) }), async (req, res) => {
-    const out = await startChallanCheckout(req.auth, { vehicleId: req.valid.body.vehicleId, challanNos: req.valid.body.challans })
+  r.post('/challans/checkout', validate({ body: z.object({ vehicleId: idParam.shape.id, challans: z.array(z.string().trim().min(4).max(40)).min(1).max(20), code: z.string().trim().max(20).optional() }) }), async (req, res) => {
+    const out = await startChallanCheckout(req.auth, { vehicleId: req.valid.body.vehicleId, challanNos: req.valid.body.challans, code: req.valid.body.code || undefined })
     const g = out.gateway
-    created(res, { order: orderView(out.order), payment: paymentView(out.payment), gateway: { provider: g.provider, keyId: g.keyId ?? null, orderId: g.orderId, amount: g.amountPaise, currency: g.currency } })
+    created(res, { order: orderView(out.order), payment: paymentView(out.payment), gateway: g ? { provider: g.provider, keyId: g.keyId ?? null, orderId: g.orderId, amount: g.amountPaise, currency: g.currency } : null })
   })
 
   r.get('/challans/orders', validate({ query: z.object({ page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }), async (req, res) => {

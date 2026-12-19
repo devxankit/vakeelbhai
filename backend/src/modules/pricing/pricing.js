@@ -48,22 +48,36 @@ export function advocatePayout(basePaise, { commissionBp, gstBp }) {
  * department as they are; Vakeel Bhai adds its legal charge per challan plus any flat
  * platform charge, and GST applies to those charges only.
  */
-export function challanBill({ challanPaise, feePerChallanPaise, platformFeePaise = 0, gstBp }) {
+export function challanBill({ challanPaise, feePerChallanPaise, platformFeePaise = 0, discountPaise = 0, gstBp }) {
   if (!challanPaise.length || challanPaise.some((p) => !Number.isInteger(p) || p <= 0)) throw new Error('challanBill: bad challan amounts')
   const challans = challanPaise.reduce((a, p) => a + p, 0)
   const fee = feePerChallanPaise * challanPaise.length
   const platform = platformFeePaise ?? 0
-  const taxable = fee + platform
-  const gst = applyBp(taxable, gstBp)
-  return { challanPaise: challans, feePaise: fee, platformFeePaise: platform, gstPaise: gst, totalPaise: challans + taxable + gst, gstBp }
+  const charges = fee + platform
+  const discount = Math.min(Math.max(0, discountPaise), charges)
+  const taxableCharges = charges - discount
+  const gst = applyBp(taxableCharges, gstBp)
+  return {
+    challanPaise: challans,
+    feePaise: fee,
+    platformFeePaise: platform,
+    discountPaise: discount,
+    taxableChargesPaise: taxableCharges,
+    basePaise: challans + taxableCharges,
+    gstPaise: gst,
+    totalPaise: challans + taxableCharges + gst,
+    gstBp,
+  }
 }
 
-/** GST / ITR filing fee + optional platform charge, with GST on the combined taxable base. */
-export function filingTotal({ feePaise, platformFeePaise = 0, gstBp }) {
+/** GST / ITR filing fee + optional platform charge (after any offer discount), with GST on the combined taxable base. */
+export function filingTotal({ feePaise, platformFeePaise = 0, discountPaise = 0, gstBp }) {
   const platform = platformFeePaise ?? 0
-  const base = feePaise + platform
+  const charges = feePaise + platform
+  const discount = Math.min(Math.max(0, discountPaise), charges)
+  const base = charges - discount
   const gst = applyBp(base, gstBp)
-  return { pricePaise: feePaise, feePaise, platformFeePaise: platform, basePaise: base, gstPaise: gst, totalPaise: base + gst, gstBp }
+  return { pricePaise: feePaise, feePaise, platformFeePaise: platform, discountPaise: discount, basePaise: base, gstPaise: gst, totalPaise: base + gst, gstBp }
 }
 
 /** Membership fee (after any offer discount) plus GST. */
