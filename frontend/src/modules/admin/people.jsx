@@ -383,7 +383,7 @@ function MembershipBox({ advocateId, membership: m, onDone }) {
     setBusy(true)
     try {
       await adminApi('/admin/advocates/' + advocateId + '/membership', { method: 'POST', body: { planId: chosen, reason: reason.trim() } })
-      toast(m?.active ? 'Membership extended' : 'Membership granted', 'green')
+      toast(hasLiveOrQueued ? 'Membership extended' : 'Membership granted', 'green')
       setOpen(false)
       setReason('')
       onDone()
@@ -407,7 +407,9 @@ function MembershipBox({ advocateId, membership: m, onDone }) {
       setBusy(false)
     }
   }
-  const chosen = planId || plans.find((p) => p.active)?.id || plans[0]?.id || ''
+  const hasLiveOrQueued = !!(m?.active || m?.upcoming?.length)
+  const grantablePlans = plans.filter((p) => !p.features || p.features.listedInExplore || p.features.receiveClientCases)
+  const chosen = planId || grantablePlans.find((p) => p.active)?.id || grantablePlans[0]?.id || ''
   const mf = m?.active ? m.features : m?.planFeatures
   return (
     <Card className="p-5 flex flex-wrap items-center gap-3">
@@ -438,13 +440,13 @@ function MembershipBox({ advocateId, membership: m, onDone }) {
           <p className="text-[13.5px] text-muted">No membership yet. Without one, this advocate cannot access plan features.</p>
         )}
       </div>
-      {m?.active ? <Pill tone="green">Active</Pill> : m?.revoked ? <Pill tone="red">Revoked</Pill> : <Pill tone="orange">Not active</Pill>}
+      {m?.active ? <Pill tone="green">Active</Pill> : hasLiveOrQueued ? <Pill tone="gold">Queued</Pill> : m?.revoked ? <Pill tone="red">Revoked</Pill> : <Pill tone="orange">Not active</Pill>}
       {isSuper ? (
         <div className="flex items-center gap-2">
-          <Button size="sm" variant="line" onClick={() => setOpen(true)} disabled={!plans.length}>
-            {m?.active ? 'Extend' : 'Grant membership'}
+          <Button size="sm" variant="line" onClick={() => setOpen(true)} disabled={!grantablePlans.length}>
+            {hasLiveOrQueued ? 'Extend' : 'Grant membership'}
           </Button>
-          {m?.active ? (
+          {hasLiveOrQueued ? (
             <Button size="sm" variant="line" onClick={() => setRevokeOpen(true)}>
               Revoke
             </Button>
@@ -455,22 +457,24 @@ function MembershipBox({ advocateId, membership: m, onDone }) {
         <p className="w-full text-[12px] text-orange">Could not load plans ({plansQuery.error}).</p>
       ) : isSuper && !plansQuery.loading && !plans.length ? (
         <p className="w-full text-[12px] text-muted">Create a plan under Membership plans first.</p>
+      ) : isSuper && !plansQuery.loading && plans.length > 0 && !grantablePlans.length ? (
+        <p className="w-full text-[12px] text-muted">Enable at least one feature on a membership plan before granting.</p>
       ) : null}
       <Modal
         open={open}
         onClose={() => !busy && setOpen(false)}
-        title={m?.active ? 'Extend membership' : 'Grant membership'}
+        title={hasLiveOrQueued ? 'Extend membership' : 'Grant membership'}
         footer={
           <Button onClick={() => grant()} loading={busy} disabled={!chosen || reason.trim().length < 5}>
-            {m?.active ? 'Extend' : 'Grant'}
+            {hasLiveOrQueued ? 'Extend' : 'Grant'}
           </Button>
         }>
-        <p className="text-[14px] text-text-2">No payment is taken. {m?.active ? 'The new period starts when the current one ends.' : 'It starts today.'}</p>
+        <p className="text-[14px] text-text-2">No payment is taken. {hasLiveOrQueued ? 'The new period starts when the current one ends.' : 'It starts today.'}</p>
         <Select
           label="Plan"
           value={chosen}
           onChange={(e) => setPlanId(e.target.value)}
-          options={plans.map((p) => {
+          options={grantablePlans.map((p) => {
             const feats = [p.features?.listedInExplore && 'Explore', p.features?.receiveClientCases && 'Cases'].filter(Boolean).join(' + ') || 'No features'
             return { value: p.id, label: `${p.name} · ${p.durationLabel ?? p.durationMonths + ' mo'} · ${feats}${p.active ? '' : ' (hidden)'}` }
           })}

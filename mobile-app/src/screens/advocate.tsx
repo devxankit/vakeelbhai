@@ -804,7 +804,7 @@ export function AdvStatus({ navigation }: P) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waiting]);
   useEffect(() => {
-    if (a?.verification.status === 'approved' && a?.membership?.active) goNext(navigation, a);
+    if (a?.verification.status === 'approved' && (a?.membership || a?.hasCommittedCases)) goNext(navigation, a);
   }, [a, navigation]);
   if (!a) return null;
   const v = a.verification.status;
@@ -1158,7 +1158,7 @@ export function MembershipCardScreen({ navigation }: P) {
                   </T>
                   {!on ? (
                     <T size={11} w="semibold" color={colors.muted}>
-                      {m.active ? tr('Not included') : tr('Expired')}
+                      {m.active ? tr('Not included') : m.revoked ? tr('Revoked') : tr('Expired')}
                     </T>
                   ) : null}
                 </View>
@@ -1476,18 +1476,25 @@ export function AdvCases({ navigation }: P) {
     setItems([]);
   };
   if (!canSeeCases) {
+    const inactive = !a?.membership?.active;
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
         <AppBar title="Cases" />
         <Body>
           <Card style={{ gap: 10 }}>
             <T w="bold" size={15} raw>
-              {`Client cases are not included in your ${a?.membership?.planName ?? 'current'} plan`}
+              {inactive
+                ? a?.membership?.revoked
+                  ? tr('Your membership was revoked')
+                  : a?.membership
+                    ? tr('Your membership has expired')
+                    : tr('Active membership required')
+                : `Client cases are not included in your ${a?.membership?.planName ?? 'current'} plan`}
             </T>
             <T size={13.5} color={colors.muted}>
-              Upgrade your membership plan to receive client cases and submit fee quotes.
+              {inactive ? 'Renew your membership to receive client cases and submit fee quotes.' : 'Upgrade your membership plan to receive client cases and submit fee quotes.'}
             </T>
-            <Button title="Upgrade plan" onPress={() => navigation.navigate('Plans', { renew: true })} />
+            <Button title={inactive ? 'Renew plan' : 'Upgrade plan'} onPress={() => navigation.navigate('Plans', { renew: true })} />
           </Card>
         </Body>
       </View>
@@ -1776,8 +1783,9 @@ export function CaseDetail({ navigation, route }: P) {
 
 export function SendQuote({ navigation, route }: P) {
   const { meta } = useApp();
+  const a = useAdvocateMe();
   const id = route.params?.id;
-  const { data: c, error, reload } = useApi<Case>('/advocate/cases/' + id);
+  const { data: c, error, errorCode, reload } = useApi<Case>('/advocate/cases/' + id);
   const [fee, setFee] = useState('');
   const [scope, setScope] = useState('');
   const initQuote = useRef(false);
@@ -1789,6 +1797,23 @@ export function SendQuote({ navigation, route }: P) {
       setScope(c.quote.scope);
     }
   }, [c?.quote]);
+  if (errorCode === 'FEATURE_NOT_INCLUDED' || errorCode === 'NO_MEMBERSHIP')
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <AppBar title="Send a fee quote" sub={id} onBack={() => navigation.goBack()} />
+        <Body>
+          <Card style={{ gap: 10 }}>
+            <T w="bold" size={15} raw>
+              {!a?.membership?.active ? 'Active membership required for new cases' : `Client cases are not included in your ${a?.membership?.planName ?? 'current'} plan`}
+            </T>
+            <T size={13.5} color={colors.muted} raw>
+              {error}
+            </T>
+            <Button title={!a?.membership?.active ? 'Renew membership' : 'Upgrade plan'} onPress={() => navigation.navigate('Plans', { renew: true })} />
+          </Card>
+        </Body>
+      </View>
+    );
   if (error)
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg }}>

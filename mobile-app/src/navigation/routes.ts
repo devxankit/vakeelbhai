@@ -23,6 +23,6 @@ export function advocateRoute(a: Extract<Me, { kind: 'advocate' }>): { name: str
     return { name: 'AdvReview' };
   }
   if (v !== 'approved') return { name: 'AdvStatus' };
-  if (!a.membership?.active && !a.hasCommittedCases) return { name: 'Plans' };
+  if (!a.membership && !a.hasCommittedCases) return { name: 'Plans' };
   return { name: 'AdvTabs' };
 }

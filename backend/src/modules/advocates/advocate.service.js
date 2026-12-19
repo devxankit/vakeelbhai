@@ -183,7 +183,7 @@ export async function ownView(user) {
   const [profile, docs, committed] = await Promise.all([
     getOrCreateProfile(user._id),
     AdvocateDocument.find({ user: user._id }),
-    ServiceRequest.exists({ advocate: user._id, status: { $in: ['accepted', 'quoted', 'paid', 'done', 'disputed'] } }),
+    ServiceRequest.exists({ advocate: user._id, status: { $in: ['accepted', 'quoted', 'paid', 'done', 'disputed', 'completed', 'refunded'] } }),
   ])
   const courtList = normalizeCourtList(profile)
   return {

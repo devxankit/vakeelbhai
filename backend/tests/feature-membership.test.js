@@ -695,4 +695,92 @@ describe('feature-based advocate membership plans', () => {
       Object.assign(sandbox, orig)
     }
   })
+
+  test('Audit fixes: completed cases keep hasCommittedCases after expiry; zero-feature plans cannot be granted; queued membership revocable', async () => {
+    const gold = (
+      await t.api().post('/api/admin/plans').set(bearer(admin)).send({ name: 'Gold', durationMonths: 1, price: 999, features: { listedInExplore: true, receiveClientCases: true } }).expect(201)
+    ).body.data
+    const emptyDraft = (
+      await t.api().post('/api/admin/plans').set(bearer(admin)).send({ name: 'Empty Draft', durationMonths: 1, price: null, active: false, features: { listedInExplore: false, receiveClientCases: false } }).expect(201)
+    ).body.data
+
+    const adv = await verifiedAdvocate('9876507001', 'Completed Work Adv')
+    const client = await verifiedClient('9876599070')
+
+    // Zero-feature plan cannot be granted by admin
+    const noFeatGrant = await t
+      .api()
+      .post('/api/admin/advocates/' + adv.id + '/membership')
+      .set(bearer(admin))
+      .send({ planId: emptyDraft.id, reason: 'Testing grant guard' })
+      .expect(400)
+    assert.equal(noFeatGrant.body.error.code, 'BAD_REQUEST')
+    assert.equal(noFeatGrant.body.error.details, 'NO_FEATURES')
+
+    await payMembership(adv.tok, gold.id)
+    const req1 = (await t.api().post('/api/client/requests').set(bearer(client.tok)).send({ category: 'criminal', issue: 'Need bail consultation in Indore.', district: 'Indore', language: 'Hindi' }).expect(201)).body.data
+    await t.api().post('/api/admin/requests/' + req1.id + '/assign').set(bearer(admin)).send({ advocateId: adv.id }).expect(200)
+    await t.api().post('/api/advocate/cases/' + req1.id + '/accept').set(bearer(adv.tok)).expect(200)
+    await t.api().post('/api/advocate/cases/' + req1.id + '/quote').set(bearer(adv.tok)).send({ fee: 4000, scope: 'Consultation & filing' }).expect(200)
+    const sco = (await t.api().post('/api/client/requests/' + req1.id + '/checkout').set(bearer(client.tok)).send({ useWallet: false }).expect(201)).body.data
+    const sg = (await t.api().post('/api/payments/' + sco.payment.id + '/sandbox-pay').set(bearer(client.tok)).expect(200)).body.data
+    await t.api().post('/api/payments/' + sco.payment.id + '/verify').set(bearer(client.tok)).send(sg).expect(200)
+    await t.api().post('/api/advocate/cases/' + req1.id + '/done').set(bearer(adv.tok)).expect(200)
+    await t.api().post('/api/client/requests/' + req1.id + '/confirm').set(bearer(client.tok)).send({ rating: 5 }).expect(200)
+
+    // Expire membership after the case has completed
+    await Membership.updateMany({ user: adv.id, revokedAt: null }, { $set: { endAt: new Date(Date.now() - 1000) } })
+    const meExp = (await t.api().get('/api/advocate/profile').set(bearer(adv.tok)).expect(200)).body.data
+    assert.equal(meExp.membership.active, false)
+    assert.equal(meExp.hasCommittedCases, true)
+    const doneCases = (await t.api().get('/api/advocate/cases?tab=completed').set(bearer(adv.tok)).expect(200)).body.data
+    assert.deepEqual(doneCases.map((c) => c.id), [req1.id])
+
+    // Queued future membership (active: false, upcoming: [future]) can still be inspected and revoked by admin
+    await Membership.create({
+      user: adv.id,
+      plan: gold.id,
+      planName: gold.name,
+      memberId: meExp.membership.memberId,
+      durationValue: 1,
+      durationUnit: 'months',
+      features: gold.features,
+      startAt: new Date(Date.now() + 86400000),
+      endAt: new Date(Date.now() + 31 * 86400000),
+      source: 'admin_grant',
+      reason: 'Future queued period',
+    })
+    const queuedSum = (await t.api().get('/api/advocate/profile').set(bearer(adv.tok)).expect(200)).body.data.membership
+    assert.equal(queuedSum.active, false)
+    assert.equal(queuedSum.upcoming.length, 1)
+    const revokedQueued = (
+      await t.api().post('/api/admin/advocates/' + adv.id + '/membership/revoke').set(bearer(admin)).send({ reason: 'Cancel queued period' }).expect(200)
+    ).body.data
+    assert.equal(revokedQueued.active, false)
+    assert.equal(revokedQueued.upcoming.length, 0)
+
+    // Standalone queued period (without an earlier expired period) reports revoked: true when revoked
+    const adv2 = await verifiedAdvocate('9876507002', 'Queued Only Adv')
+    await Membership.create({
+      user: adv2.id,
+      plan: gold.id,
+      planName: gold.name,
+      memberId: 'VB-AD-9901',
+      durationValue: 1,
+      durationUnit: 'months',
+      features: gold.features,
+      startAt: new Date(Date.now() + 86400000),
+      endAt: new Date(Date.now() + 31 * 86400000),
+      source: 'admin_grant',
+      reason: 'Standalone queued period',
+    })
+    const queuedOnly = (await t.api().get('/api/advocate/profile').set(bearer(adv2.tok)).expect(200)).body.data.membership
+    assert.equal(queuedOnly.active, false)
+    assert.equal(queuedOnly.upcoming.length, 1)
+    const revStandalone = (
+      await t.api().post('/api/admin/advocates/' + adv2.id + '/membership/revoke').set(bearer(admin)).send({ reason: 'Cancel standalone queued' }).expect(200)
+    ).body.data
+    assert.equal(revStandalone.revoked, true)
+    assert.equal(revStandalone.upcoming.length, 0)
+  })
 })

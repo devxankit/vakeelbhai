@@ -220,6 +220,9 @@ export function adminAdvocateRoutes() {
       if (!plan) throw notFound('Plan')
       const dur = planDuration(plan)
       const features = normalizeFeatures(plan.features)
+      if (!features.listedInExplore && !features.receiveClientCases) {
+        throw badRequest('This plan has no enabled features and cannot be granted', 'NO_FEATURES')
+      }
       await withTransaction(async (session) => {
         await lockAdvocateMembership(u._id, session)
         const latest = await Membership.findOne({ user: u._id, revokedAt: null }).sort({ endAt: -1 }).session(session)

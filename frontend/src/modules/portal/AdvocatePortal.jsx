@@ -110,7 +110,7 @@ export default function AdvocatePortal() {
     )
   if (me === undefined || !meta) return <PageLoader />
   // Verified with an active membership, or holding committed in-progress cases that must be completed.
-  if (me.verification.status === 'approved' && (me.membership?.active || me.hasCommittedCases)) {
+  if (me.verification.status === 'approved' && (me.membership || me.hasCommittedCases)) {
     return <AdvocateArea me={me} meta={meta} onLogout={logout} onDeleteAccount={deleteAccount} onRefresh={load} />
   }
 

@@ -378,14 +378,25 @@ function Cases({ me, meta, cases }) {
   const counts = tabMeta?.counts ?? cases.stats?.counts
   const shown = rows ?? []
   if (!canSeeCases) {
+    const inactive = !me.membership?.active
     return (
       <div className="flex flex-col gap-4">
         <PageHead title="Cases" />
         <Card className="p-5 flex flex-col items-start gap-2.5">
-          <p className="font-bold text-[15px]">Client cases are not included in your {me.membership?.planName ?? 'current'} plan</p>
-          <p className="text-[13.5px] text-muted">Upgrade to a membership plan that includes receiving and handling client cases.</p>
+          <p className="font-bold text-[15px]">
+            {inactive
+              ? me.membership?.revoked
+                ? 'Your membership was revoked'
+                : me.membership
+                  ? 'Your membership has expired'
+                  : 'Active membership required'
+              : `Client cases are not included in your ${me.membership?.planName ?? 'current'} plan`}
+          </p>
+          <p className="text-[13.5px] text-muted">
+            {inactive ? 'Renew your membership to receive client cases and submit fee quotes.' : 'Upgrade to a membership plan that includes receiving and handling client cases.'}
+          </p>
           <Link to="/advocate/membership/plans">
-            <Button size="sm">Upgrade plan</Button>
+            <Button size="sm">{inactive ? 'Renew plan' : 'Upgrade plan'}</Button>
           </Link>
         </Card>
       </div>
@@ -884,7 +895,11 @@ function MembershipCardPage({ me }) {
         </Card>
       ) : null}
       <Note icon={ShieldCheck}>
-        Renewing extends your membership from the end of your latest period ({dateShort(new Date(m.totalEndAt ?? m.endAt).getTime())}).
+        {m.revoked
+          ? 'Your previous membership was revoked. Purchasing a plan starts a new period today.'
+          : m.active || m.upcoming?.length
+            ? `Renewing extends your membership from the end of your latest period (${dateShort(new Date(m.totalEndAt ?? m.endAt).getTime())}).`
+            : `Your previous membership expired on ${dateShort(new Date(m.endAt).getTime())}. Renewing starts a new period today.`}
       </Note>
       <Link to="/advocate/membership/plans">
         <Button variant="line" className="w-full">
