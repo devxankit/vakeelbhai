@@ -15,7 +15,7 @@ import { ReasonModal } from './money'
 
 const when = (d) => (d ? dateShort(new Date(d).getTime()) + ', ' + time(new Date(d).getTime()) : '—')
 
-export const TOPIC_LABEL = { payments: 'Payments', membership: 'Membership', services: 'Legal services', echallan: 'e-Challan', gst: 'GST filing', account: 'Account', technical: 'Technical issue', other: 'Other' }
+export const TOPIC_LABEL = { payments: 'Payments', membership: 'Membership', services: 'Legal services', echallan: 'e-Challan', gst: 'GST filing', itr: 'ITR filing', account: 'Account', technical: 'Technical issue', other: 'Other' }
 const TICKET_TONE = { open: 'orange', answered: 'blue', closed: 'neutral' }
 const TICKET_LABEL = { open: 'Waiting for us', answered: 'Answered', closed: 'Closed' }
 
@@ -146,7 +146,15 @@ export function HelpDesk() {
 }
 
 const refLink = (ref) =>
-  ref.startsWith('VB-') ? '/admin/requests/' + ref : ref.startsWith('EC-') ? '/admin/challans/' + ref : ref.startsWith('GST-') ? '/admin/gst-filings/' + ref : null
+  ref.startsWith('VB-')
+    ? '/admin/requests/' + ref
+    : ref.startsWith('EC-')
+      ? '/admin/challans/' + ref
+      : ref.startsWith('GST-')
+        ? '/admin/gst-filings/' + ref
+        : ref.startsWith('ITR-')
+          ? '/admin/itr-filings/' + ref
+          : null
 
 export function HelpDeskTicket() {
   const { id } = useParams()
@@ -423,7 +431,7 @@ export function ChallanDetail() {
           <Card className="p-4 flex flex-col gap-2.5">
             <p className="text-[12px] font-semibold text-muted">Bill</p>
             <BillRow label={'Challans (' + o.items.length + ')'} value={inr(o.amounts.challans)} />
-            <BillRow label="Vakeel Bhai charge" value={inr(o.amounts.fee)} />
+            <BillRow label="Legal charges" value={inr(o.amounts.fee)} />
             <BillRow label={'GST on charge (' + o.amounts.gstPercent + '%)'} value={inr(o.amounts.gst)} />
             <BillRow label="Client paid" value={inr(o.amounts.total)} strong />
             {o.payment ? <p className="text-[12px] text-muted">Payment {o.payment.id} · {o.payment.provider} · {o.payment.status}</p> : null}

@@ -20,7 +20,7 @@ const { Settings } = await import('../src/modules/settings/settings.model.js')
 const { Otp } = await import('../src/modules/auth/otp.model.js')
 const { checkMoney } = await import('../src/modules/payments/moneyCheck.js')
 const { ChallanOrder } = await import('../src/modules/challans/challan.models.js')
-const DOCS = ['districtBar', 'stateBar', 'enrolment', 'aadhaarFront', 'aadhaarBack']
+const DOCS = ['districtBar', 'stateBar', 'enrolment', 'cop', 'aadhaarFront', 'aadhaarBack']
 
 async function setupAdvocate(phone = '9876511001', name = 'Rohan Malhotra', approve = true) {
   const s = await loginUser(t, phone, 'advocate')
@@ -29,7 +29,7 @@ async function setupAdvocate(phone = '9876511001', name = 'Rohan Malhotra', appr
     .api()
     .patch('/api/advocate/profile')
     .set(bearer(tok))
-    .send({ name, email: phone + '@example.com', address: '1 Court Road', state: 'Madhya Pradesh', district: 'Indore', practice: ['criminal'], experienceYears: 10, courts: 'Indore District Court', enrolmentNumber: 'MP/' + phone.slice(-4) + '/2014' })
+    .send({ name, email: phone + '@example.com', address: '1 Court Road', state: 'Madhya Pradesh', district: 'Indore', practice: ['criminal'], experienceYears: 10, courts: 'Indore District Court', enrolmentNumber: 'MP/' + phone.slice(-4) + '/2014', copNumber: 'COP/' + phone.slice(-4) + '/2020' })
     .expect(200)
   await t.api().put('/api/advocate/photo').set(bearer(tok)).attach('file', PNG, 'p.png').expect(200)
   for (const k of DOCS) await t.api().put('/api/advocate/documents/' + k).set(bearer(tok)).attach('file', PNG, 'd.png').expect(200)

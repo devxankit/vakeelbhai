@@ -18,19 +18,19 @@ const plate = z
   .transform(normalisePlate)
   .refine((p) => PLATE_RE.test(p), 'Enter a valid number plate, e.g. MP 09 AB 1234')
 
-/* ================================================================== client */
+/* ================================================================== client & advocate */
 
-export function clientChallanRoutes() {
+function challanRoutesFor(role) {
   const r = Router()
-  r.use(requireUser('client'))
+  r.use(requireUser(role))
 
   r.get('/vehicles', async (req, res) => {
     const list = await Vehicle.find({ user: req.auth.id, removedAt: null }).sort({ createdAt: 1 }).lean()
     ok(res, list.map(vehicleView))
   })
 
-  /** Add a vehicle (type + number plate). Adding a removed one brings it back. */
-  r.post('/vehicles', validate({ body: z.object({ plate, type: z.enum(VEHICLE_TYPES) }) }), async (req, res) => {
+  /** Add a vehicle (number plate; vehicle type optional). Adding a removed one brings it back. */
+  r.post('/vehicles', validate({ body: z.object({ plate, type: z.enum(VEHICLE_TYPES).default('other') }) }), async (req, res) => {
     const { plate: p, type } = req.valid.body
     const count = await Vehicle.countDocuments({ user: req.auth.id, removedAt: null })
     if (count >= 10) throw conflict('You can save up to 10 vehicles', 'TOO_MANY_VEHICLES')
@@ -77,6 +77,9 @@ export function clientChallanRoutes() {
   return r
 }
 
+export const clientChallanRoutes = () => challanRoutesFor('client')
+export const advocateChallanRoutes = () => challanRoutesFor('advocate')
+
 /* ================================================================== admin */
 
 export function adminChallanRoutes() {
@@ -97,11 +100,16 @@ export function adminChallanRoutes() {
       }
       // Waiting orders: the closest deadline first.
       const sort = q.status === 'processing' ? { dueBy: 1 } : { updatedAt: -1 }
-      const [items, total] = await Promise.all([ChallanOrder.find(f).sort(sort).skip(pg.skip).limit(pg.limit).populate('user', 'name phone').lean(), ChallanOrder.countDocuments(f)])
+      const [items, total] = await Promise.all([ChallanOrder.find(f).sort(sort).skip(pg.skip).limit(pg.limit).populate('user', 'name phone role').lean(), ChallanOrder.countDocuments(f)])
       const now = Date.now()
       ok(
         res,
-        items.map((o) => ({ ...orderView(o), client: o.user?.name || 'Client', clientPhone: o.user?.phone ?? null, overdue: o.status === 'processing' && o.dueBy && new Date(o.dueBy).getTime() < now })),
+        items.map((o) => ({
+          ...orderView(o),
+          client: o.user?.name ? (o.user.role === 'advocate' ? 'Adv. ' + o.user.name : o.user.name) : o.user?.role === 'advocate' ? 'Advocate' : 'Client',
+          clientPhone: o.user?.phone ?? null,
+          overdue: o.status === 'processing' && o.dueBy && new Date(o.dueBy).getTime() < now,
+        })),
         pageMeta(pg, total),
       )
     },
@@ -110,8 +118,9 @@ export function adminChallanRoutes() {
   r.get('/:number', validate({ params: orderParam }), async (req, res) => {
     const o = await ChallanOrder.findOne({ number: req.valid.params.number }).populate('payment').lean()
     if (!o) throw notFound('e-Challan order')
-    const u = await User.findById(o.user).select('name phone').lean()
-    ok(res, { ...orderView(o), client: { id: String(o.user), name: u?.name || 'Client', phone: u?.phone ?? null }, payment: o.payment ? { ...paymentView(o.payment), provider: o.payment.provider, gatewayPaymentId: o.payment.gatewayPaymentId ?? null } : null, overdue: o.status === 'processing' && o.dueBy < new Date() })
+    const u = await User.findById(o.user).select('name phone role').lean()
+    const clientName = u?.name ? (u.role === 'advocate' ? 'Adv. ' + u.name : u.name) : u?.role === 'advocate' ? 'Advocate' : 'Client'
+    ok(res, { ...orderView(o), client: { id: String(o.user), name: clientName, phone: u?.phone ?? null }, payment: o.payment ? { ...paymentView(o.payment), provider: o.payment.provider, gatewayPaymentId: o.payment.gatewayPaymentId ?? null } : null, overdue: o.status === 'processing' && o.dueBy < new Date() })
   })
 
   /** Our team paid the department: record its receipt or transaction number. */

@@ -1,15 +1,14 @@
 import crypto from 'node:crypto'
 import { Router } from 'express'
 import { z } from 'zod'
-import { env } from '../../config/env.js'
 import { withTransaction } from '../../config/db.js'
 import { validate } from '../../middleware/validate.js'
 import { requireAdmin, requireUser } from '../../middleware/auth.js'
 import { singleImage } from '../../middleware/upload.js'
-import { badRequest, conflict, notFound } from '../../utils/errors.js'
+import { badRequest, conflict, forbidden, notFound } from '../../utils/errors.js'
 import { created, escapeRegex, ok, pageArgs, pageMeta } from '../../utils/http.js'
 import { toPaise, toRupees, twoDp } from '../../utils/money.js'
-import { removePrivate, savePrivate, sendPrivate } from '../../providers/storage/privateFiles.js'
+import { sendPrivate } from '../../providers/storage/privateFiles.js'
 import { gateway } from '../../providers/payments/index.js'
 import { toAdmins, toUser } from '../../realtime/io.js'
 import { audit } from '../audit/audit.service.js'
@@ -21,12 +20,14 @@ import { Payment } from '../payments/payment.models.js'
 import { cancelOpenForGst, paymentView, refundPayment } from '../payments/payment.service.js'
 import { SupportMessage, SupportTicket } from '../support/support.models.js'
 import { notifyUser } from '../notifications/notifications.js'
+import { snapshotChecklistFor } from '../documents/documentRequirement.service.js'
+import { FILING_MAX_DOCS, deleteFilingDoc, hasDocOverride, missingRequiredDocs, replaceOrAddFilingDoc, startLockedFilingCheckout } from '../documents/filingHelpers.js'
 import { GST_RETURN_TYPES, GST_STATUS, GstFiling } from './gstfiling.models.js'
 
 const numberParam = z.object({ number: z.string().regex(/^GST-\d{4,9}$/, 'Invalid request') })
-const MAX_DOCS = 10
+const MAX_DOCS = FILING_MAX_DOCS
 const iso = (d) => (d ? new Date(d).toISOString() : null)
-const STATUS_TEXT = { requested: 'Requested', in_review: 'In review', documents_needed: 'Documents needed', filed: 'Filed', closed: 'Closed' }
+const STATUS_TEXT = { draft: 'Draft', requested: 'Requested', in_review: 'In review', documents_needed: 'Documents needed', filed: 'Filed', closed: 'Closed' }
 
 export function gstView(g, settings) {
   const gstBp = settings?.gstBp ?? 1800
@@ -34,20 +35,33 @@ export function gstView(g, settings) {
   const feePaise = paidAmt ? paidAmt.basePaise : g.feePaise
   const t = feePaise != null ? membershipTotal(feePaise, paidAmt ? (g.paidPayment.rates?.gstBp ?? gstBp) : gstBp) : null
   const refunded = g.paidPayment?.status === 'refunded'
+  const missing = missingRequiredDocs(g)
   return {
     id: g.number,
     returnType: g.returnType,
     gstin: g.gstin,
     businessName: g.businessName,
     period: g.period,
+    contactPhone: g.contactPhone ?? '',
+    contactEmail: g.contactEmail ?? '',
     note: g.note,
-    docs: g.docs.map((d) => ({ id: String(d._id), name: d.name ?? '', at: iso(d.createdAt) })),
+    docChecklist: (g.docChecklist ?? []).map((c) => ({
+      key: c.key,
+      name: c.name,
+      description: c.description ?? '',
+      required: !!c.required,
+      order: c.order ?? 0,
+    })),
+    missingRequiredDocs: missing,
+    docOverride: g.docOverride?.at ? { reason: g.docOverride.reason || '', at: iso(g.docOverride.at) } : null,
+    docs: g.docs.map((d) => ({ id: String(d._id), name: d.name ?? '', requirementKey: d.requirementKey || null, at: iso(d.createdAt) })),
     status: g.status,
     fee: paidAmt
       ? { fee: toRupees(paidAmt.basePaise), gst: toRupees(paidAmt.gstPaise), total: toRupees(paidAmt.basePaise + paidAmt.gstPaise), gstPercent: (g.paidPayment.rates?.gstBp ?? gstBp) / 100 }
       : t
         ? { fee: toRupees(t.basePaise), gst: toRupees(t.gstPaise), total: toRupees(t.totalPaise), gstPercent: gstBp / 100 }
         : null,
+    feeWaived: g.feePaise === 0 && !g.paidAt,
     paid: !!g.paidAt && !refunded,
     refunded,
     paidAt: iso(g.paidAt),
@@ -104,6 +118,8 @@ export function clientGstRoutes() {
           gstin: z.union([z.literal(''), z.string().trim().toUpperCase().regex(/^[0-9]{2}[A-Z0-9]{13}$/, 'Enter a valid 15-character GSTIN')]).default(''),
           businessName: z.string().trim().max(120).default(''),
           period: z.string().trim().max(40).default(''),
+          contactPhone: z.union([z.literal(''), z.string().trim().regex(/^[6-9]\d{9}$/, 'Enter a 10-digit mobile number')]).default(''),
+          contactEmail: z.union([z.literal(''), z.string().trim().email('Enter a valid email address').max(120)]).default(''),
           note: z.string().trim().max(1000).default(''),
         })
         .refine((b) => b.returnType === 'New GST registration' || b.gstin, { message: 'Enter your GSTIN', path: ['gstin'] })
@@ -112,32 +128,91 @@ export function clientGstRoutes() {
     }),
     async (req, res) => {
       const b = req.valid.body
+      const docChecklist = b.returnType === 'New GST registration' ? await snapshotChecklistFor('gst') : []
+      const needsDocs = docChecklist.some((c) => c.required)
       const g = await withTransaction(async (session) => {
         const number = 'GST-' + (await nextSeq('gstFiling', 1000, session))
-        const tnum = 'HD-' + (await nextSeq('supportTicket', 1000, session))
-        const [t] = await SupportTicket.create([{ number: tnum, user: req.auth.id, role: 'client', topic: 'gst', subject: b.returnType + (b.period ? ' · ' + b.period : '') + ' (' + number + ')', ref: number }], { session })
-        await SupportMessage.create([{ ticket: t._id, from: 'system', kind: 'text', text: 'GST request ' + number + ' received. Our team reviews it, tells you the fee, and replies here.' }], { session })
-        const [doc] = await GstFiling.create([{ number, user: req.auth.id, ...b, ticket: t._id, events: [{ status: 'requested', at: new Date() }] }], { session })
+        let ticketId = undefined
+        if (!needsDocs) {
+          const tnum = 'HD-' + (await nextSeq('supportTicket', 1000, session))
+          const [t] = await SupportTicket.create([{ number: tnum, user: req.auth.id, role: 'client', topic: 'gst', subject: b.returnType + (b.period ? ' · ' + b.period : '') + ' (' + number + ')', ref: number }], { session })
+          await SupportMessage.create([{ ticket: t._id, from: 'system', kind: 'text', text: 'GST request ' + number + ' received. Our team reviews it, tells you the fee, and replies here.' }], { session })
+          ticketId = t._id
+        }
+        const initialStatus = needsDocs ? 'draft' : 'requested'
+        const [doc] = await GstFiling.create([{ number, user: req.auth.id, ...b, docChecklist, status: initialStatus, ticket: ticketId, events: [{ status: initialStatus, at: new Date(), ...(needsDocs ? { note: 'Draft created; upload required documents to submit' } : {}) }] }], { session })
         return doc
       })
-      notify(g)
+      if (!needsDocs) notify(g)
       created(res, gstView(await withTicket(g), await getSettings()))
     },
   )
+
+  r.post('/:number/submit', validate({ params: numberParam }), async (req, res) => {
+    const g = await own(req)
+    if (g.status !== 'draft') throw conflict('This request has already been submitted', 'ALREADY_SUBMITTED')
+    const missing = missingRequiredDocs(g)
+    if (missing.length) throw conflict('Upload required documents before submitting: ' + missing.map((m) => m.name).join(', '), 'INCOMPLETE_DOCUMENTS')
+    const upd = await withTransaction(async (session) => {
+      const fresh = await GstFiling.findOne({ _id: g._id, status: 'draft' }).session(session)
+      if (!fresh) throw conflict('This request has already been submitted', 'ALREADY_SUBMITTED')
+      const freshMissing = missingRequiredDocs(fresh)
+      if (freshMissing.length) throw conflict('Upload required documents before submitting: ' + freshMissing.map((m) => m.name).join(', '), 'INCOMPLETE_DOCUMENTS')
+      let ticketId = fresh.ticket
+      if (!ticketId) {
+        const tnum = 'HD-' + (await nextSeq('supportTicket', 1000, session))
+        const [t] = await SupportTicket.create([{ number: tnum, user: req.auth.id, role: 'client', topic: 'gst', subject: fresh.returnType + (fresh.period ? ' · ' + fresh.period : '') + ' (' + fresh.number + ')', ref: fresh.number }], { session })
+        await SupportMessage.create([{ ticket: t._id, from: 'system', kind: 'text', text: 'GST request ' + fresh.number + ' received. Our team reviews it, tells you the fee, and replies here.' }], { session })
+        ticketId = t._id
+      }
+      return GstFiling.findByIdAndUpdate(
+        fresh._id,
+        { $set: { status: 'requested', ticket: ticketId }, $push: { events: { status: 'requested', at: new Date(), note: 'Submitted for review' } } },
+        { new: true, session },
+      )
+    })
+    notify(upd)
+    ok(res, gstView(await withTicket(upd), await getSettings()))
+  })
 
   r.get('/:number', validate({ params: numberParam }), async (req, res) => ok(res, gstView(await withTicket(await own(req)), await getSettings())))
 
   r.post('/:number/documents', validate({ params: numberParam }), singleImage('file'), async (req, res) => {
     const g = await own(req)
     if (['filed', 'closed'].includes(g.status)) throw conflict('This request is closed')
-    const saved = await savePrivate(req.file.buffer, req.auth.id)
-    const upd = await GstFiling.findOneAndUpdate({ _id: g._id, [`docs.${MAX_DOCS - 1}`]: { $exists: false } }, { $push: { docs: { file: { ...saved, mime: req.file.mime, uploadedAt: new Date() }, name: String(req.body?.name ?? '').slice(0, 80) } } }, { new: true })
-    if (!upd) {
-      await removePrivate(saved.path)
-      throw conflict('You can add up to ' + MAX_DOCS + ' documents')
-    }
+    const name = String(req.body?.name ?? '').trim().slice(0, 80)
+    const requirementKey = String(req.body?.requirementKey ?? '').trim().slice(0, 60)
+    const replaceDocId = String(req.body?.replaceDocId ?? '').trim()
+    const replaceReq = req.body?.replace === 'true' || req.body?.replace === true
+    if (replaceDocId && !/^[a-f0-9]{24}$/.test(replaceDocId)) throw badRequest('Invalid document id')
+
+    const upd = await replaceOrAddFilingDoc({
+      Model: GstFiling,
+      filingId: g._id,
+      userId: req.auth.id,
+      file: req.file,
+      name,
+      requirementKey,
+      replaceDocId,
+      replaceReq,
+      maxDocs: MAX_DOCS,
+      entityLabel: 'GST request',
+    })
     notify(upd)
     created(res, gstView(await withTicket(upd), await getSettings()))
+  })
+
+  r.delete('/:number/documents/:did', validate({ params: numberParam.extend({ did: z.string().regex(/^[a-f0-9]{24}$/) }) }), async (req, res) => {
+    const g = await own(req)
+    const upd = await deleteFilingDoc({
+      Model: GstFiling,
+      filingId: g._id,
+      userId: req.auth.id,
+      docId: req.valid.params.did,
+      entityLabel: 'GST request',
+    })
+    notify(upd)
+    ok(res, gstView(await withTicket(upd), await getSettings()))
   })
 
   r.get('/:number/documents/:did', validate({ params: numberParam.extend({ did: z.string().regex(/^[a-f0-9]{24}$/) }) }), async (req, res) => {
@@ -150,32 +225,33 @@ export function clientGstRoutes() {
   /** Pay the fee the team set (fee + GST). */
   r.post('/:number/checkout', validate({ params: numberParam }), async (req, res) => {
     const g = await own(req)
+    if (g.status === 'draft') throw conflict('Submit your application before paying', 'DRAFT_APPLICATION')
+    if (missingRequiredDocs(g).length && !hasDocOverride(g)) throw conflict('Required documents are missing', 'INCOMPLETE_DOCUMENTS')
     if (g.feePaise == null) throw conflict('Our team has not set the fee yet', 'NO_FEE')
+    if (g.feePaise === 0) throw conflict('Fee is waived; no payment required', 'FEE_WAIVED')
     if (g.paidAt) throw conflict('Already paid', 'ALREADY_PAID')
     if (g.status === 'closed') throw conflict('This request is closed')
     const settings = await getSettings()
     const t = membershipTotal(g.feePaise, settings.gstBp)
     if (t.totalPaise <= 0) throw badRequest('Nothing to pay')
     const provider = gateway()
-    const payment = await withTransaction(async (session) => {
-      const open = await Payment.find({ gstFiling: g._id, status: 'created' }).session(session)
-      for (const p of open) await Payment.updateOne({ _id: p._id, status: 'created' }, { $set: { status: 'cancelled', failureReason: 'A new checkout was started' } }, { session })
-      const [p] = await Payment.create(
-        [{ number: 'PAY-' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase(), user: req.auth.id, purpose: 'gst', gstFiling: g._id, amounts: { feePaise: t.pricePaise, basePaise: t.basePaise, gstPaise: t.gstPaise, totalPaise: t.totalPaise }, rates: { gstBp: settings.gstBp }, provider: provider.name, expiresAt: new Date(Date.now() + env.PAYMENT_EXPIRY_MINUTES * 60000) }],
-        { session },
-      )
-      return p
+    const { payment, reused } = await startLockedFilingCheckout({
+      Model: GstFiling,
+      filingId: g._id,
+      userId: req.auth.id,
+      purpose: 'gst',
+      filingField: 'gstFiling',
+      filingNumber: g.number,
+      totals: t,
+      gstBp: settings.gstBp,
+      provider,
+      createPaymentNumber: () => 'PAY-' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase(),
     })
-    try {
-      const { orderId } = await provider.createOrder({ amountPaise: t.totalPaise, receipt: payment.number, notes: { purpose: 'gst', request: g.number, payment: payment.number } })
-      payment.orderId = orderId
-      await payment.save()
-    } catch (e) {
-      await Payment.updateOne({ _id: payment._id, status: 'created' }, { $set: { status: 'failed', failureReason: 'Gateway order failed' } })
-      throw e
-    }
     const pc = provider.publicConfig()
-    created(res, { payment: paymentView(payment), gateway: { provider: pc.provider, keyId: pc.keyId ?? null, orderId: payment.orderId, amount: t.totalPaise, currency: 'INR' } })
+    res.status(reused ? 200 : 201).json({
+      success: true,
+      data: { payment: paymentView(payment), gateway: { provider: pc.provider, keyId: pc.keyId ?? null, orderId: payment.orderId, amount: payment.amounts.totalPaise, currency: 'INR' } },
+    })
   })
 
   return r
@@ -187,11 +263,20 @@ export function adminGstRoutes() {
   const r = Router()
   r.use(requireAdmin())
 
-  r.get('/', validate({ query: z.object({ status: z.enum([...GST_STATUS, 'open', 'all']).default('open'), q: z.string().trim().max(30).optional(), page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }), async (req, res) => {
+  r.get('/', validate({ query: z.object({ status: z.enum([...GST_STATUS, 'open', 'all']).default('open'), q: z.string().trim().max(40).optional(), page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }), async (req, res) => {
     const q = req.valid.query
     const pg = pageArgs({ limit: 25, ...q })
     const f = q.status === 'all' ? {} : q.status === 'open' ? { status: { $in: ['requested', 'in_review', 'documents_needed'] } } : { status: q.status }
-    if (q.q) f.$or = [{ number: new RegExp(escapeRegex(q.q), 'i') }, { gstin: new RegExp(escapeRegex(q.q.toUpperCase()), 'i') }]
+    if (q.q) {
+      const re = new RegExp(escapeRegex(q.q), 'i')
+      const matchingUsers = await User.find({ $or: [{ name: re }, { phone: re }] }).distinct('_id')
+      f.$or = [
+        { number: re },
+        { gstin: new RegExp(escapeRegex(q.q.toUpperCase()), 'i') },
+        { businessName: re },
+        ...(matchingUsers.length ? [{ user: { $in: matchingUsers } }] : []),
+      ]
+    }
     const [items, total, settings] = await Promise.all([GstFiling.find(f).sort({ updatedAt: q.status === 'open' ? 1 : -1 }).skip(pg.skip).limit(pg.limit).populate('user', 'name phone'), GstFiling.countDocuments(f), getSettings()])
     ok(res, await Promise.all(items.map(async (g) => ({ ...gstView(await withTicket(g), settings), client: g.user?.name || 'Client', clientPhone: g.user?.phone ?? null }))), pageMeta(pg, total))
   })
@@ -222,39 +307,75 @@ export function adminGstRoutes() {
           fee: z.number().min(0).max(1_000_000).refine(twoDp, 'Use at most two decimal places').optional(),
           filedRef: z.string().trim().max(40).optional(),
           note: z.string().trim().max(500).optional(),
+          overrideMissingDocs: z.boolean().optional(),
+          overrideReason: z.string().trim().max(300).optional(),
         })
         .refine((b) => b.status !== 'filed' || (b.filedRef && b.filedRef.length >= 5), { message: 'Enter the acknowledgement number (ARN)', path: ['filedRef'] }),
     }),
     async (req, res) => {
       const b = req.valid.body
+      if (b.status === 'draft') throw badRequest('Cannot move a request back to draft')
       const upd = await withTransaction(async (session) => {
         const g = await GstFiling.findOne({ number: req.valid.params.number }).session(session)
         if (!g) throw notFound('GST request')
         if (g.status === 'closed') throw conflict('This request is closed')
+        const missing = missingRequiredDocs(g)
+        const docBlocked = missing.length > 0 && !hasDocOverride(g)
+        const needsGate = b.status === 'filed' || (b.status === 'in_review' && b.fee !== undefined)
+        let didOverride = false
+        if ((g.status === 'draft' && b.status !== 'closed') || (docBlocked && needsGate)) {
+          if (b.overrideMissingDocs) {
+            if (req.auth.role !== 'super_admin') throw forbidden('Only a super admin can override missing documents')
+            if (!b.overrideReason || b.overrideReason.length < 5) throw badRequest('Provide an override reason (at least 5 characters)')
+            didOverride = true
+          } else {
+            throw conflict(
+              g.status === 'draft' ? 'Client has not submitted this draft yet' : 'Required documents are missing: ' + missing.map((m) => m.name).join(', '),
+              g.status === 'draft' ? 'DRAFT_APPLICATION' : 'INCOMPLETE_DOCUMENTS',
+            )
+          }
+        }
         const effectiveFee = b.fee !== undefined ? toPaise(b.fee) : g.feePaise
         if (b.fee !== undefined && g.paidAt) throw conflict('The fee is already paid and cannot change', 'ALREADY_PAID')
-        if (b.status === 'filed' && effectiveFee != null && effectiveFee > 0 && !g.paidAt) throw conflict('The client has not paid the fee yet', 'NOT_PAID')
+        if (b.status === 'filed' && effectiveFee == null) throw conflict('Set a fee (or 0 to waive) before marking filed', 'NO_FEE')
+        if (b.status === 'filed' && effectiveFee > 0 && !g.paidAt) throw conflict('The client has not paid the fee yet', 'NOT_PAID')
         if (b.fee !== undefined || b.status === 'closed' || b.status === 'filed') {
           await cancelOpenForGst(session, g._id, 'GST filing updated by admin')
         }
+        let ticketId = g.ticket
+        if (g.status === 'draft' && didOverride && !ticketId) {
+          const tnum = 'HD-' + (await nextSeq('supportTicket', 1000, session))
+          const [t] = await SupportTicket.create([{ number: tnum, user: g.user, role: 'client', topic: 'gst', subject: g.returnType + (g.period ? ' · ' + g.period : '') + ' (' + g.number + ')', ref: g.number }], { session })
+          await SupportMessage.create([{ ticket: t._id, from: 'system', kind: 'text', text: 'GST request ' + g.number + ' opened by admin override.' }], { session })
+          ticketId = t._id
+        }
         const set = { status: b.status }
+        if (ticketId && !g.ticket) set.ticket = ticketId
+        if (didOverride) set.docOverride = { reason: b.overrideReason, by: req.auth.id, at: new Date() }
         if (b.fee !== undefined) set.feePaise = toPaise(b.fee)
         if (b.filedRef) set.filedRef = b.filedRef
+        const pushEvents = [{ status: b.status, at: new Date(), note: b.note ?? (b.fee !== undefined ? (b.fee === 0 ? 'Fee waived (₹0)' : 'Fee set: ₹' + b.fee) : undefined) }]
+        if (didOverride) pushEvents.unshift({ status: 'override', at: new Date(), note: 'Document override: ' + b.overrideReason })
         const doc = await GstFiling.findByIdAndUpdate(
           g._id,
-          { $set: set, $push: { events: { status: b.status, at: new Date(), note: b.note ?? (b.fee !== undefined ? 'Fee set: ₹' + b.fee : undefined) } } },
+          { $set: set, $push: { events: { $each: pushEvents } } },
           { new: true, session },
         )
-        if (g.ticket) {
-          const text = 'Status: ' + STATUS_TEXT[b.status] + (b.fee !== undefined ? ' · Fee ₹' + b.fee + ' + GST. Pay it in the app to start.' : '') + (b.filedRef ? ' · ARN ' + b.filedRef : '') + (b.note ? ' · ' + b.note : '')
-          await SupportMessage.create([{ ticket: g.ticket, from: 'system', kind: 'text', text }], { session })
-          await SupportTicket.updateOne({ _id: g.ticket }, { $set: { status: b.status === 'closed' ? 'closed' : 'answered', userUnread: true, lastMessageAt: new Date() } }, { session })
+        if (ticketId) {
+          const feeMsg = b.fee !== undefined ? (b.fee === 0 ? ' · Fee waived (₹0)' : ' · Fee ₹' + b.fee + ' + GST. Pay it in the app to start.') : ''
+          const text = 'Status: ' + STATUS_TEXT[b.status] + feeMsg + (b.filedRef ? ' · ARN ' + b.filedRef : '') + (b.note ? ' · ' + b.note : '')
+          await SupportMessage.create([{ ticket: ticketId, from: 'system', kind: 'text', text }], { session })
+          await SupportTicket.updateOne({ _id: ticketId }, { $set: { status: b.status === 'closed' ? 'closed' : 'answered', userUnread: true, lastMessageAt: new Date() } }, { session })
+        }
+        if (didOverride) {
+          await audit(req, { action: 'gst.override_docs', entityType: 'GstFiling', entityId: g.number, after: { missing: missing.map((m) => m.key), reason: b.overrideReason } }, session)
         }
         await audit(req, { action: 'gst.' + b.status, entityType: 'GstFiling', entityId: g.number, after: b }, session)
         return doc
       })
       notify(upd)
-      notifyUser(upd.user, 'GST request ' + upd.number, STATUS_TEXT[b.status] + (b.fee !== undefined ? '. Fee: ₹' + b.fee + ' + GST.' : '') + (b.note ? ' ' + b.note : ''), { kind: 'gst', id: upd.number })
+      const feeNote = b.fee !== undefined ? (b.fee === 0 ? '. Fee waived.' : '. Fee: ₹' + b.fee + ' + GST.') : ''
+      notifyUser(upd.user, 'GST request ' + upd.number, STATUS_TEXT[b.status] + feeNote + (b.note ? ' ' + b.note : ''), { kind: 'gst', id: upd.number })
       ok(res, gstView(await withTicket(upd), await getSettings()))
     },
   )

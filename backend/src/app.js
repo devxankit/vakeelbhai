@@ -20,14 +20,16 @@ import { clientRoutes } from './modules/clients/client.routes.js'
 import { advocateRoutes } from './modules/advocates/advocate.routes.js'
 import { adminAdvocateRoutes, adminClientRoutes } from './modules/admin/adminPeople.routes.js'
 import { adminPlanRoutes } from './modules/membership/plans.routes.js'
-import { adminRequestRoutes, advocateCaseRoutes, chatRoutes, clientRequestRoutes } from './modules/requests/request.routes.js'
-import { adminChallanRoutes, clientChallanRoutes } from './modules/challans/challan.routes.js'
+import { adminCaseFileRoutes, adminRequestRoutes, advocateCaseRoutes, chatRoutes, clientRequestRoutes } from './modules/requests/request.routes.js'
+import { adminChallanRoutes, advocateChallanRoutes, clientChallanRoutes } from './modules/challans/challan.routes.js'
 import { adminSupportRoutes, supportRoutes } from './modules/support/support.routes.js'
 import { exploreRoutes } from './modules/advocates/explore.routes.js'
 import { notificationRoutes } from './modules/notifications/notifications.js'
 import { adminFcmTokenRoutes, fcmTokenRoutes } from './modules/notifications/fcm.routes.js'
 import { adminOfferRoutes, advocateOfferRoutes, bannerRoutes, clientOfferRoutes } from './modules/offers/offer.routes.js'
 import { adminGstRoutes, clientGstRoutes } from './modules/gstfiling/gstfiling.routes.js'
+import { adminItrRoutes, clientItrRoutes } from './modules/itrfiling/itrfiling.routes.js'
+import { adminDocumentRoutes, clientDocumentRoutes } from './modules/documents/documentRequirement.routes.js'
 import { adminContentRoutes, contentRoutes } from './modules/content/content.js'
 import { invoiceRoutes } from './modules/invoices/invoices.js'
 import { reportRoutes } from './modules/reports/reports.js'
@@ -68,6 +70,8 @@ export function createApp() {
   api.use('/notifications', notificationRoutes())
   api.use('/fcm-tokens', fcmTokenRoutes())
   api.use('/client/gst-filings', clientGstRoutes())
+  api.use('/client/itr-filings', clientItrRoutes())
+  api.use('/client', clientDocumentRoutes())
   api.use('/client', clientOfferRoutes())
   api.use('/advocate', advocateOfferRoutes())
   api.use('/banners', bannerRoutes())
@@ -76,6 +80,7 @@ export function createApp() {
   api.use('/advocate/cases', advocateCaseRoutes())
   api.use('/advocate', advocateRoutes())
   api.use('/advocate', advocatePaymentRoutes())
+  api.use('/advocate', advocateChallanRoutes())
   api.use('/requests/:number/messages', chatRoutes())
   api.use('/payments', paymentRoutes())
 
@@ -90,9 +95,12 @@ export function createApp() {
   api.use('/admin/clients', adminClientRoutes())
   api.use('/admin/plans', adminPlanRoutes())
   api.use('/admin/requests', adminRequestRoutes())
+  api.use('/admin/case-files', adminCaseFileRoutes())
   api.use('/admin/challans', adminChallanRoutes())
   api.use('/admin/support', adminSupportRoutes())
   api.use('/admin/gst-filings', adminGstRoutes())
+  api.use('/admin/itr-filings', adminItrRoutes())
+  api.use('/admin/documents', adminDocumentRoutes())
   api.use('/admin/reports', reportRoutes())
   api.use('/admin', adminOfferRoutes())
   api.use('/admin', adminContentRoutes())

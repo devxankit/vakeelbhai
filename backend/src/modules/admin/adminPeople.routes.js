@@ -13,9 +13,10 @@ import { audit } from '../audit/audit.service.js'
 import { User } from '../users/user.model.js'
 import { ClientProfile } from '../clients/clientProfile.model.js'
 import { AdvocateDocument, AdvocateProfile, DOC_KEYS, VERIFICATION, VerificationEvent } from '../advocates/advocate.models.js'
+import { formatCourts, normalizeCourtList } from '../advocates/advocate.service.js'
 import { docsView, membershipSummary } from '../advocates/advocate.service.js'
-import { MembershipPlan } from '../membership/plan.model.js'
-import { Membership, addMonths, memberIdFor } from '../membership/membership.model.js'
+import { MembershipPlan, normalizeFeatures, planDuration } from '../membership/plan.model.js'
+import { Membership, addValidity, lockAdvocateMembership, memberIdFor } from '../membership/membership.model.js'
 import { notifyUser } from '../notifications/notifications.js'
 
 const idParam = z.object({ id: z.string().regex(/^[a-f0-9]{24}$/, 'Invalid id') })
@@ -74,7 +75,7 @@ export function adminAdvocateRoutes() {
     if (q.district) after['p.district'] = new RegExp('^' + escapeRegex(q.district) + '$', 'i')
     if (q.q) {
       const rx = new RegExp(escapeRegex(q.q), 'i')
-      after.$or = [{ name: rx }, { phone: rx }, { 'p.enrolmentNumber': rx }]
+      after.$or = [{ name: rx }, { phone: rx }, { 'p.enrolmentNumber': rx }, { 'p.copNumber': rx }]
     }
     if (Object.keys(after).length) pipeline.push({ $match: after })
     // Pending first (oldest submission first, as a queue), then newest accounts.
@@ -92,6 +93,7 @@ export function adminAdvocateRoutes() {
         state: u.p?.state ?? '',
         practice: u.p?.practice ?? [],
         enrolmentNumber: u.p?.enrolmentNumber ?? '',
+        copNumber: u.p?.copNumber ?? '',
         verification: u.p?.verification?.status ?? 'draft',
         submittedAt: u.p?.verification?.submittedAt ?? null,
         joinedAt: u.createdAt,
@@ -115,8 +117,10 @@ export function adminAdvocateRoutes() {
         district: p?.district ?? '',
         practice: p?.practice ?? [],
         experienceYears: p?.experienceYears ?? null,
-        courts: p?.courts ?? '',
+        courts: p?.courts || formatCourts(normalizeCourtList(p)),
+        courtList: normalizeCourtList(p),
         enrolmentNumber: p?.enrolmentNumber ?? '',
+        copNumber: p?.copNumber ?? '',
         hasPhoto: !!p?.photo,
       },
       verification: {
@@ -214,16 +218,59 @@ export function adminAdvocateRoutes() {
       if (p?.verification?.status !== 'approved') throw badRequest('Only verified advocates can get a membership')
       const plan = await MembershipPlan.findById(req.valid.body.planId)
       if (!plan) throw notFound('Plan')
+      const dur = planDuration(plan)
+      const features = normalizeFeatures(plan.features)
       await withTransaction(async (session) => {
+        await lockAdvocateMembership(u._id, session)
         const latest = await Membership.findOne({ user: u._id, revokedAt: null }).sort({ endAt: -1 }).session(session)
         const startAt = latest && latest.endAt > new Date() ? latest.endAt : new Date()
         const [doc] = await Membership.create(
-          [{ user: u._id, plan: plan._id, planName: plan.name, memberId: await memberIdFor(u._id, session), startAt, endAt: addMonths(startAt, plan.durationMonths), source: 'admin_grant', grantedBy: req.auth.id, reason: req.valid.body.reason }],
+          [
+            {
+              user: u._id,
+              plan: plan._id,
+              planName: plan.name,
+              memberId: await memberIdFor(u._id, session),
+              durationValue: dur.value,
+              durationUnit: dur.unit,
+              features,
+              benefitsSnapshot: [...(plan.benefits ?? [])],
+              startAt,
+              endAt: addValidity(startAt, dur),
+              source: 'admin_grant',
+              grantedBy: req.auth.id,
+              reason: req.valid.body.reason,
+            },
+          ],
           { session },
         )
-        await audit(req, { action: 'membership.granted', entityType: 'User', entityId: u.id, after: { plan: plan.name, startAt, endAt: doc.endAt, reason: req.valid.body.reason } }, session)
+        await audit(req, { action: 'membership.granted', entityType: 'User', entityId: u.id, after: { plan: plan.name, validity: dur.label, features, startAt, endAt: doc.endAt, reason: req.valid.body.reason } }, session)
       })
-      notifyUser(u._id, 'Membership active', plan.name + ' membership added by Vakeel Bhai. New client requests will appear on your dashboard.', { kind: 'membership' })
+      notifyUser(u._id, 'Membership active', plan.name + ' membership (' + dur.label + ') added by Vakeel Bhai.', { kind: 'membership' })
+      ok(res, await membershipSummary(u._id))
+    },
+  )
+
+  r.post(
+    '/:id/membership/revoke',
+    requireAdmin('super_admin'),
+    validate({ params: idParam, body: z.object({ reason: z.string().trim().min(5, 'Say why this membership is revoked').max(300) }) }),
+    async (req, res) => {
+      const u = await findUser(req.valid.params.id, 'advocate')
+      const now = new Date()
+      let count = 0
+      await withTransaction(async (session) => {
+        await lockAdvocateMembership(u._id, session)
+        const r2 = await Membership.updateMany(
+          { user: u._id, revokedAt: null, endAt: { $gt: now } },
+          { $set: { revokedAt: now, revokedBy: req.auth.id, revokeReason: req.valid.body.reason } },
+          { session },
+        )
+        count = r2.modifiedCount ?? 0
+        if (!count) throw badRequest('This advocate has no active or upcoming membership to revoke')
+        await audit(req, { action: 'membership.revoked', entityType: 'User', entityId: u.id, after: { count, reason: req.valid.body.reason } }, session)
+      })
+      notifyUser(u._id, 'Membership revoked', 'Your membership was revoked by Vakeel Bhai: ' + req.valid.body.reason, { kind: 'membership' })
       ok(res, await membershipSummary(u._id))
     },
   )

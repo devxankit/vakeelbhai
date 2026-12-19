@@ -259,6 +259,7 @@ export function AdvocateDetail() {
         <Card className="p-5">
           <h2 className="text-[16px] font-bold mb-2">Details</h2>
           {info('Enrolment no.', d.profile.enrolmentNumber)}
+          {info('COP no.', d.profile.copNumber)}
           {info('Practice', d.profile.practice.map(catName).join(', '))}
           {info('Experience', d.profile.experienceYears == null ? '' : d.profile.experienceYears + ' years')}
           {info('Courts', d.profile.courts)}
@@ -364,8 +365,10 @@ function MembershipBox({ advocateId, membership: m, onDone }) {
   const plansQuery = useAdminData('/admin/plans')
   const plans = plansQuery.data ?? []
   const [open, setOpen] = useState(false)
+  const [revokeOpen, setRevokeOpen] = useState(false)
   const [planId, setPlanId] = useState('')
   const [reason, setReason] = useState('')
+  const [revokeReason, setRevokeReason] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     if (!open) {
@@ -373,6 +376,9 @@ function MembershipBox({ advocateId, membership: m, onDone }) {
       setReason('')
     }
   }, [open])
+  useEffect(() => {
+    if (!revokeOpen) setRevokeReason('')
+  }, [revokeOpen])
   const grant = async () => {
     setBusy(true)
     try {
@@ -387,25 +393,63 @@ function MembershipBox({ advocateId, membership: m, onDone }) {
       setBusy(false)
     }
   }
+  const revoke = async () => {
+    setBusy(true)
+    try {
+      await adminApi('/admin/advocates/' + advocateId + '/membership/revoke', { method: 'POST', body: { reason: revokeReason.trim() } })
+      toast('Membership revoked', 'orange')
+      setRevokeOpen(false)
+      setRevokeReason('')
+      onDone()
+    } catch (e) {
+      toast(errText(e), 'red')
+    } finally {
+      setBusy(false)
+    }
+  }
   const chosen = planId || plans.find((p) => p.active)?.id || plans[0]?.id || ''
+  const mf = m?.active ? m.features : m?.planFeatures
   return (
     <Card className="p-5 flex flex-wrap items-center gap-3">
-      <div className="flex-1 min-w-[220px]">
+      <div className="flex-1 min-w-[240px] flex flex-col gap-1.5">
         <p className="font-bold text-[15px]">Membership</p>
         {m ? (
-          <p className="text-[13.5px] text-text-2">
-            {m.planName} · {m.memberId} · {m.active ? 'active till ' : 'expired on '}
-            {dateShort(new Date(m.endAt).getTime())}
-          </p>
+          <>
+            <p className="text-[13.5px] text-text-2">
+              {m.planName} ({m.durationLabel ?? ''}) · {m.memberId} · {m.active ? 'active till ' : m.revoked ? 'revoked · ended ' : 'expired on '}
+              {dateShort(new Date(m.revoked && m.revokedAt ? m.revokedAt : m.endAt).getTime())}
+            </p>
+            {m.revoked && m.revokeReason ? <p className="text-[12px] text-orange">Reason: {m.revokeReason}</p> : null}
+            {m.upcoming?.length ? (
+              <p className="text-[12px] text-muted">
+                Queued next: {m.upcoming.map((u) => `${u.planName} (${u.durationLabel}, starts ${dateShort(new Date(u.startAt).getTime())})`).join(' · ')}
+              </p>
+            ) : null}
+            <div className="flex flex-wrap gap-1.5 mt-0.5">
+              <Pill tone={m.active && mf?.listedInExplore ? 'green' : 'neutral'} dot={false}>
+                Explore directory: {m.active ? (mf?.listedInExplore ? 'Yes' : 'No') : 'Inactive'}
+              </Pill>
+              <Pill tone={m.active && mf?.receiveClientCases ? 'green' : 'neutral'} dot={false}>
+                Client cases: {m.active ? (mf?.receiveClientCases ? 'Yes' : 'No') : 'Inactive'}
+              </Pill>
+            </div>
+          </>
         ) : (
-          <p className="text-[13.5px] text-muted">No membership yet. Without one, this advocate cannot receive requests.</p>
+          <p className="text-[13.5px] text-muted">No membership yet. Without one, this advocate cannot access plan features.</p>
         )}
       </div>
-      {m?.active ? <Pill tone="green">Active</Pill> : <Pill tone="orange">Not active</Pill>}
+      {m?.active ? <Pill tone="green">Active</Pill> : m?.revoked ? <Pill tone="red">Revoked</Pill> : <Pill tone="orange">Not active</Pill>}
       {isSuper ? (
-        <Button size="sm" variant="line" onClick={() => setOpen(true)} disabled={!plans.length}>
-          {m?.active ? 'Extend' : 'Grant membership'}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant="line" onClick={() => setOpen(true)} disabled={!plans.length}>
+            {m?.active ? 'Extend' : 'Grant membership'}
+          </Button>
+          {m?.active ? (
+            <Button size="sm" variant="line" onClick={() => setRevokeOpen(true)}>
+              Revoke
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       {isSuper && plansQuery.error ? (
         <p className="w-full text-[12px] text-orange">Could not load plans ({plansQuery.error}).</p>
@@ -426,9 +470,24 @@ function MembershipBox({ advocateId, membership: m, onDone }) {
           label="Plan"
           value={chosen}
           onChange={(e) => setPlanId(e.target.value)}
-          options={plans.map((p) => ({ value: p.id, label: p.name + ' · ' + p.durationMonths + ' ' + (p.durationMonths === 1 ? 'month' : 'months') + (p.active ? '' : ' (hidden)') }))}
+          options={plans.map((p) => {
+            const feats = [p.features?.listedInExplore && 'Explore', p.features?.receiveClientCases && 'Cases'].filter(Boolean).join(' + ') || 'No features'
+            return { value: p.id, label: `${p.name} · ${p.durationLabel ?? p.durationMonths + ' mo'} · ${feats}${p.active ? '' : ' (hidden)'}` }
+          })}
         />
         <Field label="Reason (kept in the audit log)" as="textarea" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder="e.g. Pilot advocate before online payments go live" />
+      </Modal>
+      <Modal
+        open={revokeOpen}
+        onClose={() => !busy && setRevokeOpen(false)}
+        title="Revoke membership"
+        footer={
+          <Button onClick={() => revoke()} loading={busy} disabled={revokeReason.trim().length < 5}>
+            Revoke membership
+          </Button>
+        }>
+        <p className="text-[14px] text-text-2">This immediately stops all membership permissions (Explore listing and client cases) for this advocate.</p>
+        <Field label="Reason (shown to advocate & kept in audit log)" as="textarea" value={revokeReason} onChange={(e) => setRevokeReason(e.target.value)} maxLength={300} placeholder="e.g. Policy violation or refund requested" />
       </Modal>
     </Card>
   )
@@ -581,7 +640,22 @@ export function Clients() {
 
 /* ---------------- membership plans ---------------- */
 
-const blankPlan = { name: '', durationMonths: '12', price: '', benefits: '', note: '', highlight: false, active: true }
+const blankPlan = {
+  name: '',
+  durationValue: '12',
+  durationUnit: 'months',
+  price: '',
+  features: { listedInExplore: true, receiveClientCases: true },
+  benefits: '',
+  note: '',
+  highlight: false,
+  active: true,
+}
+
+const PLAN_FEATURES_UI = [
+  { key: 'listedInExplore', label: 'Listed in Explore directory', desc: 'Clients can browse this advocate in the Explore tab' },
+  { key: 'receiveClientCases', label: 'Receive & handle client cases', desc: 'Eligible for case assignment, accepting requests, and quoting' },
+]
 
 export function Plans() {
   const { isSuper } = useAdmin()
@@ -594,10 +668,10 @@ export function Plans() {
     <div className="flex flex-col gap-5">
       <PageHead
         title="Membership plans"
-        sub="Advocates choose one after verification. A plan without a price shows as [PRICE] and cannot be bought."
+        sub="Configure plan validity, features, and pricing. Advocates receive only the permissions enabled on their active plan."
         right={
           isSuper ? (
-            <Button icon={Plus} onClick={() => setEdit({ ...blankPlan })}>
+            <Button icon={Plus} onClick={() => setEdit({ ...blankPlan, features: { ...blankPlan.features } })}>
               Add plan
             </Button>
           ) : null
@@ -605,8 +679,8 @@ export function Plans() {
       />
       {!isSuper ? <Note tone="neutral">Only a super admin can change plans and prices.</Note> : null}
       <Table
-        head={['Plan', 'Duration', 'Price (before GST)', 'Visible', '']}
-        empty="No plans yet. The client has not given plan names and prices."
+        head={['Plan', 'Validity', 'Included features', 'Price (before GST)', 'Visible', '']}
+        empty="No plans yet. Add a plan to publish it to advocates."
         rowKey={(_r, i) => data[i].id}
         rows={data.map((p) => ({
           cells: [
@@ -616,11 +690,36 @@ export function Plans() {
               </p>
               {p.note ? <p className="text-[12px] text-muted">{p.note}</p> : null}
             </div>,
-            p.durationMonths + (p.durationMonths === 1 ? ' month' : ' months'),
+            p.durationLabel ?? p.durationMonths + (p.durationMonths === 1 ? ' month' : ' months'),
+            <div key="f" className="flex flex-wrap gap-1.5">
+              <Pill tone={p.features?.listedInExplore !== false ? 'green' : 'neutral'} dot={false}>
+                Explore: {p.features?.listedInExplore !== false ? 'Yes' : 'No'}
+              </Pill>
+              <Pill tone={p.features?.receiveClientCases !== false ? 'green' : 'neutral'} dot={false}>
+                Cases: {p.features?.receiveClientCases !== false ? 'Yes' : 'No'}
+              </Pill>
+            </div>,
             p.price == null ? <span className="text-muted">[PRICE] not set</span> : <span className="font-semibold">{inr(p.price)}</span>,
             p.active ? <Pill tone="green">Shown</Pill> : <Pill>Hidden</Pill>,
             isSuper ? (
-              <Button key="e" size="sm" variant="line" icon={Pencil} onClick={() => setEdit({ ...p, durationMonths: String(p.durationMonths), price: p.price == null ? '' : String(p.price), benefits: p.benefits.join('\n') })}>
+              <Button
+                key="e"
+                size="sm"
+                variant="line"
+                icon={Pencil}
+                onClick={() =>
+                  setEdit({
+                    ...p,
+                    durationValue: String(p.durationValue ?? p.durationMonths ?? 1),
+                    durationUnit: p.durationUnit ?? 'months',
+                    price: p.price == null ? '' : String(p.price),
+                    features: {
+                      listedInExplore: p.features?.listedInExplore ?? true,
+                      receiveClientCases: p.features?.receiveClientCases ?? true,
+                    },
+                    benefits: (p.benefits ?? []).join('\n'),
+                  })
+                }>
                 Edit
               </Button>
             ) : null,
@@ -654,7 +753,20 @@ function PlanDrawer({ value, onClose, onSaved }) {
   const save = async () => {
     setBusy(true)
     setError('')
-    const body = { name: f.name.trim(), durationMonths: Number(f.durationMonths), price: f.price === '' ? null : Number(f.price), benefits: f.benefits.split('\n').map((s) => s.trim()).filter(Boolean), note: f.note.trim(), highlight: f.highlight, active: f.active }
+    const body = {
+      name: f.name.trim(),
+      durationValue: Number(f.durationValue),
+      durationUnit: f.durationUnit,
+      price: f.price === '' ? null : Number(f.price),
+      features: {
+        listedInExplore: !!f.features?.listedInExplore,
+        receiveClientCases: !!f.features?.receiveClientCases,
+      },
+      benefits: f.benefits.split('\n').map((s) => s.trim()).filter(Boolean),
+      note: f.note.trim(),
+      highlight: f.highlight,
+      active: f.active,
+    }
     try {
       onSaved((await adminApi(isNew ? '/admin/plans' : '/admin/plans/' + value.id, { method: isNew ? 'POST' : 'PATCH', body })).data, isNew)
     } catch (e) {
@@ -663,8 +775,10 @@ function PlanDrawer({ value, onClose, onSaved }) {
       setBusy(false)
     }
   }
-  const months = Number(f.durationMonths)
-  const planValid = f.name.trim().length >= 2 && Number.isInteger(months) && months >= 1 && months <= 60
+  const valNum = Number(f.durationValue)
+  const maxVal = f.durationUnit === 'days' ? 1825 : 60
+  const zeroFeatureInvalid = !!f.active && f.price !== '' && !f.features?.listedInExplore && !f.features?.receiveClientCases
+  const planValid = f.name.trim().length >= 2 && Number.isInteger(valNum) && valNum >= 1 && valNum <= maxVal && !zeroFeatureInvalid
   return (
     <Drawer
       open
@@ -675,13 +789,39 @@ function PlanDrawer({ value, onClose, onSaved }) {
           {isNew ? 'Add plan' : 'Save'}
         </Button>
       }>
-      <Field label="Name" value={f.name} onChange={set('name')} maxLength={40} placeholder="Yearly" />
-      <div className="grid grid-cols-2 gap-4">
-        <Field label="Duration (months)" type="number" min={1} max={60} value={f.durationMonths} onChange={set('durationMonths')} />
-        <Field label="Price before GST (₹)" type="number" min={0} step="0.01" value={f.price} onChange={set('price')} hint="Empty = [PRICE]" />
+      <Field label="Name" value={f.name} onChange={set('name')} maxLength={40} placeholder="Gold / Basic" />
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Validity" type="number" min={1} max={maxVal} value={f.durationValue} onChange={set('durationValue')} hint={f.durationUnit === 'days' ? 'e.g. 7, 15, 30 days' : 'e.g. 1, 3, 6, 12 months'} />
+        <Select
+          label="Unit"
+          value={f.durationUnit}
+          onChange={set('durationUnit')}
+          options={[
+            { value: 'days', label: 'Days' },
+            { value: 'months', label: 'Months' },
+          ]}
+        />
       </div>
-      <Field label="Short note" value={f.note} onChange={set('note')} maxLength={80} placeholder="Renews every month" />
-      <Field label="Benefits" as="textarea" value={f.benefits} onChange={set('benefits')} hint="One per line" />
+      <Field label="Price before GST (₹)" type="number" min={0} step="0.01" value={f.price} onChange={set('price')} hint="Empty = [PRICE]" />
+      <Field label="Short note" value={f.note} onChange={set('note')} maxLength={80} placeholder="Best for growing practice" />
+      <div className="flex flex-col gap-2.5 rounded-xl border border-line bg-surface-2 p-3.5">
+        <p className="text-[13px] font-bold">Included permissions</p>
+        {PLAN_FEATURES_UI.map((feat) => (
+          <div key={feat.key} className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-[13.5px] font-semibold">{feat.label}</p>
+              <p className="text-[12px] text-muted">{feat.desc}</p>
+            </div>
+            <Toggle
+              checked={!!f.features?.[feat.key]}
+              onChange={(checked) => setF({ ...f, features: { ...f.features, [feat.key]: checked } })}
+              label={feat.label}
+            />
+          </div>
+        ))}
+        {zeroFeatureInvalid ? <p className="text-[12.5px] font-semibold text-red">Select at least one feature for an active paid plan.</p> : null}
+      </div>
+      <Field label="Additional display benefits" as="textarea" value={f.benefits} onChange={set('benefits')} hint="Optional extra points shown to advocates (one per line)" />
       <div className="flex items-center justify-between">
         <span className="text-[14px] font-semibold">Mark as best value</span>
         <Toggle checked={f.highlight} onChange={set('highlight')} label="Best value" />

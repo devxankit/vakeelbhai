@@ -162,32 +162,40 @@ export function Dropdown({ value, onChange, options, disabled, id, className, pl
   const [pos, setPos] = useState(null)
   const btn = useRef(null)
   const menu = useRef(null)
+  const listRef = useRef(null)
+  const openedAt = useRef(0)
   const listId = useId()
   const withSearch = searchable ?? items.length > 10
   const shown = q ? items.filter((o) => String(o.label).toLowerCase().includes(q.toLowerCase())) : items
   const activeId = shown[active] ? listId + '-opt-' + active : undefined
 
+  const close = useCallback((focus = true) => {
+    setOpen(false)
+    if (focus) btn.current?.focus()
+  }, [])
+
   const place = useCallback(() => {
     const r = btn.current?.getBoundingClientRect()
     if (!r) return
+    if (r.bottom <= 0 || r.top >= window.innerHeight) {
+      close(false)
+      return
+    }
     const width = Math.min(Math.max(r.width, 200), window.innerWidth - 16)
     const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8))
     const want = Math.min(320, 56 + shown.length * 44)
     const below = window.innerHeight - r.bottom - 8
     const up = below < Math.min(want, 220) && r.top > below
-    setPos({ left, width, ...(up ? { bottom: window.innerHeight - r.top + 6, maxHeight: Math.min(320, r.top - 16) } : { top: r.bottom + 6, maxHeight: Math.min(320, below) }) })
-  }, [shown.length])
+    setPos({ left, width, ...(up ? { bottom: window.innerHeight - r.top + 6, maxHeight: Math.min(320, Math.max(120, r.top - 16)) } : { top: r.bottom + 6, maxHeight: Math.min(320, Math.max(120, below)) }) })
+  }, [shown.length, close])
 
   const show = () => {
     if (disabled) return
     setQ('')
     setActive(Math.max(0, items.findIndex((o) => o === current)))
+    openedAt.current = Date.now()
     place()
     setOpen(true)
-  }
-  const close = (focus = true) => {
-    setOpen(false)
-    if (focus) btn.current?.focus()
   }
   const pick = (o) => {
     if (String(o.value) !== String(value ?? '')) onChange?.({ target: { value: o.value } })
@@ -197,20 +205,33 @@ export function Dropdown({ value, onChange, options, disabled, id, className, pl
   useLayoutEffect(() => {
     if (!open) return
     const onDown = (e) => !menu.current?.contains(e.target) && !btn.current?.contains(e.target) && close(false)
-    const onMove = (e) => !menu.current?.contains(e.target) && place()
+    const onWheel = (e) => !menu.current?.contains(e.target) && close(false)
+    const onMove = (e) => {
+      if (menu.current?.contains(e.target)) return
+      if (Date.now() - openedAt.current > 250) close(false)
+      else place()
+    }
     window.addEventListener('mousedown', onDown)
+    window.addEventListener('wheel', onWheel, { passive: true, capture: true })
     window.addEventListener('resize', place)
     window.addEventListener('scroll', onMove, true)
     return () => {
       window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('wheel', onWheel, true)
       window.removeEventListener('resize', place)
       window.removeEventListener('scroll', onMove, true)
     }
-  }, [open, place])
+  }, [open, place, close])
 
   useEffect(() => {
-    if (!open) return
-    menu.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' })
+    if (!open || !listRef.current) return
+    const el = listRef.current.querySelector('[data-active="true"]')
+    if (!el) return
+    const ul = listRef.current
+    const top = el.offsetTop
+    const bottom = top + el.offsetHeight
+    if (top < ul.scrollTop) ul.scrollTop = top
+    else if (bottom > ul.scrollTop + ul.clientHeight) ul.scrollTop = bottom - ul.clientHeight
   }, [open, active])
 
   const onKey = (e) => {
@@ -285,7 +306,7 @@ export function Dropdown({ value, onChange, options, disabled, id, className, pl
                   />
                 </div>
               ) : null}
-              <ul id={listId} role="listbox" aria-labelledby={labelledBy} aria-label={ariaLabel} className="flex-1 overflow-y-auto thin-scroll py-1">
+              <ul ref={listRef} id={listId} role="listbox" aria-labelledby={labelledBy} aria-label={ariaLabel} className="flex-1 overflow-y-auto overscroll-contain thin-scroll py-1">
                 {shown.length === 0 ? <li className="px-4 py-3 text-[14px] text-muted">No matches</li> : null}
                 {shown.map((o, i) => {
                   const sel = o === current

@@ -181,7 +181,7 @@ export function adminOfferRoutes() {
     title: z.string().trim().min(3).max(70),
     sub: z.string().trim().max(100).default(''),
     tag: z.string().trim().max(20).default(''),
-    link: z.object({ kind: z.enum(['offers', 'challan', 'categories', 'category', 'gst', 'none']), value: z.string().trim().max(40).default('') }).default({ kind: 'none', value: '' }),
+    link: z.object({ kind: z.enum(['offers', 'challan', 'categories', 'category', 'gst', 'itr', 'none']), value: z.string().trim().max(40).default('') }).default({ kind: 'none', value: '' }),
     audience: z.enum(['client', 'advocate', 'all']).default('client'),
     startAt: z.coerce.date().nullable().default(null),
     endAt: z.coerce.date().nullable().default(null),

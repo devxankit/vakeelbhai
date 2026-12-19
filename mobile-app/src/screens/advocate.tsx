@@ -8,6 +8,7 @@ import {
   Bell,
   Briefcase,
   Camera,
+  Car,
   Check,
   ChevronRight,
   CircleHelp,
@@ -31,11 +32,12 @@ import {
 import T from '../components/T';
 import { AppBar, BillRow, Body, BottomBar, Button, Card, Chip, Select, Divider, EmptyState, Field, IconBtn, InkHeader, ListRow, Note, Pill, Radio, SectionHeader, Tap, Timeline, useBarStyle } from '../components/ui';
 import { CASE_STATUS, Emblem, MembershipCard } from '../components/brand';
-import { CategoryArt } from '../components/art';
+import { CategoryArt, GlowArt } from '../components/art';
 import { LoadError, Loading, SecureImage, usePay } from '../components/data';
+import { CaseFileCard, CaseFilePayload } from '../components/CaseFileCard';
 import { colors, categoryTone } from '../theme';
-import { CATEGORIES, categoryOf, DISTRICTS, DOC_STEPS, STATES, withValue } from '../data/catalog';
-import { AdvocateMe, CaseStatus, useAdvocateMe, useApp } from '../store/AppStore';
+import { CATEGORIES, categoryOf, districtsForState, DOC_STEPS, resolveDistrictForState, STATES, withValue } from '../data/catalog';
+import { AdvocateMe, CaseStatus, CourtEntry, CourtLevel, CourtLocationState, useAdvocateMe, useApp } from '../store/AppStore';
 import { advocateRoute } from '../navigation/routes';
 import { api, errText, photoForm } from '../api/client';
 import { useApi } from '../api/hooks';
@@ -74,7 +76,7 @@ type Case = {
 
 const ts = (d?: string | null) => (d ? new Date(d).getTime() : 0);
 const docPath = (key: string) => '/advocate/documents/' + key + '/file';
-const TOTAL_STEPS = 8;
+const TOTAL_STEPS = 9;
 
 function StepHeader({ step, title, sub, onBack }: { step: number; title: string; sub?: string; onBack?: () => void }) {
   const { meta } = useApp();
@@ -118,13 +120,19 @@ function goNext(navigation: any, me: AdvocateMe | null) {
 /* ---------- 1. personal details ---------- */
 
 export function AdvDetails({ navigation }: P) {
-  const { reloadMe, meta } = useApp();
+  const { reloadMe, meta, logout } = useApp();
   const a = useAdvocateMe();
   const [name, setName] = useState(a?.user.name ?? '');
   const [email, setEmail] = useState(a?.user.email ?? '');
   const [address, setAddress] = useState(a?.address ?? '');
-  const [state, setState] = useState(a?.state || 'Madhya Pradesh');
-  const [district, setDistrict] = useState(a?.district || 'Indore');
+  const initState = a?.state || 'Madhya Pradesh';
+  const [state, setState] = useState(initState);
+  const [district, setDistrict] = useState(() => resolveDistrictForState(initState, a?.district || 'Indore', meta?.districts));
+  const districtOptions = districtsForState(state, meta?.districts, district);
+  const onStateChange = (nextState: string) => {
+    setState(nextState);
+    setDistrict(prev => resolveDistrictForState(nextState, prev, meta?.districts));
+  };
   const [photo, setPhoto] = useState<string | null>(null);
   const [photoV, setPhotoV] = useState(0);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -154,7 +162,7 @@ export function AdvDetails({ navigation }: P) {
     try {
       await api('/advocate/profile', { method: 'PATCH', body: { name: name.trim().replace(/^adv\.?\s*/i, ''), email: email.trim(), address: address.trim(), state, district } });
       const me = (await reloadMe()) as AdvocateMe | null;
-      if (me && !me.practice.length) navigation.navigate('AdvPractice');
+      if (me && me.verification.status === 'draft') navigation.navigate('AdvPractice');
       else goNext(navigation, me);
     } catch (e) {
       toast.error(tr('Could not save'), errText(e));
@@ -197,11 +205,25 @@ export function AdvDetails({ navigation }: P) {
         <Field label="Full name" value={name} onChangeText={setName} maxLength={80} placeholder="e.g. Rohan Malhotra" />
         <Field label="Email" value={email} onChangeText={setEmail} maxLength={120} keyboardType="email-address" placeholder="name@example.com" />
         <Field label="Address" value={address} onChangeText={setAddress} maxLength={300} placeholder="Chamber or office address" />
-        <Select label="State" value={state} options={withValue(meta?.states ?? STATES, state)} onChange={setState} placeholder="Choose your state" />
-        <Select label="District" value={district} options={withValue(meta?.districts ?? DISTRICTS, district)} onChange={setDistrict} placeholder="Choose your district" />
+        <Select label="State" value={state} options={withValue(meta?.states ?? STATES, state)} onChange={onStateChange} placeholder="Choose your state" />
+        <Select label="District" value={district} options={districtOptions} onChange={setDistrict} placeholder="Choose your district" />
         <T size={12} color={colors.muted} raw>
           {tr('Mobile') + ': +91 ' + phonePretty(a?.user.phone ?? '')}
         </T>
+        {!locked ? (
+          <Tap
+            onPress={() =>
+              confirm({ title: tr('Log out?'), body: tr('You can log in again with a different number or role.'), ok: tr('Log out'), destructive: true }).then(yes => {
+                if (yes) logout();
+              })
+            }
+            hitSlop={8}
+            style={{ alignSelf: 'flex-start' }}>
+            <T size={12.5} w="semibold" color={colors.goldText}>
+              Log out or switch account
+            </T>
+          </Tap>
+        ) : null}
       </Body>
       <BottomBar>
         <Button title="Next" disabled={!ok || locked || photoBusy} loading={busy} onPress={save} />
@@ -217,21 +239,112 @@ export function AdvDetails({ navigation }: P) {
 
 /* ---------- 2. practice ---------- */
 
+const COURT_LEVELS: { key: CourtLevel; label: string }[] = [
+  { key: 'supreme', label: 'Supreme Court' },
+  { key: 'high', label: 'High Court' },
+  { key: 'district', label: 'District Court' },
+  { key: 'tehsil', label: 'Tehsil Court' },
+];
+
+function fallbackCourtLocations(meta: ReturnType<typeof useApp>['meta']): CourtLocationState[] {
+  if (meta?.courtLocations?.length) return meta.courtLocations;
+  return (meta?.states?.length ? meta.states : STATES).map(s => ({
+    state: s,
+    highCourts: [`${s} High Court`],
+    districts: districtsForState(s).map(d => ({ name: d, tehsils: [] })),
+  }));
+}
+
 export function AdvPractice({ navigation }: P) {
   const { meta, reloadMe } = useApp();
   const a = useAdvocateMe();
   const locked = a?.verification.status !== 'draft';
+  const locations = useMemo(() => fallbackCourtLocations(meta), [meta]);
+  const initCourts = a?.courtList ?? [];
+
   const [practice, setPractice] = useState<string[]>(a?.practice ?? []);
   const [years, setYears] = useState(a?.experienceYears != null ? String(a.experienceYears) : '');
-  const [courts, setCourts] = useState(a?.courts || (a?.district ? a.district + ' District Court' : ''));
+  const [levels, setLevels] = useState<CourtLevel[]>(() => {
+    const ls = [...new Set(initCourts.map(c => c.level))];
+    return ls.length ? ls : a?.district ? ['district'] : [];
+  });
+  const [courtState, setCourtState] = useState<string>(() => {
+    const existing = initCourts.find(c => c.state)?.state;
+    if (existing && locations.some(l => l.state === existing)) return existing;
+    if (a?.state && locations.some(l => l.state === a.state)) return a.state;
+    return locations[0]?.state ?? 'Madhya Pradesh';
+  });
+  const stateObj = useMemo(() => locations.find(l => l.state === courtState) ?? locations[0], [locations, courtState]);
+  const highCourts = stateObj?.highCourts ?? [];
+  const stateDistricts = stateObj?.districts ?? [];
+
+  const [bench, setBench] = useState<string>(() => initCourts.find(c => c.level === 'high')?.bench || highCourts[0] || '');
+  const [courtDistrict, setCourtDistrict] = useState<string>(() => {
+    const existing = initCourts.find(c => c.district)?.district;
+    if (existing && stateDistricts.some(d => d.name === existing)) return existing;
+    if (a?.district && stateDistricts.some(d => d.name === a.district)) return a.district;
+    return stateDistricts[0]?.name ?? a?.district ?? '';
+  });
+  const [tehsils, setTehsils] = useState<string[]>(() => initCourts.filter(c => c.level === 'tehsil' && c.tehsil).map(c => c.tehsil!));
+  const [customTehsil, setCustomTehsil] = useState('');
   const [enrol, setEnrol] = useState(a?.enrolmentNumber ?? '');
+  const [cop, setCop] = useState(a?.copNumber ?? '');
   const [busy, setBusy] = useState(false);
-  const ok = practice.length > 0 && practice.length <= 7 && /^\d{1,2}$/.test(years) && Number(years) <= 70 && courts.trim().length > 2 && enrol.trim().length >= 5;
+
+  const distObj = stateDistricts.find(d => d.name === courtDistrict) ?? stateDistricts[0];
+  const tehsilOptions = (distObj?.tehsils ?? []).filter(t => !tehsils.includes(t));
+
+  const toggleLevel = (lvl: CourtLevel) => {
+    if (locked) return;
+    const next = levels.includes(lvl) ? levels.filter(x => x !== lvl) : [...levels, lvl];
+    if (lvl === 'high' && !bench && highCourts[0]) setBench(highCourts[0]);
+    if ((lvl === 'district' || lvl === 'tehsil') && !courtDistrict && stateDistricts[0]?.name) setCourtDistrict(stateDistricts[0].name);
+    setLevels(next);
+  };
+
+  const onCourtStateChange = (nextState: string) => {
+    const sObj = locations.find(l => l.state === nextState);
+    setCourtState(nextState);
+    setBench(sObj?.highCourts?.[0] ?? '');
+    setCourtDistrict(sObj?.districts?.some(d => d.name === courtDistrict) ? courtDistrict : sObj?.districts?.[0]?.name ?? '');
+    setTehsils([]);
+  };
+
+  const onCourtDistrictChange = (nextDist: string) => {
+    setCourtDistrict(nextDist);
+    setTehsils([]);
+  };
+
+  const courtEntries = useMemo(() => {
+    const out: CourtEntry[] = [];
+    if (levels.includes('supreme')) out.push({ level: 'supreme' });
+    if (levels.includes('high') && courtState && bench) out.push({ level: 'high', state: courtState, bench });
+    if (levels.includes('district') && courtState && courtDistrict) out.push({ level: 'district', state: courtState, district: courtDistrict });
+    if (levels.includes('tehsil') && courtState && courtDistrict) {
+      for (const t of tehsils) out.push({ level: 'tehsil', state: courtState, district: courtDistrict, tehsil: t });
+    }
+    return out;
+  }, [levels, courtState, bench, courtDistrict, tehsils]);
+
+  const courtsValid =
+    levels.length > 0 &&
+    courtEntries.length > 0 &&
+    (!levels.includes('high') || !!bench) &&
+    (!levels.includes('district') || !!courtDistrict) &&
+    (!levels.includes('tehsil') || (!!courtDistrict && tehsils.length > 0));
+
+  const ok = practice.length > 0 && practice.length <= 7 && /^\d{1,2}$/.test(years) && Number(years) <= 70 && courtsValid && enrol.trim().length >= 5 && cop.trim().length >= 3;
   const save = async () => {
     setBusy(true);
     try {
-      await api('/advocate/profile', { method: 'PATCH', body: { practice, experienceYears: Number(years), courts: courts.trim(), enrolmentNumber: enrol.trim() } });
-      goNext(navigation, (await reloadMe()) as AdvocateMe | null);
+      await api('/advocate/profile', { method: 'PATCH', body: { practice, experienceYears: Number(years), courts: courtEntries, enrolmentNumber: enrol.trim(), copNumber: cop.trim() } });
+      const me = (await reloadMe()) as AdvocateMe | null;
+      if (me && me.verification.status === 'draft') {
+        const next = advocateRoute(me);
+        navigation.navigate(next.name, next.params);
+      } else {
+        goNext(navigation, me);
+      }
     } catch (e) {
       toast.error(tr('Could not save'), errText(e));
     } finally {
@@ -275,8 +388,122 @@ export function AdvPractice({ navigation }: P) {
           })}
         </View>
         <Field label="Years of practice" editable={!locked} value={years} onChangeText={t => setYears(t.replace(/\D/g, '').slice(0, 2))} keyboardType="number-pad" placeholder="e.g. 8" />
-        <Field label="Court(s) where you practise" editable={!locked} value={courts} onChangeText={setCourts} maxLength={200} placeholder="e.g. Indore District Court" />
+        <View style={{ gap: 8 }}>
+          <T w="semibold" size={13} color={colors.text2}>
+            Court(s) where you practise
+          </T>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {COURT_LEVELS.map(c => {
+              const on = levels.includes(c.key);
+              return (
+                <Tap
+                  key={c.key}
+                  disabled={locked}
+                  onPress={() => toggleLevel(c.key)}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: on }}
+                  style={{ height: 36, paddingHorizontal: 12, borderRadius: 10, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: on ? colors.goldTint : colors.white, borderWidth: on ? 2 : 1, borderColor: on ? colors.ink : colors.line }}>
+                  {on ? <Check size={14} color={colors.ink} /> : null}
+                  <T w="semibold" size={13} color={on ? colors.ink : colors.text2}>
+                    {c.label}
+                  </T>
+                </Tap>
+              );
+            })}
+          </View>
+
+          {levels.some(l => l === 'high' || l === 'district' || l === 'tehsil') ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingVertical: 2 }}>
+              <View style={{ width: 155 }}>
+                <Select
+                  label="State"
+                  disabled={locked}
+                  value={courtState}
+                  options={withValue(locations.map(l => l.state), courtState)}
+                  onChange={onCourtStateChange}
+                />
+              </View>
+              {levels.includes('high') ? (
+                <View style={{ width: 195 }}>
+                  <Select
+                    label="High Court"
+                    disabled={locked}
+                    value={bench}
+                    options={withValue(highCourts, bench)}
+                    onChange={setBench}
+                    placeholder="Select bench"
+                  />
+                </View>
+              ) : null}
+              {levels.includes('district') || levels.includes('tehsil') ? (
+                <View style={{ width: 155 }}>
+                  <Select
+                    label="District"
+                    disabled={locked}
+                    value={courtDistrict}
+                    options={withValue(stateDistricts.map(d => d.name), courtDistrict)}
+                    onChange={onCourtDistrictChange}
+                  />
+                </View>
+              ) : null}
+              {levels.includes('tehsil') ? (
+                (distObj?.tehsils?.length ?? 0) > 0 ? (
+                  <View style={{ width: 165 }}>
+                    <Select
+                      label="Tehsil(s)"
+                      disabled={locked || !tehsilOptions.length}
+                      value=""
+                      options={tehsilOptions}
+                      onChange={v => {
+                        if (v && !tehsils.includes(v)) setTehsils([...tehsils, v]);
+                      }}
+                      placeholder={tehsilOptions.length ? '+ Add tehsil' : 'All added'}
+                    />
+                  </View>
+                ) : (
+                  <View style={{ width: 210, flexDirection: 'row', alignItems: 'flex-end', gap: 6 }}>
+                    <View style={{ flex: 1 }}>
+                      <Field label="Tehsil(s)" editable={!locked} value={customTehsil} onChangeText={setCustomTehsil} placeholder="Tehsil name" />
+                    </View>
+                    {!locked ? (
+                      <Tap
+                        disabled={!customTehsil.trim()}
+                        onPress={() => {
+                          const v = customTehsil.trim();
+                          if (v && !tehsils.includes(v)) setTehsils([...tehsils, v]);
+                          setCustomTehsil('');
+                        }}
+                        style={{ height: 46, paddingHorizontal: 12, borderRadius: 12, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.lineStrong, justifyContent: 'center', opacity: customTehsil.trim() ? 1 : 0.45 }}>
+                        <T w="semibold" size={13}>
+                          Add
+                        </T>
+                      </Tap>
+                    ) : null}
+                  </View>
+                )
+              ) : null}
+            </ScrollView>
+          ) : null}
+
+          {levels.includes('tehsil') && tehsils.length ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {tehsils.map(t => (
+                <Tap
+                  key={t}
+                  disabled={locked}
+                  onPress={() => !locked && setTehsils(tehsils.filter(x => x !== t))}
+                  style={{ height: 30, paddingHorizontal: 10, borderRadius: 8, backgroundColor: colors.goldTint, borderWidth: 1, borderColor: colors.ink, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <T w="semibold" size={12.5} raw>
+                    {t}
+                  </T>
+                  {!locked ? <X size={13} color={colors.ink} /> : null}
+                </Tap>
+              ))}
+            </View>
+          ) : null}
+        </View>
         <Field label="Bar enrolment number" editable={!locked} value={enrol} onChangeText={t => setEnrol(t.toUpperCase())} maxLength={40} placeholder="e.g. MP/1287/2014" />
+        <Field label="COP (Certificate of Practice) number" editable={!locked} value={cop} onChangeText={t => setCop(t.toUpperCase())} maxLength={40} placeholder="e.g. COP/1234/2020" />
       </Body>
       {!locked ? (
         <BottomBar>
@@ -320,9 +547,16 @@ export function AdvDoc({ navigation, route }: P) {
     }
   };
 
+  const handleDocBack = () => {
+    if (navigation.canGoBack()) navigation.goBack();
+    else if (retake) navigation.replace('AdvStatus');
+    else if (i > 0) navigation.replace('AdvDoc', { i: i - 1 });
+    else navigation.replace('AdvPractice');
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <StepHeader step={3 + Math.min(i, 4)} title={d.title} sub={d.hint} onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined} />
+      <StepHeader step={3 + Math.min(i, DOC_STEPS.length - 1)} title={d.title} sub={d.hint} onBack={handleDocBack} />
       <Body>
         <View style={{ height: 280, borderRadius: 16, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
           {uri ? (
@@ -419,7 +653,7 @@ export function AdvReview({ navigation }: P) {
   };
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <StepHeader step={8} title="Review and submit" sub="Check everything once. Our team verifies it within 12 to 24 hours." onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined} />
+      <StepHeader step={9} title="Review and submit" sub="Check everything once. Our team verifies it within 12 to 24 hours." onBack={() => (navigation.canGoBack() ? navigation.goBack() : navigation.replace('AdvDoc', { i: DOC_STEPS.length - 1 }))} />
       <Body>
         <Card style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
           <SecureImage path={a.hasPhoto ? '/advocate/photo' : null} style={{ width: 52, height: 52, borderRadius: 26, borderWidth: 2, borderColor: colors.gold }} />
@@ -431,7 +665,7 @@ export function AdvReview({ navigation }: P) {
               {a.practice.map(p => categoryOf(p, meta).short).join(', ') + ' · ' + (a.experienceYears ?? '') + ' ' + tr('yrs')}
             </T>
             <T size={12} color={colors.muted} raw>
-              {a.enrolmentNumber + ' · ' + a.district}
+              {a.enrolmentNumber + (a.copNumber ? ' · COP ' + a.copNumber : '') + ' · ' + a.district}
             </T>
           </View>
           <IconBtn icon={Pencil} label="Edit details" onPress={() => navigation.navigate('AdvDetails')} />
@@ -481,7 +715,7 @@ export function AdvReview({ navigation }: P) {
 /* ---------- verification status ---------- */
 
 export function AdvStatus({ navigation }: P) {
-  const { meta, reloadMe } = useApp();
+  const { meta, reloadMe, logout } = useApp();
   const a = useAdvocateMe();
   useLang();
   useLive({ notification: () => reloadMe().catch(() => {}) });
@@ -513,8 +747,21 @@ export function AdvStatus({ navigation }: P) {
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <InkHeader style={{ paddingBottom: 16, gap: 8 }}>
-        <View style={{ width: 44, height: 44, borderRadius: 12, borderWidth: 1.5, borderColor: ok ? colors.green : colors.gold, alignItems: 'center', justifyContent: 'center', marginTop: 4 }}>
-          {ok ? <ShieldCheck size={22} color={colors.green} /> : <Clock size={22} color={colors.gold} />}
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
+          <View style={{ width: 44, height: 44, borderRadius: 12, borderWidth: 1.5, borderColor: ok ? colors.green : colors.gold, alignItems: 'center', justifyContent: 'center' }}>
+            {ok ? <ShieldCheck size={22} color={colors.green} /> : <Clock size={22} color={colors.gold} />}
+          </View>
+          <Tap
+            onPress={() =>
+              confirm({ title: tr('Log out?'), body: tr('You can log in again with a different number or role.'), ok: tr('Log out'), destructive: true }).then(yes => {
+                if (yes) logout();
+              })
+            }
+            hitSlop={8}>
+            <T size={13} w="semibold" color={colors.onInkMuted}>
+              Log out
+            </T>
+          </Tap>
         </View>
         <T w="serif" size={21} color={colors.white}>
           {ok ? 'You are verified' : re ? 'Almost there' : rejected ? 'Verification not approved' : 'Verification in progress'}
@@ -593,6 +840,11 @@ export function AdvStatus({ navigation }: P) {
 
 /* ---------- membership ---------- */
 
+const PLAN_FEATURES = [
+  { key: 'listedInExplore', label: 'Listed in Explore directory' },
+  { key: 'receiveClientCases', label: 'Receive & handle client cases' },
+] as const;
+
 export function Plans({ navigation, route }: P) {
   const { meta, reloadMe } = useApp();
   const a = useAdvocateMe();
@@ -628,15 +880,27 @@ export function Plans({ navigation, route }: P) {
   };
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <AppBar title={renewing ? 'Renew membership' : 'Membership'} onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined} />
+      <AppBar title={renewing ? 'Renew membership' : 'Membership'} onBack={navigation.canGoBack() ? () => navigation.goBack() : !renewing ? () => navigation.replace('AdvStatus') : undefined} />
       <Body>
         {!renewing ? (
-          <Note icon={ShieldCheck}>Documents approved. One step left.</Note>
+          a.membership?.revoked ? (
+            <Note tone="orange">
+              {'Your previous membership was revoked' + (a.membership.revokeReason ? ': ' + a.membership.revokeReason : '.') + ' Choose a plan to reactivate.'}
+            </Note>
+          ) : a.membership ? (
+            <Note tone="neutral">
+              {tr('Your previous membership expired on {d}. Renew to restore plan features.', { d: dateShort(ts(a.membership.endAt)) })}
+            </Note>
+          ) : (
+            <Note icon={ShieldCheck}>Documents approved. One step left.</Note>
+          )
         ) : a.membership ? (
           <Note tone="neutral">
-            {a.membership.active
-              ? tr('Your new period starts when the current one ends ({d}).', { d: dateShort(ts(a.membership.endAt)) })
-              : tr('Your previous membership expired on {d}. Your new period starts today.', { d: dateShort(ts(a.membership.endAt)) })}
+            {a.membership.revoked
+              ? 'Your previous membership was revoked. Purchasing a plan starts a new period today.'
+              : a.membership.active
+                ? tr('Your new period starts when the current one ends ({d}).', { d: dateShort(ts(a.membership.totalEndAt ?? a.membership.endAt)) })
+                : tr('Your previous membership expired on {d}. Your new period starts today.', { d: dateShort(ts(a.membership.endAt)) })}
           </Note>
         ) : null}
         <MembershipCard adv={a} planName={sel?.name} preview={!a.membership} meta={meta} />
@@ -668,7 +932,7 @@ export function Plans({ navigation, route }: P) {
                   ) : null}
                 </View>
                 <T size={12} color={colors.muted} raw>
-                  {p.note || tr('{n} months', { n: p.months })}
+                  {[p.durationLabel ?? (p.months ? tr('{n} months', { n: p.months }) : ''), p.note].filter(Boolean).join(' · ')}
                 </T>
               </View>
               <T w="extrabold" size={15} raw>
@@ -678,12 +942,28 @@ export function Plans({ navigation, route }: P) {
           );
         })}
         <Field label="Coupon code (optional)" value={code} onChangeText={t => setCode(t.toUpperCase().replace(/[^A-Z0-9]/g, ''))} maxLength={20} autoCapitalize="characters" hint="The discount and GST are shown in the payment window before you pay" />
-        {sel?.benefits?.length ? (
+        {sel ? (
           <Card style={{ gap: 10 }}>
             <T w="bold" size={14}>
-              This plan includes
+              Features & benefits
             </T>
-            {sel.benefits.map(t => (
+            {PLAN_FEATURES.map(f => {
+              const on = sel.features ? !!sel.features[f.key] : true;
+              return (
+                <View key={f.key} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  {on ? <Check size={18} color={colors.green} /> : <X size={18} color={colors.muted} />}
+                  <T size={13} w="medium" color={on ? colors.text2 : colors.muted} lh={19} style={{ flex: 1, textDecorationLine: on ? 'none' : 'line-through' }}>
+                    {f.label}
+                  </T>
+                  {!on ? (
+                    <T size={11} w="semibold" color={colors.muted}>
+                      Not included
+                    </T>
+                  ) : null}
+                </View>
+              );
+            })}
+            {(sel.benefits ?? []).map(t => (
               <View key={t} style={{ flexDirection: 'row', gap: 10 }}>
                 <Check size={18} color={colors.green} />
                 <T size={13} w="medium" color={colors.text2} lh={19} style={{ flex: 1 }} raw>
@@ -700,7 +980,7 @@ export function Plans({ navigation, route }: P) {
             {sel?.price != null ? inr(sel.price) : '—'}
           </T>
           <T size={11.5} w="medium" color={colors.muted} raw>
-            {'+ ' + Math.round(gstRate * 100) + '% GST' + (sel ? ' · ' + sel.name : '')}
+            {'+ ' + Math.round(gstRate * 100) + '% GST' + (sel ? ' · ' + sel.name + (sel.durationLabel ? ' (' + sel.durationLabel + ')' : '') : '')}
           </T>
         </View>
         <Button title={paying ? 'Processing…' : renewing ? 'Renew' : 'Pay and activate'} loading={paying} disabled={!sel || sel.price == null} style={{ flex: 1 }} onPress={buy} />
@@ -715,18 +995,73 @@ export function MembershipCardScreen({ navigation }: P) {
   const a = useAdvocateMe();
   if (!a) return null;
   const m = a.membership;
+  const mf = m?.active ? m.features : m?.planFeatures;
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Membership card" onBack={() => navigation.goBack()} />
       <Body>
         <MembershipCard adv={a} meta={meta} />
         <Card style={{ gap: 10 }}>
-          <BillRow label="Plan" value={m?.planName ?? '—'} raw />
+          <BillRow label="Plan" value={m ? m.planName + (m.durationLabel ? ' (' + m.durationLabel + ')' : '') : '—'} raw />
           <BillRow label="Member ID" value={m?.memberId ?? '—'} raw />
           <BillRow label="Started" value={m ? dateShort(ts(m.startAt)) : '—'} raw />
           <BillRow label="Valid till" value={m ? dateShort(ts(m.endAt)) : '—'} raw />
-          <BillRow label="Status" value={m?.active ? tr('Active') : tr('Expired')} color={m?.active ? colors.green : colors.red} raw />
+          <BillRow label="Status" value={m?.active ? tr('Active') : m?.revoked ? tr('Revoked') : tr('Expired')} color={m?.active ? colors.green : colors.red} raw />
         </Card>
+        {m ? (
+          <Card style={{ gap: 10 }}>
+            <T w="bold" size={14}>
+              Plan permissions & benefits
+            </T>
+            {PLAN_FEATURES.map(f => {
+              const on = !!(m.active && (mf ? mf[f.key] : true));
+              return (
+                <View key={f.key} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  {on ? <Check size={18} color={colors.green} /> : <X size={18} color={colors.muted} />}
+                  <T size={13} w="medium" color={on ? colors.text2 : colors.muted} style={{ flex: 1, textDecorationLine: on ? 'none' : 'line-through' }}>
+                    {f.label}
+                  </T>
+                  {!on ? (
+                    <T size={11} w="semibold" color={colors.muted}>
+                      {m.active ? tr('Not included') : tr('Expired')}
+                    </T>
+                  ) : null}
+                </View>
+              );
+            })}
+            {(m.benefits ?? []).map(t => (
+              <View key={t} style={{ flexDirection: 'row', gap: 10 }}>
+                <Check size={18} color={colors.green} />
+                <T size={13} w="medium" color={colors.text2} style={{ flex: 1 }} raw>
+                  {t}
+                </T>
+              </View>
+            ))}
+          </Card>
+        ) : null}
+        {m?.upcoming?.length ? (
+          <Card style={{ gap: 10 }}>
+            <T w="bold" size={14}>
+              Upcoming stacked memberships
+            </T>
+            {m.upcoming.map((u, idx) => (
+              <View key={idx} style={{ borderTopWidth: idx === 0 ? 0 : 1, borderTopColor: colors.lineSoft, paddingTop: idx === 0 ? 0 : 10, gap: 4 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <T w="bold" size={13.5} raw>
+                    {u.planName + (u.durationLabel ? ' (' + u.durationLabel + ')' : '')}
+                  </T>
+                  <Pill label="Queued" tone="gold" dot={false} />
+                </View>
+                <T size={12.5} color={colors.muted} raw>
+                  {'Starts ' + dateShort(ts(u.startAt)) + ' · Valid till ' + dateShort(ts(u.endAt))}
+                </T>
+                <T size={12} color={colors.text2} raw>
+                  {'Explore: ' + (u.features?.listedInExplore ? 'Included' : 'Not included') + ' · Client cases: ' + (u.features?.receiveClientCases ? 'Included' : 'Not included')}
+                </T>
+              </View>
+            ))}
+          </Card>
+        ) : null}
       </Body>
       <BottomBar>
         <Button title="Renew or change plan" variant="line" onPress={() => navigation.navigate('Plans', { renew: true })} />
@@ -770,7 +1105,9 @@ export function AdvDashboard({ navigation }: P) {
   const { meta, unread } = useApp();
   const a = useAdvocateMe();
   useLang();
-  const cases = useApi<Case[]>('/advocate/cases?tab=all');
+  const hasCasePerm = !!(a?.membership?.active && a?.membership?.features?.receiveClientCases !== false);
+  const canSeeCases = hasCasePerm || !!a?.hasCommittedCases;
+  const cases = useApi<Case[]>(canSeeCases ? '/advocate/cases?tab=all' : null);
   const wallet = useApi<WalletView>('/advocate/wallet');
   useLive({
     'case:new': cases.reload,
@@ -832,6 +1169,15 @@ export function AdvDashboard({ navigation }: P) {
         <LoadError error={cases.error} onRetry={cases.reload} />
       ) : (
         <Body gap={18}>
+          {!m?.active ? (
+            <Note tone="orange">
+              {(m?.revoked ? 'Your membership was revoked.' : 'Your membership has expired.') + ' You can still complete existing active cases below. Renew to accept new requests.'}
+            </Note>
+          ) : m.features && (!m.features.listedInExplore || !m.features.receiveClientCases) ? (
+            <Note tone="gold">
+              {`Plan permissions: Explore directory (${m.features.listedInExplore ? 'Included' : 'Not included'}) · Client cases (${m.features.receiveClientCases ? 'Included' : 'Not included'})`}
+            </Note>
+          ) : null}
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
             <Stat label="Wallet balance" value={wallet.data ? inr(wallet.data.balance) : '…'} onPress={() => navigation.navigate('AdvWallet')} />
             <Stat label="Earned this month" value={wallet.data ? inr(wallet.data.month.earned) : '…'} />
@@ -841,7 +1187,17 @@ export function AdvDashboard({ navigation }: P) {
 
           <View style={{ gap: 10 }}>
             <SectionHeader title={tr('New requests') + ' · ' + (cases.meta?.counts?.new ?? fresh.length)} action="All cases" onAction={() => navigation.navigate('Cases')} />
-            {!cases.data ? (
+            {!hasCasePerm ? (
+              <Card style={{ gap: 10 }}>
+                <T w="bold" size={14} raw>
+                  {!m?.active ? 'Renew your membership to accept new requests' : `Client cases are not included in your ${m?.planName ?? 'current'} plan`}
+                </T>
+                <T size={13} color={colors.muted}>
+                  {!m?.active ? 'Your existing active cases remain accessible below.' : 'Upgrade to a membership plan that includes client cases to receive assignments and send fee quotes.'}
+                </T>
+                <Button title={!m?.active ? 'Renew plan' : 'Upgrade plan'} small variant="line" onPress={() => navigation.navigate('Plans', { renew: true })} />
+              </Card>
+            ) : !cases.data ? (
               <Loading />
             ) : fresh.length === 0 ? (
               <Card>
@@ -905,6 +1261,23 @@ export function AdvDashboard({ navigation }: P) {
               </T>
             </Card>
           ) : null}
+
+          <Tap
+            onPress={() => navigation.navigate('Challan')}
+            style={{ backgroundColor: colors.ink, borderRadius: 16, padding: 16, overflow: 'hidden', gap: 6 }}>
+            <View style={{ position: 'absolute', right: 8, top: 8 }}>
+              <GlowArt keys={['challan']} width={104} height={104} />
+            </View>
+            <T w="bold" size={16} color={colors.white} style={{ maxWidth: '68%' }}>
+              Check and pay e-Challan
+            </T>
+            <T size={12} color={colors.onInkSoft} lh={17} style={{ maxWidth: '68%' }}>
+              Add your vehicle. We pay the department for you.
+            </T>
+            <T w="bold" size={12.5} color={colors.gold} style={{ marginTop: 4 }}>
+              Pay now ›
+            </T>
+          </Tap>
         </Body>
       )}
     </View>
@@ -928,15 +1301,20 @@ function Stat({ label, value, onPress }: { label: string; value: string; onPress
 
 export function AdvCases({ navigation }: P) {
   useLang();
+  const a = useAdvocateMe();
+  const hasCasePerm = !!(a?.membership?.active && a?.membership?.features?.receiveClientCases !== false);
+  const canSeeCases = hasCasePerm || !!a?.hasCommittedCases;
   const [tab, setTab] = useState<'new' | 'active' | 'completed'>('active');
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<Case[]>([]);
-  const list = useApi<Case[]>('/advocate/cases?limit=25&tab=' + tab + '&page=' + page);
+  const fetchCases = canSeeCases && !(tab === 'new' && !hasCasePerm);
+  const list = useApi<Case[]>(fetchCases ? '/advocate/cases?limit=25&tab=' + tab + '&page=' + page : null);
   useEffect(() => {
     if (!list.data) return;
     setItems(prev => (page === 1 ? list.data! : [...prev, ...list.data!.filter(x => !prev.some(p => p.id === x.id))]));
   }, [list.data, page]);
   const reloadAll = () => {
+    if (!fetchCases) return;
     if (page === 1) list.reload();
     else setPage(1);
   };
@@ -947,6 +1325,24 @@ export function AdvCases({ navigation }: P) {
     setPage(1);
     setItems([]);
   };
+  if (!canSeeCases) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <AppBar title="Cases" />
+        <Body>
+          <Card style={{ gap: 10 }}>
+            <T w="bold" size={15} raw>
+              {`Client cases are not included in your ${a?.membership?.planName ?? 'current'} plan`}
+            </T>
+            <T size={13.5} color={colors.muted}>
+              Upgrade your membership plan to receive client cases and submit fee quotes.
+            </T>
+            <Button title="Upgrade plan" onPress={() => navigation.navigate('Plans', { renew: true })} />
+          </Card>
+        </Body>
+      </View>
+    );
+  }
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Cases" />
@@ -959,7 +1355,19 @@ export function AdvCases({ navigation }: P) {
           </Tap>
         ))}
       </View>
-      {list.error && items.length === 0 ? (
+      {tab === 'new' && !hasCasePerm ? (
+        <Body>
+          <Card style={{ gap: 10 }}>
+            <T w="bold" size={15} raw>
+              {!a?.membership?.active ? 'Renew your membership to accept new requests' : 'New requests require Client Cases on your plan'}
+            </T>
+            <T size={13.5} color={colors.muted}>
+              Your existing active and completed cases remain accessible in the other tabs.
+            </T>
+            <Button title={!a?.membership?.active ? 'Renew plan' : 'Upgrade plan'} onPress={() => navigation.navigate('Plans', { renew: true })} />
+          </Card>
+        </Body>
+      ) : list.error && items.length === 0 ? (
         <LoadError error={list.error} onRetry={list.reload} />
       ) : !list.data && items.length === 0 ? (
         <Loading />
@@ -988,10 +1396,23 @@ const DECLINE = ['Not my practice area', 'Too many active cases', 'Conflict of i
 
 export function CaseDetail({ navigation, route }: P) {
   const { meta } = useApp();
+  const a = useAdvocateMe();
   useLang();
   const id = route.params?.id;
-  const { data: c, error, reload } = useApi<Case>('/advocate/cases/' + id);
-  useLive({ 'request:update': p => p.number === id && reload(), reconnect: reload });
+  const { data: c, error, errorCode, reload } = useApi<Case>('/advocate/cases/' + id);
+  const caseFile = useApi<CaseFilePayload>(c && c.status !== 'new' && c.status !== 'declined' ? '/advocate/cases/' + id + '/case-file' : null);
+  useLive({
+    'request:update': p => {
+      if (p.number === id) {
+        reload();
+        caseFile.reload();
+      }
+    },
+    reconnect: () => {
+      reload();
+      caseFile.reload();
+    },
+  });
   const [declining, setDeclining] = useState(false);
   const [busy, setBusy] = useState(false);
   const act = async (path: string, body?: any) => {
@@ -1006,6 +1427,24 @@ export function CaseDetail({ navigation, route }: P) {
       setBusy(false);
     }
   };
+  if (errorCode === 'FEATURE_NOT_INCLUDED' || errorCode === 'NO_MEMBERSHIP') {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <AppBar title={id} onBack={() => navigation.goBack()} />
+        <Body>
+          <Card style={{ gap: 10 }}>
+            <T w="bold" size={15} raw>
+              {!a?.membership?.active ? 'Active membership required for new cases' : `Client cases are not included in your ${a?.membership?.planName ?? 'current'} plan`}
+            </T>
+            <T size={13.5} color={colors.muted} raw>
+              {error}
+            </T>
+            <Button title={!a?.membership?.active ? 'Renew membership' : 'Upgrade plan'} onPress={() => navigation.navigate('Plans', { renew: true })} />
+          </Card>
+        </Body>
+      </View>
+    );
+  }
   if (error)
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -1082,6 +1521,23 @@ export function CaseDetail({ navigation, route }: P) {
         ) : (
           <Note tone="neutral">Our team refunded the client for this case.</Note>
         )}
+
+        {c.status !== 'new' && c.status !== 'declined' ? (
+          <CaseFileCard
+            caseFile={caseFile.data}
+            loading={caseFile.loading}
+            error={caseFile.error}
+            onRetry={caseFile.reload}
+            fileBasePath={'/advocate/cases/' + c.id + '/case-file'}
+            postPath={'/advocate/cases/' + c.id + '/case-file'}
+            canAdd={['accepted', 'quoted', 'paid', 'done', 'disputed'].includes(c.status)}
+            stageOptions={meta?.caseStages}
+            onUpdated={() => {
+              caseFile.reload();
+              reload();
+            }}
+          />
+        ) : null}
 
         {c.payout || est ? (
           <Card style={{ gap: 9 }}>
@@ -1555,6 +2011,8 @@ export function AdvProfile({ navigation }: P) {
         </Card>
         <Card style={{ padding: 0 }}>
           <ListRow icon={IdCard} title="Membership card" onPress={() => navigation.navigate('MembershipCard')} />
+          <Divider />
+          <ListRow icon={Car} title="e-Challan" sub="Vehicles and receipts" onPress={() => navigation.navigate('Challan')} />
           <Divider />
           <ListRow icon={FileCheck} title="My documents" sub={approved ? tr('All approved') : needsAttention ? tr('Needs attention') : tr('In review')} onPress={() => navigation.navigate('AdvDocuments')} />
           <Divider />

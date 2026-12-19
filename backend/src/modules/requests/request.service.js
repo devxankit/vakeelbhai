@@ -30,6 +30,16 @@ export function toCaseStatus(r, advocateId) {
 
 const iso = (d) => (d ? new Date(d).toISOString() : null)
 const quoteView = (q) => (q ? { fee: toRupees(q.feePaise), scope: q.scope, validTill: iso(q.validTill), at: iso(q.sentAt) } : null)
+export function caseMetaView(r) {
+  const m = r?.caseMeta ?? {}
+  return {
+    courtName: m.courtName || '',
+    caseNumber: m.caseNumber || '',
+    nextHearingAt: iso(m.nextHearingAt),
+    lastUpdateAt: iso(m.lastUpdateAt),
+    updateCount: m.updateCount ?? 0,
+  }
+}
 
 /** "Rakesh Yadav" → "Rakesh Y." (advocates see first name + initial; never a phone number). */
 export function shortName(name) {
@@ -79,6 +89,7 @@ export async function clientView(r) {
     advocate: show ? await advocateCard(r.advocate) : null,
     assignedAt: show ? iso(r.acceptedAt) : null,
     quote: quoteView(r.quote),
+    caseMeta: caseMetaView(r),
   }
 }
 
@@ -102,6 +113,7 @@ export async function caseView(r, advocateId) {
     assignedAt: iso(mine?.assignedAt),
     status: toCaseStatus(r, advocateId),
     quote: quoteView(r.quote),
+    caseMeta: toCaseStatus(r, advocateId) === 'declined' ? null : caseMetaView(r),
     declineReason: mine?.response === 'declined' ? mine.reason : null,
   }
 }
@@ -173,7 +185,7 @@ export async function eligibleAdvocates(r) {
   const now = new Date()
   const [users, members, load] = await Promise.all([
     User.find({ _id: { $in: ids }, role: 'advocate', status: 'active' }).lean(),
-    Membership.find({ user: { $in: ids }, revokedAt: null, startAt: { $lte: now }, endAt: { $gt: now } }).lean(),
+    Membership.find({ user: { $in: ids }, revokedAt: null, startAt: { $lte: now }, endAt: { $gt: now }, 'features.receiveClientCases': { $ne: false } }).lean(),
     ServiceRequest.aggregate([{ $match: { advocate: { $in: ids }, status: { $in: ['assigned', 'accepted', 'quoted', 'paid', 'done'] } } }, { $group: { _id: '$advocate', n: { $sum: 1 } } }]),
   ])
   const memberOf = new Map(members.map((m) => [String(m.user), m]))

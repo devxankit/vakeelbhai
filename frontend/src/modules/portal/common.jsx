@@ -18,8 +18,9 @@ const publicPost = (path, body) => userApi(path, { method: 'POST', body })
  * One login for the website, like the app: choose "I am a Client" or "I am an Advocate"
  * (skipped when `role` is given), then mobile number and OTP. `onDone(role)` runs after login.
  */
-export function PortalLogin({ role: initialRole, onDone }) {
+export function PortalLogin({ role: initialRole, mode: initialMode = 'login', onDone }) {
   const [role, setRole] = useState(initialRole ?? null)
+  const [mode, setMode] = useState(initialMode === 'signup' ? 'signup' : 'login')
   const [step, setStep] = useState(initialRole ? 'phone' : 'role')
   const [phone, setPhone] = useState('')
   const [code, setCode] = useState('')
@@ -27,6 +28,7 @@ export function PortalLogin({ role: initialRole, onDone }) {
   const [error, setError] = useState('')
   const ok = /^[6-9]\d{9}$/.test(phone)
   const isClient = role === 'client'
+  const isSignup = mode === 'signup'
   const sendCode = async () => {
     if (!ok) return
     setError('')
@@ -62,6 +64,27 @@ export function PortalLogin({ role: initialRole, onDone }) {
     setCode('')
     setError('')
   }
+  const modeSwitch = (
+    <div className="grid grid-cols-2 rounded-xl bg-surface-2 p-1" role="tablist" aria-label="Account action">
+      {[
+        ['login', 'Log in'],
+        ['signup', 'Sign up'],
+      ].map(([k, label]) => (
+        <button
+          key={k}
+          type="button"
+          role="tab"
+          aria-selected={mode === k}
+          onClick={() => {
+            setMode(k)
+            setError('')
+          }}
+          className={cx('h-9 rounded-lg text-[13.5px] font-bold transition', mode === k ? 'bg-ink text-white shadow-sm' : 'text-muted hover:text-text')}>
+          {label}
+        </button>
+      ))}
+    </div>
+  )
   return (
     <div className="min-h-screen grid lg:grid-cols-2 bg-page">
       <div className="hidden lg:flex flex-col justify-between bg-ink p-12 text-white">
@@ -71,7 +94,7 @@ export function PortalLogin({ role: initialRole, onDone }) {
         <div className="flex flex-col gap-5 max-w-md">
           <img src={IMG.emblem} alt="" className="w-28" />
           <p className="font-serif font-bold text-[34px] leading-tight">{!role ? 'Verified advocates. Safe payments.' : isClient ? 'Legal help from a verified advocate.' : 'Grow your practice with verified client requests.'}</p>
-          <p className="text-on-ink">{!role ? 'One account for clients and advocates. Log in with your mobile number.' : isClient ? 'Private chat, safe payments, released only when you confirm.' : 'Get verified once, receive requests in your district, and get paid to your wallet.'}</p>
+          <p className="text-on-ink">{!role ? 'One account for clients and advocates. Log in or sign up with your mobile number.' : isClient ? 'Private chat, safe payments, released only when you confirm.' : 'Get verified once, receive requests in your district, and get paid to your wallet.'}</p>
         </div>
         <p className="text-[12px] text-on-ink-muted">Your number is never shown to anyone.</p>
       </div>
@@ -85,9 +108,13 @@ export function PortalLogin({ role: initialRole, onDone }) {
           <div className="w-full max-w-sm flex flex-col gap-5">
             {step === 'role' ? (
               <>
+                <Link to="/" className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-muted hover:text-text self-start">
+                  <ArrowLeft className="size-4" /> Back to website
+                </Link>
+                {modeSwitch}
                 <div>
-                  <h1 className="font-serif font-bold text-[30px]">Log in or sign up</h1>
-                  <p className="text-muted text-[14px] mt-1">How do you use Vakeel Bhai?</p>
+                  <h1 className="font-serif font-bold text-[30px]">{isSignup ? 'Sign up' : 'Log in'}</h1>
+                  <p className="text-muted text-[14px] mt-1">{isSignup ? 'Choose how you want to create your Vakeel Bhai account.' : 'Choose your account type to log in.'}</p>
                 </div>
                 {[
                   { key: 'client', img: IMG.clientAnanya, title: 'I am a Client', sub: 'Get legal help from a verified advocate' },
@@ -105,6 +132,18 @@ export function PortalLogin({ role: initialRole, onDone }) {
               </>
             ) : (
               <div className="flex items-center gap-2">
+                {step === 'phone' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStep('role')
+                      setError('')
+                      setCode('')
+                    }}
+                    className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-muted hover:text-text mr-1">
+                    <ArrowLeft className="size-4" /> Back
+                  </button>
+                ) : null}
                 <img src={isClient ? IMG.clientAnanya : IMG.advRohan} alt="" className="size-7 rounded-full object-cover" />
                 <span className="text-[13px] font-semibold text-gold-text">{isClient ? 'Client' : 'Advocate'}</span>
                 <button type="button" onClick={() => pick(isClient ? 'advocate' : 'client')} className="ml-auto text-[13px] font-semibold text-muted hover:text-text">
@@ -114,9 +153,14 @@ export function PortalLogin({ role: initialRole, onDone }) {
             )}
             {step === 'role' ? null : step === 'phone' ? (
               <>
+                {modeSwitch}
                 <div>
-                  <h1 className="font-serif font-bold text-[30px]">Log in</h1>
-                  <p className="text-muted text-[14px] mt-1">Use your mobile number. New here? The same step creates your account.</p>
+                  <h1 className="font-serif font-bold text-[30px]">{isSignup ? 'Sign up' : 'Log in'}</h1>
+                  <p className="text-muted text-[14px] mt-1">
+                    {isSignup
+                      ? `Create your ${isClient ? 'Client' : 'Advocate'} account with your mobile number. Already registered? Switch to Log in above.`
+                      : `Enter your mobile number to log in as ${isClient ? 'Client' : 'Advocate'}. New here? Switch to Sign up — OTP works for both.`}
+                  </p>
                 </div>
                 <form
                   className="flex flex-col gap-4"
@@ -127,7 +171,7 @@ export function PortalLogin({ role: initialRole, onDone }) {
                   <Field label="Mobile number" prefix="+91" inputMode="tel" autoFocus maxLength={10} value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))} placeholder="10-digit mobile number" hint="We'll send a 6-digit code by SMS. No password needed." />
                   {error ? <Note tone="orange">{error}</Note> : null}
                   <Button type="submit" size="lg" disabled={!ok} loading={busy}>
-                    Get OTP
+                    {isSignup ? 'Sign up with OTP' : 'Get OTP'}
                   </Button>
                 </form>
               </>
@@ -138,7 +182,9 @@ export function PortalLogin({ role: initialRole, onDone }) {
                     <ArrowLeft className="size-4" /> Change number
                   </button>
                   <h1 className="font-serif font-bold text-[30px]">Enter the code</h1>
-                  <p className="text-muted text-[14px] mt-1">Sent to +91 {phonePretty(phone)}</p>
+                  <p className="text-muted text-[14px] mt-1">
+                    {isSignup ? 'Signing up' : 'Logging in'} as {isClient ? 'Client' : 'Advocate'} · Sent to +91 {phonePretty(phone)}
+                  </p>
                 </div>
                 <Field
                   label="6-digit code"

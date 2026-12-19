@@ -9,6 +9,7 @@ import { categoryOf } from '@/lib/catalog'
 import { inr } from '@/lib/money'
 import { ago, dateShort, phonePretty, time } from '@/lib/format'
 import { PageHead } from '../portal/common'
+import { CaseFileSection } from '../portal/CaseFileSection'
 import { useAdmin, useAdminData } from './context'
 import { ReasonModal } from './money'
 
@@ -133,13 +134,18 @@ export function Requests() {
   )
 }
 
-export function RequestDetail() {
+export function RequestDetail({ backTo = '/admin/requests', backLabel = 'Request queue' }) {
   const { id } = useParams()
   const { data: r, error, loading, reload } = useAdminData('/admin/requests/' + id)
+  const { data: caseFile, error: cfError, loading: cfLoading, reload: reloadCaseFile } = useAdminData('/admin/requests/' + id + '/case-file')
   const { data: cats } = useAdminData('/admin/categories')
   const [assigning, setAssigning] = useState(false)
   const [previewPath, setPreviewPath] = useState(null)
-  useLive('admin', { 'queue:update': (p) => p.number === id && reload(), reconnect: reload })
+  const reloadAll = () => {
+    reload()
+    reloadCaseFile()
+  }
+  useLive('admin', { 'queue:update': (p) => p.number === id && reloadAll(), reconnect: reloadAll })
   if (loading && !r) return <PageLoader />
   if (error)
     return (
@@ -157,8 +163,8 @@ export function RequestDetail() {
   const canAssign = ['submitted', 'assigned'].includes(r.status)
   return (
     <div className="flex flex-col gap-5">
-      <Link to="/admin/requests" className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-muted hover:text-text self-start">
-        <ArrowLeft className="size-4" /> Request queue
+      <Link to={backTo} className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-muted hover:text-text self-start">
+        <ArrowLeft className="size-4" /> {backLabel}
       </Link>
       <div className="flex flex-wrap items-center gap-3">
         <CategoryArt k={c.key} className="size-12 rounded-xl" />
@@ -265,6 +271,29 @@ export function RequestDetail() {
               </ol>
             )}
           </Card>
+          <CaseFileSection
+            caseFile={caseFile}
+            loading={cfLoading}
+            error={cfError}
+            onRetry={reloadCaseFile}
+            fileUrlLoader={adminFileUrl}
+            fileBasePath={'/admin/requests/' + r.id + '/case-file'}
+            canAdd={r.status !== 'cancelled'}
+            isAdmin
+            addLabel="Add admin update"
+            onAddEntry={async (payload) => {
+              await adminApi('/admin/requests/' + r.id + '/case-file', { method: 'POST', body: payload })
+              reloadAll()
+            }}
+            onUpdateMeta={async (payload) => {
+              await adminApi('/admin/requests/' + r.id + '/case-meta', { method: 'PATCH', body: payload })
+              reloadAll()
+            }}
+            onToggleVisibility={async (eid, hidden, reason) => {
+              await adminApi('/admin/requests/' + r.id + '/case-file/' + eid + '/visibility', { method: 'POST', body: { hidden, reason } })
+              reloadAll()
+            }}
+          />
         </div>
         <Card className="overflow-hidden flex flex-col h-[600px]">
           <div className="px-4 py-3 border-b border-line flex items-center gap-2">

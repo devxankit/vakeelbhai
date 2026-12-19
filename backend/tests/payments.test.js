@@ -27,12 +27,12 @@ const { checkMoney } = await import('../src/modules/payments/moneyCheck.js')
 // After every money flow below, the books must balance: amounts match the pricing rules, wallets match their ledger.
 afterEach(async () => assert.deepEqual((await checkMoney()).problems, []))
 
-const DOCS = ['districtBar', 'stateBar', 'enrolment', 'aadhaarFront', 'aadhaarBack']
+const DOCS = ['districtBar', 'stateBar', 'enrolment', 'cop', 'aadhaarFront', 'aadhaarBack']
 
 async function advocate(phone = '9876500001', practice = ['criminal', 'notary']) {
   const s = await loginUser(t, phone, 'advocate')
   const tok = s.accessToken
-  await t.api().patch('/api/advocate/profile').set(bearer(tok)).send({ name: 'Rohan Malhotra', email: 'r@example.com', address: '1 Court Road', state: 'Madhya Pradesh', district: 'Indore', practice, experienceYears: 10, courts: 'Indore District Court', enrolmentNumber: 'MP/1287/2014' }).expect(200)
+  await t.api().patch('/api/advocate/profile').set(bearer(tok)).send({ name: 'Rohan Malhotra', email: 'r@example.com', address: '1 Court Road', state: 'Madhya Pradesh', district: 'Indore', practice, experienceYears: 10, courts: 'Indore District Court', enrolmentNumber: 'MP/1287/2014', copNumber: 'COP/1287/2020' }).expect(200)
   await t.api().put('/api/advocate/photo').set(bearer(tok)).attach('file', PNG, 'p.png').expect(200)
   for (const k of DOCS) await t.api().put('/api/advocate/documents/' + k).set(bearer(tok)).attach('file', PNG, 'd.png').expect(200)
   await t.api().post('/api/advocate/verification/submit').set(bearer(tok)).expect(200)

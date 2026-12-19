@@ -1,5 +1,13 @@
 import { bpToFraction, bpToPercent, percentToBp, toPaise, toRupees } from '../../utils/money.js'
+import { DEFAULT_COURT_LOCATIONS } from './courtLocations.js'
 import { Settings } from './settings.model.js'
+
+const cloneLocations = (list) =>
+  (list ?? []).map((st) => ({
+    state: st.state,
+    highCourts: [...(st.highCourts ?? [])],
+    districts: (st.districts ?? []).map((d) => ({ name: d.name, tehsils: [...(d.tehsils ?? [])] })),
+  }))
 
 /** The one settings document, created with the scope defaults the first time it is read. */
 export async function getSettings(session) {
@@ -31,6 +39,7 @@ export function toAdminView(s) {
       monthlyCap: r.monthlyCapPaise == null ? null : toRupees(r.monthlyCapPaise),
     },
     ...listsOf(s),
+    courtLocations: cloneLocations(s.courtLocations?.length ? s.courtLocations : DEFAULT_COURT_LOCATIONS),
     updatedAt: s.updatedAt,
   }
 }
@@ -48,6 +57,7 @@ export function fromAdminPatch(p, current) {
   if (p.challanFee !== undefined) out.challanFeePaise = p.challanFee == null ? null : toPaise(p.challanFee)
   if (p.challanPayHours !== undefined) out.challanPayHours = p.challanPayHours
   for (const k of LISTS) if (p[k] !== undefined) out[k] = p[k]
+  if (p.courtLocations !== undefined) out.courtLocations = p.courtLocations
   if (p.invoice) out.invoice = { legalName: current.invoice?.legalName ?? 'Vakeel Bhai', gstin: current.invoice?.gstin ?? '', address: current.invoice?.address ?? '', email: current.invoice?.email ?? '', ...p.invoice }
   if (p.referral) {
     const cur = current.referral ?? {}
@@ -74,6 +84,7 @@ export function toPublicView(s) {
     walletMaxUsePercent: s.walletMaxUseBp == null ? null : bpToPercent(s.walletMaxUseBp),
     minWithdrawal: s.minWithdrawalPaise == null ? null : toRupees(s.minWithdrawalPaise),
     ...listsOf(s),
+    courtLocations: cloneLocations(s.courtLocations?.length ? s.courtLocations : DEFAULT_COURT_LOCATIONS),
     supportWhatsApp: s.supportWhatsApp,
     referralOn: !!s.referral?.enabled,
     referral: s.referral?.enabled ? { rewardType: s.referral.rewardType, reward: s.referral.rewardValue == null ? null : s.referral.rewardType === 'flat' ? toRupees(s.referral.rewardValue) : bpToPercent(s.referral.rewardValue) } : null,

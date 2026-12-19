@@ -9,7 +9,7 @@ import mongoose from 'mongoose'
  *   answered  the team replied; waiting for the user
  *   closed    resolved. Writing again reopens it.
  */
-export const SUPPORT_TOPICS = ['payments', 'membership', 'services', 'echallan', 'gst', 'account', 'technical', 'other']
+export const SUPPORT_TOPICS = ['payments', 'membership', 'services', 'echallan', 'gst', 'itr', 'account', 'technical', 'other']
 export const TICKET_STATUS = ['open', 'answered', 'closed']
 
 const ticketSchema = new mongoose.Schema(

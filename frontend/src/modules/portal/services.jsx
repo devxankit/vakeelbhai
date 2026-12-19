@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Bike, Bus, Car, CircleCheck, Clock, Headset, Paperclip, Plus, Search, Send, ShieldCheck, Trash2, Truck, UserRound } from 'lucide-react'
+import { Car, CircleCheck, Clock, Headset, Paperclip, Plus, Search, Send, ShieldCheck, Trash2, UserRound } from 'lucide-react'
 import { BillRow, Button, Card, CheckBox, Chip, EmptyState, Field, Modal, Note, PageLoader, Pill, Select, Timeline, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { errText, uploadForm, userApi, userFileUrl } from '@/lib/api'
@@ -164,14 +164,6 @@ export function Explore({ meta }) {
 
 /* ================================================================== e-Challan */
 
-export const VEHICLE_TYPES = [
-  { key: 'bike', label: 'Bike / scooter', icon: Bike },
-  { key: 'car', label: 'Car', icon: Car },
-  { key: 'auto', label: 'Auto-rickshaw', icon: Bus },
-  { key: 'commercial', label: 'Truck / commercial', icon: Truck },
-  { key: 'other', label: 'Other', icon: Car },
-]
-const typeOf = (k) => VEHICLE_TYPES.find((v) => v.key === k) ?? VEHICLE_TYPES[4]
 const PLATE_RE = /^([A-Z]{2}\d{1,2}[A-Z]{0,3}\d{4}|\d{2}BH\d{4}[A-Z]{1,2})$/
 const plateOk = (p) => PLATE_RE.test(p.replace(/[\s.-]/g, '').toUpperCase())
 
@@ -190,16 +182,15 @@ const ORDER = {
   refunded: { label: 'Refunded', tone: 'red' },
 }
 
-function AddVehicle({ onAdded, onCancel, initialPlate = '' }) {
+function AddVehicle({ apiBase = '/client', onAdded, onCancel, initialPlate = '' }) {
   const toast = useToast()
-  const [type, setType] = useState('')
   const [plate, setPlate] = useState(initialPlate)
   const [busy, setBusy] = useState(false)
   const add = async (e) => {
     e.preventDefault()
     setBusy(true)
     try {
-      onAdded((await userApi('/client/vehicles', { method: 'POST', body: { plate, type } })).data)
+      onAdded((await userApi(apiBase + '/vehicles', { method: 'POST', body: { plate } })).data)
     } catch (err) {
       toast(errText(err), 'red')
     } finally {
@@ -209,31 +200,20 @@ function AddVehicle({ onAdded, onCancel, initialPlate = '' }) {
   return (
     <form onSubmit={add} className="card p-5 flex flex-col gap-4">
       <div>
-        <p className="font-bold text-[16px]">1. Vehicle type</p>
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mt-2.5">
-          {VEHICLE_TYPES.map((v) => (
-            <button type="button" key={v.key} onClick={() => setType(v.key)} aria-pressed={type === v.key} className={cx('rounded-xl border p-3 flex flex-col items-center gap-1.5 text-[12.5px] font-semibold', type === v.key ? 'border-ink bg-ink text-white' : 'border-line bg-white')}>
-              <v.icon className={cx('size-6', type === v.key ? 'text-gold' : 'text-text-2')} />
-              {v.label}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div>
-        <p className="font-bold text-[16px]">2. Number plate</p>
+        <p className="font-bold text-[16px]">Number plate</p>
         <input
           value={plate}
           onChange={(e) => setPlate(e.target.value.toUpperCase())}
           placeholder="MP 09 AB 1234"
           maxLength={15}
           aria-label="Number plate"
-          disabled={!type}
-          className="mt-2.5 h-14 w-full max-w-xs rounded-xl border-2 border-gold bg-white px-4 text-[20px] font-extrabold tracking-[2px] outline-none disabled:border-line disabled:bg-surface-2"
+          autoFocus
+          className="mt-2.5 h-14 w-full max-w-xs rounded-xl border-2 border-gold bg-white px-4 text-[20px] font-extrabold tracking-[2px] outline-none"
         />
         {plate && !plateOk(plate) ? <p className="text-[12px] text-orange mt-1.5">Enter the number as written on the plate, e.g. MP 09 AB 1234</p> : null}
       </div>
       <div className="flex gap-2">
-        <Button type="submit" loading={busy} disabled={!type || !plateOk(plate)} icon={Search}>
+        <Button type="submit" loading={busy} disabled={!plateOk(plate)} icon={Search}>
           Find challans
         </Button>
         {onCancel ? (
@@ -246,20 +226,20 @@ function AddVehicle({ onAdded, onCancel, initialPlate = '' }) {
   )
 }
 
-export function Challan({ meta }) {
+export function Challan({ meta, apiBase = '/client', base = '/app/challan' }) {
   const nav = useNavigate()
   const [sp, setSp] = useSearchParams()
   const initialPlate = (sp.get('plate') || '').toUpperCase().slice(0, 15)
   const toast = useToast()
   const { pay, dialog } = useGatewayPay()
-  const vehicles = useApi('/client/vehicles')
+  const vehicles = useApi(apiBase + '/vehicles')
   const [vid, setVid] = useState(null)
   const [adding, setAdding] = useState(!!initialPlate)
   const [tab, setTab] = useState('pending')
   const list = vehicles.data ?? []
   const v = list.find((x) => x.id === vid) ?? list[0]
-  const challans = useApi(v && tab === 'pending' ? '/client/vehicles/' + v.id + '/challans' : null)
-  const orders = usePagedApi(tab === 'orders' ? '/client/challans/orders' : null, 25)
+  const challans = useApi(v && tab === 'pending' ? apiBase + '/vehicles/' + v.id + '/challans' : null)
+  const orders = usePagedApi(tab === 'orders' ? apiBase + '/challans/orders' : null, 25)
   const [sel, setSel] = useState([])
   const [busy, setBusy] = useState(false)
   const [removing, setRemoving] = useState(false)
@@ -278,9 +258,9 @@ export function Challan({ meta }) {
   const checkout = async () => {
     setBusy(true)
     try {
-      const co = (await userApi('/client/challans/checkout', { method: 'POST', body: { vehicleId: v.id, challans: chosen.map((c) => c.id) } })).data
+      const co = (await userApi(apiBase + '/challans/checkout', { method: 'POST', body: { vehicleId: v.id, challans: chosen.map((c) => c.id) } })).data
       await pay(co, { description: 'e-Challan ' + co.order.id })
-      nav('/app/challan/orders/' + co.order.id)
+      nav(base + '/orders/' + co.order.id)
     } catch (e) {
       if (e.code !== 'CANCELLED') toast(errText(e), 'red')
       challans.reload()
@@ -292,7 +272,7 @@ export function Challan({ meta }) {
   const remove = async () => {
     setRemovingBusy(true)
     try {
-      await userApi('/client/vehicles/' + v.id, { method: 'DELETE' })
+      await userApi(apiBase + '/vehicles/' + v.id, { method: 'DELETE' })
       setRemoving(false)
       setVid(null)
       vehicles.reload()
@@ -309,6 +289,7 @@ export function Challan({ meta }) {
       {!cfg.lookup ? <Note tone="orange">e-Challan lookup is not connected yet. It starts once the e-Challan provider is set up.</Note> : null}
       {list.length === 0 || adding ? (
         <AddVehicle
+          apiBase={apiBase}
           initialPlate={initialPlate}
           onAdded={(x) => {
             setAdding(false)
@@ -322,18 +303,12 @@ export function Challan({ meta }) {
       ) : (
         <>
           <div className="flex flex-wrap gap-2">
-            {list.map((x) => {
-              const T = typeOf(x.type)
-              return (
-                <button key={x.id} onClick={() => (setVid(x.id), setTab('pending'))} className={cx('rounded-xl px-4 py-2.5 text-left border flex items-center gap-2.5', x.id === v.id ? 'bg-ink text-white border-ink' : 'bg-white border-line')}>
-                  <T.icon className={cx('size-5', x.id === v.id ? 'text-gold' : 'text-muted')} />
-                  <span>
-                    <span className="block font-extrabold tracking-wider text-[14px]">{x.number}</span>
-                    <span className={cx('block text-[11.5px]', x.id === v.id ? 'text-on-ink-muted' : 'text-muted')}>{T.label}</span>
-                  </span>
-                </button>
-              )
-            })}
+            {list.map((x) => (
+              <button key={x.id} onClick={() => (setVid(x.id), setTab('pending'))} className={cx('rounded-xl px-4 py-2.5 text-left border flex items-center gap-2.5', x.id === v.id ? 'bg-ink text-white border-ink' : 'bg-white border-line')}>
+                <Car className={cx('size-5', x.id === v.id ? 'text-gold' : 'text-muted')} />
+                <span className="font-extrabold tracking-wider text-[14px]">{x.number}</span>
+              </button>
+            ))}
             <Button variant="line" icon={Plus} className="h-auto" onClick={() => setAdding(true)}>
               Add vehicle
             </Button>
@@ -400,7 +375,7 @@ export function Challan({ meta }) {
                         <div className="flex gap-3 text-left">{details}</div>
                       )}
                       {c.order ? (
-                        <Link to={'/app/challan/orders/' + c.order} className="pl-[34px] text-[12.5px] font-semibold text-gold-text self-start">
+                        <Link to={base + '/orders/' + c.order} className="pl-[34px] text-[12.5px] font-semibold text-gold-text self-start">
                           View receipt ›
                         </Link>
                       ) : null}
@@ -412,7 +387,7 @@ export function Challan({ meta }) {
                     {chosen.length ? (
                       <div className="flex flex-col gap-1.5">
                         <BillRow label={'Challans (' + chosen.length + ')'} value={inr(bill.challans)} />
-                        <BillRow label="Vakeel Bhai charge" value={cfg.fee == null ? '—' : inr(bill.charge)} />
+                        <BillRow label="Legal charges" value={cfg.fee == null ? '—' : inr(bill.charge)} />
                         <BillRow label={'GST on charge (' + r2(meta.rates.gst * 100) + '%)'} value={cfg.fee == null ? '—' : inr(bill.gst)} />
                       </div>
                     ) : null}
@@ -447,7 +422,7 @@ export function Challan({ meta }) {
           ) : (
             <>
               {orders.data.map((o) => (
-                <Link key={o.id} to={'/app/challan/orders/' + o.id} className="card p-4 flex items-center gap-3 hover:border-line-strong">
+                <Link key={o.id} to={base + '/orders/' + o.id} className="card p-4 flex items-center gap-3 hover:border-line-strong">
                   <span className="flex-1">
                     <span className="block font-bold text-[14px]">
                       {o.vehicle.number} · {o.items.length} challan{o.items.length === 1 ? '' : 's'}
@@ -488,9 +463,9 @@ export function Challan({ meta }) {
 }
 
 /** After paying, and as the receipt: the order's steps (app: ChallanReceipt). */
-export function ChallanOrder() {
+export function ChallanOrder({ apiBase = '/client', base = '/app/challan', helpBase = '/app/help' }) {
   const { id } = useParams()
-  const { data: o, error, loading, reload } = useApi('/client/challans/orders/' + id)
+  const { data: o, error, loading, reload } = useApi(apiBase + '/challans/orders/' + id)
   useLive('user', { 'challan:update': (p) => p.number === id && reload() })
   if (error) return <Failed error={error} onRetry={reload} />
   if (loading && !o) return <PageLoader />
@@ -510,7 +485,7 @@ export function ChallanOrder() {
     : [{ title: o.status === 'cancelled' ? 'Payment cancelled' : 'Awaiting payment', sub: o.note || (o.status === 'cancelled' ? 'This order was not completed.' : 'Complete payment to process your challan.'), state: 'now' }]
   return (
     <div className="flex flex-col gap-4 max-w-2xl">
-      <PageHead back="/app/challan" title={'e-Challan payment ' + o.id} sub={o.vehicle.number} />
+      <PageHead back={base} title={'e-Challan payment ' + o.id} sub={o.vehicle.number} />
       <Card className="p-6 flex flex-col items-center gap-1.5 text-center">
         {o.status === 'cancelled' ? (
           <Clock className="size-12 text-muted" />
@@ -550,11 +525,11 @@ export function ChallanOrder() {
           </div>
         ))}
         <span className="h-px bg-line my-1" />
-        <BillRow label="Vakeel Bhai charge" value={inr(o.amounts.fee)} />
+        <BillRow label="Legal charges" value={inr(o.amounts.fee)} />
         <BillRow label={'GST on charge (' + o.amounts.gstPercent + '%)'} value={inr(o.amounts.gst)} />
         <BillRow label="Total paid" value={inr(o.amounts.total)} strong />
       </Card>
-      <Link to={'/app/help/new?topic=echallan&ref=' + o.id} className="text-[13px] font-semibold text-gold-text self-start">
+      <Link to={helpBase + '/new?topic=echallan&ref=' + o.id} className="text-[13px] font-semibold text-gold-text self-start">
         Need help with this payment? Contact support ›
       </Link>
     </div>
@@ -569,6 +544,7 @@ export const TOPICS = [
   { value: 'membership', label: 'Membership' },
   { value: 'echallan', label: 'e-Challan' },
   { value: 'gst', label: 'GST filing' },
+  { value: 'itr', label: 'ITR filing' },
   { value: 'account', label: 'My account' },
   { value: 'technical', label: 'Technical issue' },
   { value: 'other', label: 'Something else' },
@@ -623,9 +599,9 @@ export function NewTicket({ base, role }) {
   const nav = useNavigate()
   const toast = useToast()
   const [params] = useSearchParams()
-  const topics = TOPICS.filter((t) => role === 'client' || !['echallan', 'gst'].includes(t.value))
+  const topics = TOPICS.filter((t) => role === 'client' || (t.value !== 'gst' && t.value !== 'itr'))
   const [f, setF] = useState({ topic: topics.some((t) => t.value === params.get('topic')) ? params.get('topic') : 'payments', subject: '', message: '' })
-  const ref = /^(VB|EC|HD|PAY|WD|GST)-[A-Z0-9]{3,20}$/.test(params.get('ref') ?? '') ? params.get('ref') : null
+  const ref = /^(VB|EC|HD|PAY|WD|GST|ITR)-[A-Z0-9]{3,20}$/.test(params.get('ref') ?? '') ? params.get('ref') : null
   const [busy, setBusy] = useState(false)
   const ok = f.subject.trim().length >= 3 && f.message.trim().length >= 5
   const submit = async (e) => {

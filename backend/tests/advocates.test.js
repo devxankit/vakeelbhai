@@ -20,8 +20,8 @@ const { SOW_CATEGORIES } = await import('../src/modules/categories/sowCategories
 const { AdvocateDocument } = await import('../src/modules/advocates/advocate.models.js')
 const { AuditLog } = await import('../src/modules/audit/auditLog.model.js')
 
-const DOCS = ['districtBar', 'stateBar', 'enrolment', 'aadhaarFront', 'aadhaarBack']
-const DETAILS = { name: 'Neha Sharma', email: 'neha@example.com', address: '12 MG Road, Indore', state: 'Madhya Pradesh', district: 'Indore', practice: ['civil', 'consumer'], experienceYears: 4, courts: 'Indore District Court', enrolmentNumber: 'MP/3011/2022' }
+const DOCS = ['districtBar', 'stateBar', 'enrolment', 'cop', 'aadhaarFront', 'aadhaarBack']
+const DETAILS = { name: 'Neha Sharma', email: 'neha@example.com', address: '12 MG Road, Indore', state: 'Madhya Pradesh', district: 'Indore', practice: ['civil', 'consumer'], experienceYears: 4, courts: 'Indore District Court', enrolmentNumber: 'MP/3011/2022', copNumber: 'COP/3011/2022' }
 
 const upload = (tok, url, buf = PNG, name = 'doc.png') => t.api().put(url).set(bearer(tok)).attach('file', buf, name)
 
@@ -41,8 +41,38 @@ describe('advocate registration', () => {
     const r = await t.api().get('/api/advocate/profile').set(bearer(s.accessToken)).expect(200)
     assert.equal(r.body.data.verification.status, 'draft')
     assert.ok(r.body.data.missing.includes('photo'))
+    assert.ok(r.body.data.missing.includes('copNumber'))
+    assert.ok(r.body.data.missing.includes('document:cop'))
     assert.ok(r.body.data.missing.includes('document:aadhaarBack'))
-    assert.deepEqual(r.body.data.documents.map((d) => d.status), ['missing', 'missing', 'missing', 'missing', 'missing'])
+    assert.deepEqual(r.body.data.documents.map((d) => d.status), ['missing', 'missing', 'missing', 'missing', 'missing', 'missing'])
+  })
+
+  test('structured courtList saves multiple court levels and formats courts summary; legacy string normalizes', async () => {
+    const s = await loginUser(t, '9876500001', 'advocate')
+    await t.api().patch('/api/advocate/profile').set(bearer(s.accessToken)).send({ courts: [{ level: 'high', state: 'Madhya Pradesh' }] }).expect(400)
+    const r = await t
+      .api()
+      .patch('/api/advocate/profile')
+      .set(bearer(s.accessToken))
+      .send({
+        courts: [
+          { level: 'supreme' },
+          { level: 'high', state: 'Madhya Pradesh', bench: 'MP High Court – Indore Bench' },
+          { level: 'district', state: 'Madhya Pradesh', district: 'Indore' },
+          { level: 'tehsil', state: 'Madhya Pradesh', district: 'Indore', tehsil: 'Mhow' },
+          { level: 'tehsil', state: 'Madhya Pradesh', district: 'Indore', tehsil: 'Depalpur' },
+        ],
+      })
+      .expect(200)
+    assert.equal(r.body.data.courtList.length, 5)
+    assert.match(r.body.data.courts, /Supreme Court.*MP High Court – Indore Bench.*Indore District Court.*Tehsil Court \(Indore\): Mhow, Depalpur/)
+    assert.equal(r.body.data.missing.includes('courts'), false)
+
+    const legacy = await loginUser(t, '9876500008', 'advocate')
+    const r2 = await t.api().patch('/api/advocate/profile').set(bearer(legacy.accessToken)).send({ state: 'Madhya Pradesh', district: 'Ujjain', courts: 'Ujjain District Court' }).expect(200)
+    assert.equal(r2.body.data.courts, 'Ujjain District Court')
+    assert.equal(r2.body.data.courtList.length, 1)
+    assert.equal(r2.body.data.courtList[0].level, 'district')
   })
 
   test('cannot submit until every detail, the photo and all five documents are in', async () => {
@@ -129,7 +159,8 @@ describe('admin verification', () => {
     assert.equal(pendingOnly.meta.total, 1)
     const d = (await t.api().get('/api/admin/advocates/' + s.user.id).set(bearer(admin)).expect(200)).body.data
     assert.equal(d.profile.enrolmentNumber, 'MP/3011/2022')
-    assert.equal(d.documents.length, 5)
+    assert.equal(d.profile.copNumber, 'COP/3011/2022')
+    assert.equal(d.documents.length, 6)
     assert.equal(d.history[0].action, 'submitted')
   })
 
@@ -225,7 +256,19 @@ describe('membership plans', () => {
     const p = await t.api().post('/api/admin/plans').set(bearer(admin)).send({ name: 'Yearly', durationMonths: 12, note: '12 months', highlight: true }).expect(201)
     assert.equal(p.body.data.price, null)
     const meta = (await t.api().get('/api/meta')).body.data.plans
-    assert.deepEqual(meta[0], { id: p.body.data.id, name: 'Yearly', note: '12 months', months: 12, price: null, best: true, benefits: [] })
+    assert.deepEqual(meta[0], {
+      id: p.body.data.id,
+      name: 'Yearly',
+      note: '12 months',
+      months: 12,
+      durationValue: 12,
+      durationUnit: 'months',
+      durationLabel: '12 months',
+      price: null,
+      best: true,
+      benefits: [],
+      features: { listedInExplore: true, receiveClientCases: true },
+    })
     await t.api().patch('/api/admin/plans/' + p.body.data.id).set(bearer(admin)).send({ price: 2999 }).expect(200)
     assert.equal((await t.api().get('/api/meta')).body.data.plans[0].price, 2999)
   })

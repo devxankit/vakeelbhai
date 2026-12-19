@@ -1,4 +1,5 @@
 import mongoose from 'mongoose'
+import { DEFAULT_COURT_LOCATIONS } from './courtLocations.js'
 
 /**
  * Admin-controlled business settings: a single document (_id "global").
@@ -32,10 +33,32 @@ const settingsSchema = new mongoose.Schema(
     /** Lists shown in the apps: city and state pickers, decline reasons, quick withdrawal amounts (rupees). */
     districts: { type: [String], default: () => [...DISTRICTS] },
     states: { type: [String], default: () => [...STATES] },
+    courtLocations: {
+      type: [
+        {
+          _id: false,
+          state: { type: String, required: true, trim: true, maxlength: 60 },
+          highCourts: { type: [String], default: [] },
+          districts: {
+            type: [
+              {
+                _id: false,
+                name: { type: String, required: true, trim: true, maxlength: 60 },
+                tehsils: { type: [String], default: [] },
+              },
+            ],
+            default: [],
+          },
+        },
+      ],
+      default: () => structuredClone(DEFAULT_COURT_LOCATIONS),
+    },
     declineReasons: { type: [String], default: () => [...DECLINE_REASONS] },
     withdrawalAmounts: { type: [Number], default: () => [1000, 5000, 10000] },
     /** Support WhatsApp number, digits with country code. Empty until the client provides it. */
     supportWhatsApp: { type: String, default: '', match: /^(|\d{10,15})$/ },
+    /** Tracks one-time seeding of initial shared GST/ITR document requirements. */
+    docsSeeded: { type: Boolean, default: false },
     /**
      * e-Challan (SCOPE-OF-WORK 9): Vakeel Bhai pays the challan for the client and charges
      * this amount per challan (paise) plus GST on it. null = not decided yet; checkout stays

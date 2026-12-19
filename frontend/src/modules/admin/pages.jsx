@@ -67,7 +67,7 @@ export function Dashboard() {
         <Stat label="Blocked accounts" value={data.clients.blocked + data.advocates.blocked} sub={data.clients.blocked + ' clients · ' + data.advocates.blocked + ' advocates'} />
         <Stat label="Active categories" value={data.activeCategories} onClick={() => nav('/admin/categories')} />
       </div>
-      {q.unassigned || q.disputed || m.paymentsNeedingAttention || m.withdrawalsPending.count || data.support?.open || data.challans?.processing || data.gstFilings?.open ? (
+      {q.unassigned || q.disputed || m.paymentsNeedingAttention || m.withdrawalsPending.count || data.support?.open || data.challans?.processing || data.gstFilings?.open || data.itrFilings?.open ? (
         <div className="flex flex-col gap-2">
           {q.unassigned ? (
             <Note tone="gold">
@@ -97,6 +97,14 @@ export function Dashboard() {
             <Note tone="gold">
               {data.gstFilings.open} GST filing request{data.gstFilings.open === 1 ? '' : 's'} open.{' '}
               <button onClick={() => nav('/admin/gst-filings')} className="font-bold underline">
+                Open
+              </button>
+            </Note>
+          ) : null}
+          {data.itrFilings?.open ? (
+            <Note tone="gold">
+              {data.itrFilings.open} ITR filing application{data.itrFilings.open === 1 ? '' : 's'} open.{' '}
+              <button onClick={() => nav('/admin/itr-filings')} className="font-bold underline">
                 Open
               </button>
             </Note>
@@ -343,6 +351,11 @@ const toForm = (s) => ({
   invEmail: s.invoice?.email ?? '',
   districts: (s.districts ?? []).join('\n'),
   states: (s.states ?? []).join('\n'),
+  courtLocations: (s.courtLocations ?? []).map((st) => ({
+    state: st.state,
+    highCourts: [...(st.highCourts ?? [])],
+    districts: (st.districts ?? []).map((d) => ({ name: d.name, tehsils: [...(d.tehsils ?? [])] })),
+  })),
   declineReasons: (s.declineReasons ?? []).join('\n'),
   withdrawalAmounts: (s.withdrawalAmounts ?? []).join(', '),
   refEnabled: s.referral.enabled,
@@ -350,6 +363,147 @@ const toForm = (s) => ({
   refValue: s.referral.rewardValue == null ? '' : String(s.referral.rewardValue),
   refCap: s.referral.monthlyCap == null ? '' : String(s.referral.monthlyCap),
 })
+
+const normCourtLocations = (list) =>
+  (list ?? [])
+    .map((st) => ({
+      state: (st.state ?? '').trim(),
+      highCourts: [...new Set((st.highCourts ?? []).map((x) => x.trim()).filter(Boolean))],
+      districts: (st.districts ?? [])
+        .map((d) => ({
+          name: (d.name ?? '').trim(),
+          tehsils: [...new Set((d.tehsils ?? []).map((x) => x.trim()).filter(Boolean))],
+        }))
+        .filter((d) => d.name),
+    }))
+    .filter((st) => st.state)
+
+function CourtLocationsEditor({ value, disabled, onChange }) {
+  const [selState, setSelState] = useState(value[0]?.state ?? '')
+  const activeState = value.find((x) => x.state === selState) ?? value[0]
+  const [selDistrict, setSelDistrict] = useState(activeState?.districts[0]?.name ?? '')
+  const [newState, setNewState] = useState('')
+  const [newDistrict, setNewDistrict] = useState('')
+
+  useEffect(() => {
+    if (!value.some((x) => x.state === selState) && value[0]) setSelState(value[0].state)
+  }, [value, selState])
+
+  useEffect(() => {
+    if (!activeState) return
+    if (!activeState.districts.some((d) => d.name === selDistrict)) setSelDistrict(activeState.districts[0]?.name ?? '')
+  }, [activeState, selDistrict])
+
+  const activeDist = activeState?.districts.find((d) => d.name === selDistrict) ?? activeState?.districts[0]
+  const updateState = (stateName, fn) => onChange(value.map((s) => (s.state === stateName ? fn(s) : s)))
+
+  const addState = () => {
+    const name = newState.trim()
+    if (!name || value.some((s) => s.state.toLowerCase() === name.toLowerCase())) return
+    onChange([...value, { state: name, highCourts: [], districts: [] }])
+    setSelState(name)
+    setSelDistrict('')
+    setNewState('')
+  }
+
+  const addDistrict = () => {
+    const name = newDistrict.trim()
+    if (!activeState || !name || activeState.districts.some((d) => d.name.toLowerCase() === name.toLowerCase())) return
+    updateState(activeState.state, (s) => ({ ...s, districts: [...s.districts, { name, tehsils: [] }] }))
+    setSelDistrict(name)
+    setNewDistrict('')
+  }
+
+  const totalTehsils = activeState?.districts.reduce((sum, d) => sum + d.tehsils.length, 0) ?? 0
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="grid sm:grid-cols-2 gap-3 items-end">
+        <Select
+          label="State"
+          disabled={disabled || !value.length}
+          value={activeState?.state ?? ''}
+          onChange={(e) => setSelState(e.target.value)}
+          options={value.map((s) => ({ value: s.state, label: `${s.state} (${s.districts.length} districts)` }))}
+        />
+        {!disabled ? (
+          <div className="flex gap-2 items-end">
+            <div className="flex-1">
+              <Field label="Add state" value={newState} onChange={(e) => setNewState(e.target.value)} placeholder="e.g. Bihar" />
+            </div>
+            <Button type="button" variant="line" size="sm" onClick={addState} disabled={!newState.trim()}>
+              <Plus className="w-4 h-4" /> Add
+            </Button>
+          </div>
+        ) : null}
+      </div>
+
+      {activeState ? (
+        <>
+          <p className="text-[13px] text-muted">
+            {activeState.highCourts.length} High Court bench{activeState.highCourts.length === 1 ? '' : 'es'} · {activeState.districts.length} districts · {totalTehsils} tehsils
+          </p>
+          <div className="grid sm:grid-cols-2 gap-4 items-start">
+            <Field
+              label={`High Court & benches in ${activeState.state}`}
+              as="textarea"
+              rows={6}
+              disabled={disabled}
+              value={activeState.highCourts.join('\n')}
+              onChange={(e) =>
+                updateState(activeState.state, (s) => ({
+                  ...s,
+                  highCourts: e.target.value.split('\n'),
+                }))
+              }
+              hint="One per line (e.g. MP High Court – Indore Bench)"
+            />
+
+            <div className="flex flex-col gap-3">
+              <div className="flex gap-2 items-end">
+                <div className="flex-1">
+                  <Select
+                    label="District"
+                    disabled={disabled || !activeState.districts.length}
+                    value={activeDist?.name ?? ''}
+                    onChange={(e) => setSelDistrict(e.target.value)}
+                    options={activeState.districts.length ? activeState.districts.map((d) => ({ value: d.name, label: `${d.name} (${d.tehsils.length})` })) : [{ value: '', label: 'No districts yet' }]}
+                  />
+                </div>
+                {!disabled ? (
+                  <div className="flex gap-2 items-end">
+                    <div className="w-36">
+                      <Field label="Add district" value={newDistrict} onChange={(e) => setNewDistrict(e.target.value)} placeholder="District name" />
+                    </div>
+                    <Button type="button" variant="line" size="sm" onClick={addDistrict} disabled={!newDistrict.trim()}>
+                      <Plus className="w-4 h-4" />
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+
+              <Field
+                label={activeDist ? `Tehsils in ${activeDist.name}` : 'Tehsils'}
+                as="textarea"
+                rows={4}
+                disabled={disabled || !activeDist}
+                value={(activeDist?.tehsils ?? []).join('\n')}
+                onChange={(e) =>
+                  activeDist &&
+                  updateState(activeState.state, (s) => ({
+                    ...s,
+                    districts: s.districts.map((d) => (d.name === activeDist.name ? { ...d, tehsils: e.target.value.split('\n') } : d)),
+                  }))
+                }
+                hint="One tehsil per line"
+              />
+            </div>
+          </div>
+        </>
+      ) : null}
+    </div>
+  )
+}
 
 /** Only the fields that changed, in the API's units. */
 function settingsPatch(f, s) {
@@ -371,6 +525,8 @@ function settingsPatch(f, s) {
     const list = [...new Set(f[k].split('\n').map((x) => x.trim()).filter(Boolean))]
     if (list.join('\n') !== (s[k] ?? []).join('\n')) p[k] = list
   }
+  const cl = normCourtLocations(f.courtLocations)
+  if (JSON.stringify(cl) !== JSON.stringify(normCourtLocations(s.courtLocations))) p.courtLocations = cl
   const amounts = [...new Set(f.withdrawalAmounts.split(/[\s,]+/).filter(Boolean).map(Number))].sort((a, b) => a - b)
   if (amounts.join() !== (s.withdrawalAmounts ?? []).join()) p.withdrawalAmounts = amounts
   const inv = {}
@@ -461,6 +617,10 @@ export function SettingsPage() {
           <Field label="States" as="textarea" rows={8} disabled={ro} value={f.states} onChange={set('states')} />
           <Field label="Reasons an advocate can decline" as="textarea" rows={8} disabled={ro} value={f.declineReasons} onChange={set('declineReasons')} />
         </div>
+      </Section>
+
+      <Section title="Court locations" sub="State → High Court benches → District → Tehsils shown in the advocate court picker.">
+        <CourtLocationsEditor value={f.courtLocations} disabled={ro} onChange={set('courtLocations')} />
       </Section>
 
       <Section title="GST invoices" sub="Printed on every invoice PDF. The GST treatment must be confirmed by the CA.">
@@ -687,6 +847,7 @@ const ACTIONS = {
   'client.blocked': 'Blocked a client',
   'client.unblocked': 'Unblocked a client',
   'membership.granted': 'Granted membership',
+  'membership.revoked': 'Revoked membership',
   'request.assigned': 'Assigned a request',
   'request.reassigned': 'Reassigned a request',
   'dispute.released': 'Released payment to advocate',

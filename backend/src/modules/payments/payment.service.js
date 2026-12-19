@@ -7,8 +7,8 @@ import { logger } from '../../utils/logger.js'
 import { gateway, paymentsEnabled } from '../../providers/payments/index.js'
 import { Category } from '../categories/category.model.js'
 import { getSettings } from '../settings/settings.service.js'
-import { Membership, addMonths, memberIdFor } from '../membership/membership.model.js'
-import { MembershipPlan } from '../membership/plan.model.js'
+import { Membership, addValidity, lockAdvocateMembership, memberIdFor, membershipDuration } from '../membership/membership.model.js'
+import { MembershipPlan, normalizeFeatures, planDuration } from '../membership/plan.model.js'
 import { AdvocateProfile } from '../advocates/advocate.models.js'
 import { Message, ServiceRequest } from '../requests/request.models.js'
 import { notifyChange, notifyMessage } from '../requests/request.service.js'
@@ -19,10 +19,11 @@ import { toAdmins, toUser } from '../../realtime/io.js'
 import { nextSeq } from '../common/counter.model.js'
 import { ChallanLock, ChallanOrder, Vehicle } from '../challans/challan.models.js'
 import { challanProvider } from '../../providers/challan/index.js'
-import { Payment } from './payment.models.js'
+import { Payment, PendingWebhookEvent, WebhookEvent } from './payment.models.js'
 import { markOfferUsed, offerAmounts, pickOffer, releaseOffer, reserveOffer } from '../offers/offer.service.js'
 import { rewardReferral } from '../referrals/referral.service.js'
 import { GstFiling } from '../gstfiling/gstfiling.models.js'
+import { ItrFiling } from '../itrfiling/itrfiling.models.js'
 import { notifyUser } from '../notifications/notifications.js'
 
 const inr = (p) => '₹' + toRupees(p).toLocaleString('en-IN', { maximumFractionDigits: 2 })
@@ -64,6 +65,10 @@ export async function cancelOpenForGst(session, gstFilingId, why) {
   await cancelOpen(session, { gstFiling: gstFilingId }, why)
 }
 
+export async function cancelOpenForItr(session, itrFilingId, why) {
+  await cancelOpen(session, { itrFiling: itrFilingId }, why)
+}
+
 async function closeUnpaid(session, p, status, reason) {
   const u = await Payment.updateOne({ _id: p._id, status: 'created' }, { $set: { status, failureReason: reason } }, { session })
   if (!u.modifiedCount) return false
@@ -80,6 +85,40 @@ async function closeUnpaid(session, p, status, reason) {
 }
 
 /**
+ * Persist a gateway orderId on a newly created Payment and immediately reconcile any webhook
+ * event that arrived before the orderId finished saving locally.
+ */
+export async function persistOrderAndReconcile(payment, orderId, provider) {
+  payment.orderId = orderId
+  await payment.save()
+  const pending = await PendingWebhookEvent.findOneAndDelete({
+    $or: [{ orderId }, ...(payment.number ? [{ paymentNumber: payment.number }] : [])],
+  })
+  if (!pending) return payment
+  if (pending.kind === 'paid') {
+    const c = await provider.confirm({ paymentId: pending.paymentId, orderId, amountPaise: payment.amounts.totalPaise })
+    if (c.ok) {
+      await finalizePaid(payment._id, { gatewayPaymentId: pending.paymentId, method: c.method })
+      await WebhookEvent.create({ _id: pending._id, provider: provider.name, kind: 'paid', orderId }).catch((e) => {
+        if (e?.code !== 11000) throw e
+      })
+    } else {
+      await PendingWebhookEvent.updateOne(
+        { _id: pending._id },
+        { $setOnInsert: { provider: pending.provider, kind: pending.kind, orderId, paymentNumber: payment.number, paymentId: pending.paymentId, reason: pending.reason } },
+        { upsert: true },
+      )
+    }
+  } else if (pending.kind === 'failed') {
+    await markFailed(payment._id, pending.reason || 'Payment failed')
+    await WebhookEvent.create({ _id: pending._id, provider: provider.name, kind: 'failed', orderId }).catch((e) => {
+      if (e?.code !== 11000) throw e
+    })
+  }
+  return (await Payment.findById(payment._id)) ?? payment
+}
+
+/**
  * Start paying a quote. Server-side bill; the wallet part is taken now (and returned if the
  * checkout is not completed). If the wallet covers everything, the payment completes at once.
  */
@@ -87,7 +126,7 @@ export async function startServiceCheckout(r, client, { useWallet, code }) {
   await previewServiceBill(r, client.id, { useWallet, code }) // validates the quote and coupon before anything changes
   const provider = paymentsEnabled() ? gateway() : null
   let bill
-  const payment = await withTransaction(async (session) => {
+  let payment = await withTransaction(async (session) => {
     // Close an earlier checkout first (returning its wallet amount), THEN price this one,
     // so the wallet balance used here is the real one.
     await cancelOpen(session, { request: r._id }, 'A new checkout was started')
@@ -126,8 +165,7 @@ export async function startServiceCheckout(r, client, { useWallet, code }) {
   }
   try {
     const { orderId } = await provider.createOrder({ amountPaise: bill.totalPaise, receipt: payment.number, notes: { request: r.number, payment: payment.number } })
-    payment.orderId = orderId
-    await payment.save()
+    payment = await persistOrderAndReconcile(payment, orderId, provider)
   } catch (e) {
     await withTransaction((session) => closeUnpaid(session, payment, 'failed', 'Gateway order failed'))
     throw e
@@ -143,13 +181,17 @@ export async function startMembershipCheckout(advocate, planId, code) {
   if (!plan) throw notFound('Plan')
   if (plan.pricePaise == null) throw conflict('This plan has no price yet', 'NO_PRICE')
   const settings = await getSettings()
-  const offer = await pickOffer({ code, userId: advocate.id, scope: 'membership', feePaise: plan.pricePaise })
-  const oa = offer ? offerAmounts(offer, plan.pricePaise) : { discountPaise: 0 }
-  const t = membershipTotal(plan.pricePaise, settings.gstBp, oa.discountPaise)
-  const provider = t.totalPaise > 0 ? (paymentsEnabled() ? gateway() : null) : null
-  if (t.totalPaise > 0 && !provider) throw unavailable('Online payment is not available yet', 'PAYMENTS_DISABLED')
-  const payment = await withTransaction(async (session) => {
+  const providerCandidate = paymentsEnabled() ? gateway() : null
+  const dur = planDuration(plan)
+  const features = normalizeFeatures(plan.features)
+  let totalBill = null
+  let payment = await withTransaction(async (session) => {
+    // Cancel any open checkout FIRST so any previously reserved coupon is released cleanly.
     await cancelOpen(session, { user: advocate.id, purpose: 'membership' }, 'A new checkout was started')
+    const offer = await pickOffer({ code, userId: advocate.id, scope: 'membership', feePaise: plan.pricePaise }, session)
+    const oa = offer ? offerAmounts(offer, plan.pricePaise) : { discountPaise: 0 }
+    totalBill = membershipTotal(plan.pricePaise, settings.gstBp, oa.discountPaise)
+    if (totalBill.totalPaise > 0 && !providerCandidate) throw unavailable('Online payment is not available yet', 'PAYMENTS_DISABLED')
     const [p] = await Payment.create(
       [
         {
@@ -158,32 +200,35 @@ export async function startMembershipCheckout(advocate, planId, code) {
           purpose: 'membership',
           plan: plan._id,
           planName: plan.name,
-          planMonths: plan.durationMonths,
-          amounts: { feePaise: t.pricePaise, discountPaise: t.discountPaise, basePaise: t.basePaise, gstPaise: t.gstPaise, totalPaise: t.totalPaise },
+          planMonths: dur.months,
+          planDurationValue: dur.value,
+          planDurationUnit: dur.unit,
+          planFeatures: features,
+          planBenefits: [...(plan.benefits ?? [])],
+          amounts: { feePaise: totalBill.pricePaise, discountPaise: totalBill.discountPaise, basePaise: totalBill.basePaise, gstPaise: totalBill.gstPaise, totalPaise: totalBill.totalPaise },
           rates: { gstBp: settings.gstBp },
           offer: offer ? { id: offer._id, title: offer.title, code: offer.code, kind: offer.kind, cashbackPaise: 0 } : undefined,
-          provider: provider?.name ?? 'wallet',
+          provider: totalBill.totalPaise > 0 ? providerCandidate.name : 'wallet',
           expiresAt: new Date(Date.now() + env.PAYMENT_EXPIRY_MINUTES * 60000),
         },
       ],
       { session },
     )
-    if (offer) await reserveOffer(session, offer, { userId: advocate.id, paymentId: p._id, discountPaise: t.discountPaise, cashbackPaise: 0 })
+    if (offer) await reserveOffer(session, offer, { userId: advocate.id, paymentId: p._id, discountPaise: totalBill.discountPaise, cashbackPaise: 0 })
     return p
   })
-  if (t.totalPaise === 0) {
+  if (totalBill.totalPaise === 0) {
     await finalizePaid(payment._id, { gatewayPaymentId: null, method: 'free' })
     return { payment: await Payment.findById(payment._id), gateway: null }
   }
   try {
-    const { orderId } = await provider.createOrder({ amountPaise: t.totalPaise, receipt: payment.number, notes: { purpose: 'membership', plan: plan.name, payment: payment.number } })
-    payment.orderId = orderId
-    await payment.save()
+    const { orderId } = await providerCandidate.createOrder({ amountPaise: totalBill.totalPaise, receipt: payment.number, notes: { purpose: 'membership', plan: plan.name, payment: payment.number } })
+    payment = await persistOrderAndReconcile(payment, orderId, providerCandidate)
   } catch (e) {
     await withTransaction((session) => closeUnpaid(session, payment, 'failed', 'Gateway order failed'))
     throw e
   }
-  return { payment, gateway: { ...provider.publicConfig(), orderId: payment.orderId, amountPaise: t.totalPaise, currency: 'INR' } }
+  return { payment, gateway: { ...providerCandidate.publicConfig(), orderId: payment.orderId, amountPaise: totalBill.totalPaise, currency: 'INR' } }
 }
 
 /**
@@ -202,7 +247,7 @@ export async function startChallanCheckout(client, { vehicleId, challanNos }) {
   if (items.some((x) => !x)) throw conflict('One of these challans is no longer due. Refresh and try again.', 'CHALLAN_CHANGED')
   const bill = challanBill({ challanPaise: items.map((c) => c.amountPaise), feePerChallanPaise: settings.challanFeePaise, gstBp: settings.gstBp })
   const provider = gateway()
-  const { payment, order } = await withTransaction(async (session) => {
+  let { payment, order } = await withTransaction(async (session) => {
     await cancelOpen(session, { user: client.id, purpose: 'challan' }, 'A new checkout was started')
     const [o] = await ChallanOrder.create(
       [
@@ -244,8 +289,7 @@ export async function startChallanCheckout(client, { vehicleId, challanNos }) {
   })
   try {
     const { orderId } = await provider.createOrder({ amountPaise: bill.totalPaise, receipt: payment.number, notes: { purpose: 'challan', order: order.number, payment: payment.number } })
-    payment.orderId = orderId
-    await payment.save()
+    payment = await persistOrderAndReconcile(payment, orderId, provider)
   } catch (e) {
     await withTransaction((session) => closeUnpaid(session, payment, 'failed', 'Gateway order failed'))
     throw e
@@ -284,7 +328,7 @@ export async function finalizePaid(paymentId, { gatewayPaymentId, method }) {
     if (p.offer?.id) await markOfferUsed(session, p._id)
     if (p.purpose === 'gst') {
       const g = await GstFiling.findOneAndUpdate(
-        { _id: p.gstFiling, paidAt: null, status: { $ne: 'closed' } },
+        { _id: p.gstFiling, paidAt: null, status: { $nin: ['draft', 'closed'] } },
         { $set: { paidAt: new Date(), payment: p._id }, $push: { events: { status: 'paid', at: new Date(), note: 'Service fee paid' } } },
         { new: true, session },
       )
@@ -296,11 +340,46 @@ export async function finalizePaid(paymentId, { gatewayPaymentId, method }) {
       after = { gst: { user: p.user, number: g.number } }
       return
     }
+    if (p.purpose === 'itr') {
+      const g = await ItrFiling.findOneAndUpdate(
+        { _id: p.itrFiling, paidAt: null, status: { $nin: ['draft', 'closed'] } },
+        { $set: { paidAt: new Date(), payment: p._id, status: 'paid' }, $push: { events: { status: 'paid', at: new Date(), note: 'Service fee paid' } } },
+        { new: true, session },
+      )
+      if (!g) {
+        await Payment.updateOne({ _id: p._id }, { $set: { needsAttention: 'ITR filing request was closed or already paid' } }, { session })
+        logger.error({ payment: p.number }, 'Payment for a closed or already-paid ITR filing')
+        return
+      }
+      after = { itr: { user: p.user, number: g.number } }
+      return
+    }
     if (p.purpose === 'membership') {
+      await lockAdvocateMembership(p.user, session)
       const latest = await Membership.findOne({ user: p.user, revokedAt: null }).sort({ endAt: -1 }).session(session)
       const startAt = latest && latest.endAt > new Date() ? latest.endAt : new Date()
-      await Membership.create([{ user: p.user, plan: p.plan, planName: p.planName, memberId: await memberIdFor(p.user, session), startAt, endAt: addMonths(startAt, p.planMonths), source: 'payment' }], { session })
-      after = { note: [p.user, 'Membership active', p.planName + ' plan. New client requests will appear on your dashboard.', { kind: 'membership' }] }
+      const spec = { durationValue: p.planDurationValue, durationUnit: p.planDurationUnit, durationMonths: p.planMonths }
+      const dur = planDuration(spec)
+      await Membership.create(
+        [
+          {
+            user: p.user,
+            plan: p.plan,
+            payment: p._id,
+            planName: p.planName,
+            memberId: await memberIdFor(p.user, session),
+            durationValue: dur.value,
+            durationUnit: dur.unit,
+            features: normalizeFeatures(p.planFeatures),
+            benefitsSnapshot: p.planBenefits ?? [],
+            startAt,
+            endAt: addValidity(startAt, dur),
+            source: 'payment',
+          },
+        ],
+        { session },
+      )
+      after = { note: [p.user, 'Membership active', p.planName + ' plan (' + dur.label + '). Check your membership card for included features.', { kind: 'membership' }] }
       return
     }
     if (p.purpose === 'challan') {
@@ -345,6 +424,10 @@ export async function finalizePaid(paymentId, { gatewayPaymentId, method }) {
   if (after?.gst) {
     toUser(after.gst.user, 'gst:update', { number: after.gst.number })
     toAdmins('gst:update', { number: after.gst.number })
+  }
+  if (after?.itr) {
+    toUser(after.itr.user, 'itr:update', { number: after.itr.number })
+    toAdmins('itr:update', { number: after.itr.number })
   }
   if (after?.challan) {
     toUser(after.challan.user, 'challan:update', { number: after.challan.number })
@@ -488,6 +571,35 @@ export async function refundPayment(payment, { adminId, reason, requestNumber, o
       await post(session, { userId: p.user, role: 'client', type: 'refund', amount: p.amounts.walletPaise, title: 'Refund to wallet', sub: requestNumber ? 'Request ' + requestNumber : 'Payment ' + p.number, ref: { kind: 'payment', id: p.number }, key: 'pay:' + p.number + ':refund-wallet' })
     }
     if (onBeforeGateway) await onBeforeGateway(session)
+    if (p.purpose === 'membership') {
+      await lockAdvocateMembership(p.user, session)
+      const now = new Date()
+      const targets = await Membership.find({ payment: p._id, revokedAt: null }).sort({ startAt: 1 }).session(session)
+      if (targets.length) {
+        const minTargetStart = targets[0].startAt
+        await Membership.updateMany(
+          { payment: p._id, revokedAt: null },
+          { $set: { revokedAt: now, revokedBy: adminId, revokeReason: 'Payment refunded: ' + reason } },
+          { session },
+        )
+        const remaining = await Membership.find({ user: p.user, revokedAt: null }).sort({ startAt: 1, createdAt: 1 }).session(session)
+        let cursor = new Date(now)
+        for (const m of remaining) {
+          if (m.startAt < minTargetStart) {
+            if (m.endAt > cursor) cursor = new Date(m.endAt)
+            continue
+          }
+          if (m.startAt > cursor) {
+            const dur = membershipDuration(m)
+            m.startAt = new Date(cursor)
+            m.endAt = addValidity(m.startAt, dur)
+            await m.save({ session })
+          }
+          if (m.endAt > cursor) cursor = new Date(m.endAt)
+        }
+      }
+      return
+    }
     if (p.purpose !== 'service' || p.needsAttention) return
     const r = await ServiceRequest.findOneAndUpdate(
       { _id: p.request, status: { $in: ['disputed', 'paid', 'done'] } },

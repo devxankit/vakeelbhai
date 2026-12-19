@@ -1,15 +1,15 @@
 /* eslint-disable react-refresh/only-export-components */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Copy, FileText, Gift, MessageCircle, Receipt, Share2, Tag, Upload } from 'lucide-react'
-import { BillRow, Button, Card, EmptyState, Field, Modal, Note, PageLoader, Pill, Select, Timeline, useToast } from '@/components/ui'
-import SecureImage from '@/components/SecureImage'
-import { errText, publicApi, uploadForm, userApi, userFileUrl } from '@/lib/api'
+import { Copy, FileText, Gift, MessageCircle, Receipt, Share2, Tag } from 'lucide-react'
+import { BillRow, Button, Card, EmptyState, Field, Note, PageLoader, Pill, Select, Timeline, useToast } from '@/components/ui'
+import { errText, publicApi, uploadForm, userApi } from '@/lib/api'
 import { useLive } from '@/lib/live'
 import { useGatewayPay } from '@/lib/pay'
 import { inr } from '@/lib/money'
 import { dateShort, time } from '@/lib/format'
 import { PageHead } from './common'
+import { ChecklistDetailCard, ChecklistStager, useDynamicChecklist } from './DocChecklist'
 
 /**
  * Offers, refer and earn, GST filing and invoices on the website (Phase 4b/5).
@@ -25,14 +25,16 @@ function usePagedApi(path, pageSize = 25) {
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [n, setN] = useState(0)
+  const pagesRef = useRef(1)
   useEffect(() => {
     if (!path) return
     let live = true
     setLoading(true)
     const sep = path.includes('?') ? '&' : '?'
-    userApi(path + sep + 'limit=' + pageSize + '&page=1')
+    const fetchLimit = Math.min(100, pagesRef.current * pageSize)
+    userApi(path + sep + 'limit=' + fetchLimit + '&page=1')
       .then((j) => live && (setData(j.data), setMeta(j.meta ?? null), setError(''), setLoading(false)))
-      .catch((e) => live && (setData(null), setMeta(null), setError(errText(e)), setLoading(false)))
+      .catch((e) => live && (setError(errText(e)), setLoading(false)))
     return () => {
       live = false
     }
@@ -41,17 +43,18 @@ function usePagedApi(path, pageSize = 25) {
     if (!path || !meta || meta.page >= meta.pages || loadingMore) return
     setLoadingMore(true)
     const sep = path.includes('?') ? '&' : '?'
-    userApi(path + sep + 'limit=' + pageSize + '&page=' + (meta.page + 1))
+    const nextPage = meta.page + 1
+    userApi(path + sep + 'limit=' + pageSize + '&page=' + nextPage)
       .then((j) => {
+        pagesRef.current = Math.max(pagesRef.current, nextPage)
         setData((prev) => {
-          const cur = prev ?? []
-          const keyOf = (x) => x.id ?? x.payment
-          const seen = new Set(cur.map(keyOf))
-          return [...cur, ...j.data.filter((x) => !seen.has(keyOf(x)))]
+          const map = new Map((prev ?? []).map((x) => [x.id ?? x.payment, x]))
+          for (const item of j.data) map.set(item.id ?? item.payment, item)
+          return [...map.values()]
         })
         setMeta(j.meta ?? null)
       })
-      .catch(() => {})
+      .catch((e) => setError(errText(e)))
       .finally(() => setLoadingMore(false))
   }, [path, pageSize, meta, loadingMore])
   return { data, meta, error, loading, loadingMore, loadMore, reload: useCallback(() => setN((x) => x + 1), []) }
@@ -99,7 +102,7 @@ export async function openInvoice(paymentId) {
 
 /* ---------------- banners ---------------- */
 
-const LINK_TO = { offers: '/app/offers', challan: '/app/challan', categories: '/app/new', gst: '/app/gst' }
+const LINK_TO = { offers: '/app/offers', challan: '/app/challan', categories: '/app/new', gst: '/app/gst', itr: '/app/itr' }
 
 /** Home banners: exactly what the admin has switched on, nothing when there are none. */
 export function useBanners() {
@@ -236,35 +239,122 @@ export function ReferPage() {
 
 /* ---------------- GST filing ---------------- */
 
-const GST_STATUS = { requested: ['Requested', 'neutral'], in_review: ['In review', 'blue'], documents_needed: ['Documents needed', 'orange'], filed: ['Filed', 'green'], closed: ['Closed', 'neutral'] }
+const GST_STATUS = {
+  draft: ['Draft', 'neutral'],
+  requested: ['Requested', 'neutral'],
+  in_review: ['In review', 'blue'],
+  documents_needed: ['Documents needed', 'orange'],
+  filed: ['Filed', 'green'],
+  closed: ['Closed', 'neutral'],
+  doc_replaced: ['Document replaced', 'blue'],
+  doc_removed: ['Document removed', 'orange'],
+  override: ['Admin override', 'orange'],
+}
 
-export function GstFilingPage({ meta }) {
+export function GstFilingPage({ meta, acct }) {
   const nav = useNavigate()
   const toast = useToast()
   const list = usePagedApi('/client/gst-filings', 20)
   const types = meta.gstReturnTypes?.length ? meta.gstReturnTypes : ['GSTR-1', 'GSTR-3B']
-  const [f, setF] = useState(() => ({ returnType: types.includes('GSTR-3B') ? 'GSTR-3B' : types[0], gstin: '', businessName: '', period: '', note: '' }))
+  const maxDocs = meta?.documentMaxCount ?? 15
+  const [f, setF] = useState(() => ({
+    returnType: types.includes('GSTR-3B') ? 'GSTR-3B' : types[0],
+    gstin: '',
+    businessName: '',
+    period: '',
+    contactPhone: acct?.user?.phone ?? '',
+    contactEmail: acct?.user?.email ?? '',
+    note: '',
+  }))
+  const [staged, setStaged] = useState({})
+  const [extraFiles, setExtraFiles] = useState([])
   const [busy, setBusy] = useState(false)
-  useLive('user', { 'gst:update': list.reload })
+  const draftIdRef = useRef('')
+  const uploadedFilesRef = useRef(new Set())
+  useLive('user', { 'gst:update': list.reload, reconnect: list.reload })
   const isReg = f.returnType === 'New GST registration'
-  const ok = isReg ? f.businessName.trim().length >= 2 : /^[0-9]{2}[A-Z0-9]{13}$/.test(f.gstin) && f.period.trim().length >= 3
+  const { items: gstDocs, loading: docsLoading, error: docsError, reload: reloadDocs } = useDynamicChecklist('gst', meta?.documentRequirements?.gst ?? [])
+  const requiredDocs = isReg ? gstDocs.filter((d) => d.required) : []
+  const missingReq = isReg ? requiredDocs.filter((d) => !staged[d.key]?.file) : []
+  const stagedChecklistUploads = isReg ? gstDocs.filter((d) => staged[d.key]?.file) : []
+  const totalUploads = isReg ? stagedChecklistUploads.length + extraFiles.length : 0
+  const overLimit = isReg && totalUploads > maxDocs
+  const contactOk = !isReg || (/^[6-9]\d{9}$/.test(f.contactPhone) && (!f.contactEmail.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.contactEmail.trim())))
+  const ok = isReg
+    ? f.businessName.trim().length >= 2 && contactOk && !docsLoading && !docsError && !overLimit && missingReq.length === 0
+    : /^[0-9]{2}[A-Z0-9]{13}$/.test(f.gstin) && f.period.trim().length >= 3
   const submit = async (e) => {
     e.preventDefault()
+    if (busy || !ok) return
     setBusy(true)
     try {
-      const g = (
-        await userApi('/client/gst-filings', {
-          method: 'POST',
-          body: {
-            returnType: f.returnType,
-            gstin: isReg ? '' : f.gstin,
-            businessName: isReg ? f.businessName.trim() : '',
-            period: isReg ? '' : f.period.trim(),
-            note: f.note.trim(),
-          },
-        })
-      ).data
-      nav('/app/gst/' + g.id)
+      let g = null
+      if (!draftIdRef.current) {
+        g = (
+          await userApi('/client/gst-filings', {
+            method: 'POST',
+            body: {
+              returnType: f.returnType,
+              gstin: isReg ? '' : f.gstin,
+              businessName: isReg ? f.businessName.trim() : '',
+              period: isReg ? '' : f.period.trim(),
+              contactPhone: isReg ? f.contactPhone : '',
+              contactEmail: isReg ? f.contactEmail.trim() : '',
+              note: f.note.trim(),
+            },
+          })
+        ).data
+        draftIdRef.current = g.id
+      }
+      const reqId = draftIdRef.current
+      if (isReg) {
+        const uploads = [
+          ...stagedChecklistUploads.map((d) => ({
+            token: 'k:' + d.key + ':' + staged[d.key].file.name + ':' + staged[d.key].file.size,
+            file: staged[d.key].file,
+            name: staged[d.key].label || d.name,
+            requirementKey: d.key,
+            replace: true,
+          })),
+          ...extraFiles.map((file, i) => ({
+            token: 'x:' + i + ':' + file.name + ':' + file.size,
+            file,
+            name: file.name,
+            requirementKey: '',
+            replace: false,
+          })),
+        ]
+        let uploadFailed = 0
+        for (const u of uploads) {
+          if (uploadedFilesRef.current.has(u.token)) continue
+          try {
+            const fd = uploadForm(u.file)
+            fd.append('name', u.name)
+            if (u.requirementKey) fd.append('requirementKey', u.requirementKey)
+            if (u.replace) fd.append('replace', 'true')
+            await userApi('/client/gst-filings/' + reqId + '/documents', { method: 'POST', body: fd })
+            uploadedFilesRef.current.add(u.token)
+          } catch {
+            uploadFailed++
+          }
+        }
+        if (uploadFailed > 0) {
+          toast(uploadFailed + ' file(s) failed to upload. Please fix or retry before submitting.', 'orange')
+          setBusy(false)
+          list.reload()
+          return
+        }
+        if (g?.status === 'draft' || requiredDocs.length > 0) {
+          try {
+            await userApi('/client/gst-filings/' + reqId + '/submit', { method: 'POST' })
+          } catch (subErr) {
+            if (subErr?.code !== 'ALREADY_SUBMITTED') throw subErr
+          }
+        }
+      }
+      draftIdRef.current = ''
+      uploadedFilesRef.current.clear()
+      nav('/app/gst/' + reqId)
     } catch (err) {
       toast(errText(err), 'red')
       setBusy(false)
@@ -273,16 +363,27 @@ export function GstFilingPage({ meta }) {
   return (
     <div className="flex flex-col gap-5 max-w-3xl">
       <PageHead title="GST filing" sub="Our team files your returns. You see the fee before we start and track every step here." />
-      {list.data?.length ? (
+      {list.loading && !list.data ? (
+        <PageLoader />
+      ) : list.error && !list.data?.length ? (
+        <Note tone="orange">
+          {list.error}{' '}
+          <button type="button" onClick={list.reload} className="font-bold underline ml-1">
+            Retry
+          </button>
+        </Note>
+      ) : list.data?.length ? (
         <div className="flex flex-col gap-2.5">
           <p className="font-bold">Your requests</p>
+          {list.error ? <Note tone="orange">{list.error}</Note> : null}
           {list.data.map((g) => (
             <Link key={g.id} to={'/app/gst/' + g.id} className="card p-4 flex items-center gap-3 hover:border-line-strong">
               <span className="flex-1">
                 <span className="block font-bold text-[14px]">{g.id} · {g.returnType}</span>
                 <span className="block text-[12px] text-muted">{(g.gstin || g.businessName) + (g.period ? ' · ' + g.period : '')}</span>
               </span>
-              {g.fee && !g.paid ? <Pill tone="gold">Pay {inr(g.fee.total)}</Pill> : null}
+              {g.fee && g.fee.total > 0 && !g.paid && g.status !== 'closed' ? <Pill tone="gold">Pay {inr(g.fee.total)}</Pill> : null}
+              {g.feeWaived && g.status !== 'closed' ? <Pill tone="green">Fee waived</Pill> : null}
               <Pill tone={GST_STATUS[g.status]?.[1] ?? 'neutral'}>{GST_STATUS[g.status]?.[0] ?? g.status}</Pill>
             </Link>
           ))}
@@ -295,9 +396,24 @@ export function GstFilingPage({ meta }) {
       ) : null}
       <form onSubmit={submit} className="card p-5 flex flex-col gap-4">
         <p className="font-bold">New request</p>
-        <Select label="What do you need?" value={f.returnType} onChange={(e) => setF({ ...f, returnType: e.target.value })} options={types} />
+        <Select
+          label="What do you need?"
+          value={f.returnType}
+          onChange={(e) => {
+            draftIdRef.current = ''
+            uploadedFilesRef.current.clear()
+            setF({ ...f, returnType: e.target.value })
+          }}
+          options={types}
+        />
         {isReg ? (
-          <Field label="Business name" value={f.businessName} onChange={(e) => setF({ ...f, businessName: e.target.value })} maxLength={120} />
+          <>
+            <Field label="Business name" value={f.businessName} onChange={(e) => setF({ ...f, businessName: e.target.value })} maxLength={120} />
+            <div className="grid sm:grid-cols-2 gap-3">
+              <Field label="Contact mobile number" value={f.contactPhone} onChange={(e) => setF({ ...f, contactPhone: e.target.value.replace(/\D/g, '') })} maxLength={10} placeholder="10-digit mobile" />
+              <Field label="Contact email ID" type="email" value={f.contactEmail} onChange={(e) => setF({ ...f, contactEmail: e.target.value })} maxLength={120} placeholder="Optional email" />
+            </div>
+          </>
         ) : (
           <>
             <Field label="GSTIN" value={f.gstin} onChange={(e) => setF({ ...f, gstin: e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, '') })} maxLength={15} placeholder="15-character GSTIN" />
@@ -305,39 +421,87 @@ export function GstFilingPage({ meta }) {
           </>
         )}
         <Field label="Anything we should know? (optional)" as="textarea" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} maxLength={1000} />
-        <Button type="submit" size="lg" loading={busy} disabled={!ok}>Request GST filing</Button>
-        <p className="text-[12px] text-muted">You add your sales and purchase documents on the next screen.</p>
+        {isReg ? (
+          <ChecklistStager
+            items={gstDocs}
+            loading={docsLoading}
+            error={docsError}
+            onRetry={reloadDocs}
+            staged={staged}
+            onStage={(k, val) => setStaged((prev) => ({ ...prev, [k]: val }))}
+            extraFiles={extraFiles}
+            onExtraAdd={(file) => setExtraFiles((prev) => [...prev, file])}
+            onExtraRemove={(idx) => setExtraFiles((prev) => prev.filter((_, i) => i !== idx))}
+            onInvalid={(msg) => toast(msg, 'red')}
+            maxDocs={maxDocs}
+          />
+        ) : null}
+        {overLimit ? (
+          <Note tone="orange">You can upload at most {maxDocs} documents. Remove extra files to submit.</Note>
+        ) : isReg && missingReq.length > 0 && !docsLoading ? (
+          <p className="text-[12.5px] text-muted">Attach required documents ({missingReq.map((d) => d.name).join(', ')}) to submit.</p>
+        ) : null}
+        <Button type="submit" size="lg" loading={busy} disabled={!ok}>
+          {draftIdRef.current ? 'Retry upload & submit' : 'Request GST filing'}
+        </Button>
+        {!isReg ? <p className="text-[12px] text-muted">You add your sales and purchase documents on the next screen.</p> : null}
       </form>
     </div>
   )
 }
 
-export function GstFilingDetailPage() {
+export function GstFilingDetailPage({ meta }) {
   const { id } = useParams()
   const toast = useToast()
   const { data: g, error, reload } = useApi('/client/gst-filings/' + id)
   const { pay, dialog } = useGatewayPay()
   const [uploading, setUploading] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
   const [paying, setPaying] = useState(false)
   const [previewDoc, setPreviewDoc] = useState(null)
   useLive('user', { 'gst:update': (p) => p.number === id && reload(), reconnect: reload })
   if (error) return <Failed error={error} onRetry={reload} />
   if (!g) return <PageLoader />
-  const upload = async (e) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
+  const maxDocs = meta?.documentMaxCount ?? 15
+  const uploadDoc = async (file, name, requirementKey = '', replaceDocId = '') => {
     if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 5 * 1024 * 1024) return toast('Choose a JPG, PNG or WebP photo up to 5 MB', 'red')
     setUploading(true)
     try {
       const fd = uploadForm(file)
-      fd.append('name', file.name)
+      fd.append('name', name || file.name)
+      if (requirementKey) fd.append('requirementKey', requirementKey)
+      if (replaceDocId) fd.append('replaceDocId', replaceDocId)
       await userApi('/client/gst-filings/' + id + '/documents', { method: 'POST', body: fd })
+      toast(replaceDocId ? 'Document replaced' : 'Document uploaded', 'green')
       reload()
     } catch (err) {
       toast(errText(err), 'red')
     } finally {
       setUploading(false)
+    }
+  }
+  const deleteDoc = async (docId) => {
+    setUploading(true)
+    try {
+      await userApi('/client/gst-filings/' + id + '/documents/' + docId, { method: 'DELETE' })
+      toast('Document removed', 'green')
+      reload()
+    } catch (err) {
+      toast(errText(err), 'red')
+    } finally {
+      setUploading(false)
+    }
+  }
+  const submitDraft = async () => {
+    setSubmitting(true)
+    try {
+      await userApi('/client/gst-filings/' + id + '/submit', { method: 'POST' })
+      toast('Request submitted for review.', 'green')
+      reload()
+    } catch (err) {
+      toast(errText(err), 'red')
+    } finally {
+      setSubmitting(false)
     }
   }
   const payFee = async () => {
@@ -353,59 +517,68 @@ export function GstFilingDetailPage() {
       setPaying(false)
     }
   }
+  const isDraft = g.status === 'draft'
   const closed = g.status === 'closed'
   const reviewed = !!(g.fee || g.paid || g.filedRef || ['in_review', 'documents_needed', 'filed'].includes(g.status))
   const filed = g.status === 'filed' || !!g.filedRef
   const gstSt = GST_STATUS[g.status] ?? [g.status, 'neutral']
+  const missingCount = g.missingRequiredDocs?.length ?? 0
+  const docsBlocked = missingCount > 0 && !g.docOverride
+  const canDeleteDocs = !g.paid && !['filed', 'closed'].includes(g.status)
   return (
     <div className="flex flex-col gap-4 max-w-2xl">
       <PageHead back="/app/gst" title={g.id + ' · ' + g.returnType} sub={(g.gstin || g.businessName) + (g.period ? ' · ' + g.period : '')} right={<Pill tone={gstSt[1]}>{gstSt[0]}</Pill>} />
-      {g.status === 'documents_needed' ? <Note tone="orange">Our team needs more documents. Add them below or check the chat.</Note> : null}
-      {g.fee && !g.paid && g.status !== 'closed' ? (
+      {isDraft ? (
+        <Card className="p-4 flex flex-col gap-3 border-orange/40 bg-orange/5">
+          <p className="font-bold text-[14px]">Draft request — not submitted yet</p>
+          <p className="text-[13px] text-text-2">
+            {missingCount > 0
+              ? 'Upload remaining required documents (' + g.missingRequiredDocs.map((m) => m.name).join(', ') + ') below to submit.'
+              : 'All required documents are uploaded. Submit now so our team can review your request.'}
+          </p>
+          <Button size="md" loading={submitting} disabled={missingCount > 0} onClick={submitDraft} className="self-start">
+            Submit request
+          </Button>
+        </Card>
+      ) : null}
+      {g.status === 'documents_needed' ? <Note tone="orange">Our team needs more documents. Add or replace them below, or check the chat.</Note> : null}
+      {g.fee && g.fee.total > 0 && !g.paid && !closed && !isDraft ? (
         <Card className="p-5 flex flex-col gap-2.5 border-ink border-[1.5px]">
           <p className="font-bold">Service fee</p>
           <BillRow label="GST filing fee" value={inr(g.fee.fee)} />
           <BillRow label={'GST ' + g.fee.gstPercent + '%'} value={inr(g.fee.gst)} />
           <BillRow label="To pay" value={inr(g.fee.total)} strong />
-          <Button size="lg" loading={paying} onClick={payFee}>Pay {inr(g.fee.total)}</Button>
+          <Button size="lg" loading={paying} disabled={docsBlocked} onClick={payFee}>Pay {inr(g.fee.total)}</Button>
+          {docsBlocked ? <p className="text-[12px] text-red">Upload required documents before paying.</p> : null}
+          {g.docOverride && missingCount > 0 ? <p className="text-[12px] text-muted">Document requirement overridden by team ({g.docOverride.reason}).</p> : null}
         </Card>
+      ) : g.feeWaived && !closed ? (
+        <Note tone="green">Fee waived — no payment required. Our team will proceed with your filing.</Note>
+      ) : !g.fee && !closed && !isDraft ? (
+        <Note tone="neutral">Awaiting admin fee quotation. We will notify you once the fee is set.</Note>
       ) : null}
       {g.filedRef ? <Note>Filed. Acknowledgement number (ARN): <b>{g.filedRef}</b></Note> : null}
       <Card className="p-5">
         <Timeline
           steps={[
-            { title: 'Requested', sub: when(g.createdAt), state: 'done' },
-            { title: 'Team review and fee', sub: g.fee ? inr(g.fee.total) + (g.paid ? ' · paid ' + when(g.paidAt) : g.refunded ? ' · refunded' : ' · to pay') : 'We tell you the fee here', state: g.fee || g.status === 'in_review' || filed ? 'done' : closed ? 'todo' : 'now' },
-            { title: 'Documents', sub: g.docs.length + ' added', state: g.status === 'documents_needed' ? 'now' : filed || g.paid ? 'done' : reviewed ? 'done' : 'todo' },
-            { title: closed && !g.filedRef ? 'Closed' : 'Filed', sub: g.filedRef ? 'ARN ' + g.filedRef : closed ? (g.refunded ? 'Fee refunded' : 'Closed without filing') : undefined, state: filed ? 'done' : closed ? 'done' : g.paid ? 'now' : 'todo' },
+            { title: isDraft ? 'Draft' : 'Requested', sub: when(g.createdAt), state: isDraft ? 'now' : 'done' },
+            { title: 'Team review and fee', sub: g.feeWaived ? 'Fee waived (₹0)' : g.fee ? inr(g.fee.total) + (g.paid ? ' · paid ' + when(g.paidAt) : g.refunded ? ' · refunded' : ' · to pay') : 'Awaiting quotation', state: isDraft ? 'todo' : g.fee || g.status === 'in_review' || filed ? 'done' : closed ? 'todo' : 'now' },
+            { title: 'Documents', sub: g.docs.length + ' added', state: isDraft ? 'todo' : g.status === 'documents_needed' ? 'now' : filed || g.paid ? 'done' : reviewed ? 'done' : 'todo' },
+            { title: closed && !g.filedRef ? 'Closed' : 'Filed', sub: g.filedRef ? 'ARN ' + g.filedRef : closed ? (g.refunded ? 'Fee refunded' : 'Closed without filing') : undefined, state: filed ? 'done' : closed ? 'done' : g.paid || g.feeWaived ? 'now' : 'todo' },
           ]}
         />
       </Card>
-      <Card className="p-5 flex flex-col gap-3">
-        <div className="flex items-center justify-between">
-          <p className="font-bold">Documents ({g.docs.length})</p>
-          {!['filed', 'closed'].includes(g.status) ? (
-            <label className="inline-flex items-center gap-2 rounded-xl border border-line-strong px-3 h-10 text-[13px] font-semibold cursor-pointer">
-              <Upload className="size-4" /> Add photo
-              <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={upload} disabled={uploading} />
-            </label>
-          ) : null}
-        </div>
-        {g.docs.length ? (
-          <div className="flex flex-wrap gap-3">
-            {g.docs.map((d) => (
-              <button key={d.id} type="button" onClick={() => setPreviewDoc(d)} className="rounded-lg overflow-hidden border border-line hover:border-ink">
-                <SecureImage load={userFileUrl} path={'/client/gst-filings/' + id + '/documents/' + d.id} alt={d.name || 'Document'} className="size-24 object-cover" />
-              </button>
-            ))}
-          </div>
-        ) : (
-          <p className="text-[13px] text-muted">Add your sales and purchase invoices, bank statements or registration papers.</p>
-        )}
-        <Modal open={!!previewDoc} wide onClose={() => setPreviewDoc(null)} title={previewDoc?.name || 'Document'}>
-          {previewDoc ? <SecureImage load={userFileUrl} path={'/client/gst-filings/' + id + '/documents/' + previewDoc.id} alt={previewDoc.name || 'Document'} className="max-h-[75vh] w-auto mx-auto rounded-lg object-contain" /> : null}
-        </Modal>
-      </Card>
+      <ChecklistDetailCard
+        g={g}
+        docBasePath={'/client/gst-filings/' + id + '/documents'}
+        emptyText="Add your sales and purchase invoices, bank statements or registration papers."
+        uploading={uploading}
+        onUpload={uploadDoc}
+        onDelete={canDeleteDocs ? deleteDoc : null}
+        previewDoc={previewDoc}
+        setPreviewDoc={setPreviewDoc}
+        maxDocs={maxDocs}
+      />
       {g.ticket ? (
         <Link to={'/app/help/' + g.ticket} className="card p-4 flex items-center gap-3 hover:border-line-strong">
           <MessageCircle className="size-5 text-gold-text" />
@@ -420,7 +593,7 @@ export function GstFilingDetailPage() {
 
 /* ---------------- invoices ---------------- */
 
-const PURPOSE = { service: 'Legal service', membership: 'Membership', challan: 'e-Challan', gst: 'GST filing' }
+const PURPOSE = { service: 'Legal service', membership: 'Membership', challan: 'e-Challan', gst: 'GST filing', itr: 'ITR filing' }
 
 export function Invoices({ back = '/app/profile' }) {
   const toast = useToast()

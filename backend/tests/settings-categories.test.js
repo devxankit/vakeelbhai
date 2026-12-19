@@ -115,4 +115,18 @@ describe('categories', () => {
     assert.equal(r.body.data[0].action, 'settings.updated')
     assert.deepEqual(r.body.meta, { page: 1, limit: 1, total: 2, pages: 2 })
   })
+
+  test('courtLocations defaults include Madhya Pradesh with benches and tehsils; admin can update via settings', async () => {
+    const meta = (await t.api().get('/api/meta').expect(200)).body.data
+    const mp = meta.courtLocations.find((s) => s.state === 'Madhya Pradesh')
+    assert.ok(mp)
+    assert.ok(mp.highCourts.some((b) => b.includes('Indore')))
+    const indore = mp.districts.find((d) => d.name === 'Indore')
+    assert.ok(indore.tehsils.includes('Mhow'))
+
+    const next = [...meta.courtLocations, { state: 'Bihar', highCourts: ['Patna High Court'], districts: [{ name: 'Patna', tehsils: ['Patna Sadar', 'Danapur'] }] }]
+    await t.api().patch('/api/admin/settings').set(bearer(token)).send({ courtLocations: next }).expect(200)
+    const updated = (await t.api().get('/api/meta').expect(200)).body.data
+    assert.ok(updated.courtLocations.some((s) => s.state === 'Bihar' && s.districts[0].tehsils.includes('Danapur')))
+  })
 })

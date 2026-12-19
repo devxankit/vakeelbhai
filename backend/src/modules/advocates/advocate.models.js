@@ -12,11 +12,12 @@ import mongoose from 'mongoose'
  *   rejected  refused with a reason (whether they may re-apply is an open business decision)
  */
 export const VERIFICATION = ['draft', 'pending', 'reupload', 'approved', 'rejected']
-export const DOC_KEYS = ['districtBar', 'stateBar', 'enrolment', 'aadhaarFront', 'aadhaarBack']
+export const DOC_KEYS = ['districtBar', 'stateBar', 'enrolment', 'cop', 'aadhaarFront', 'aadhaarBack']
 export const DOC_TITLES = {
   districtBar: 'District Bar Association card',
   stateBar: 'State Bar Council certificate',
   enrolment: 'Enrolment certificate',
+  cop: 'Certificate of Practice (COP)',
   aadhaarFront: 'Aadhaar (front)',
   aadhaarBack: 'Aadhaar (back)',
 }
@@ -33,7 +34,23 @@ const advocateProfileSchema = new mongoose.Schema(
     practice: { type: [String], default: [] },
     experienceYears: { type: Number, min: 0, max: 70, default: null },
     courts: { type: String, trim: true, maxlength: 200, default: '' },
+    courtList: {
+      type: [
+        {
+          _id: false,
+          level: { type: String, enum: ['supreme', 'high', 'district', 'tehsil'], required: true },
+          state: { type: String, trim: true, maxlength: 60, default: '' },
+          bench: { type: String, trim: true, maxlength: 80, default: '' },
+          district: { type: String, trim: true, maxlength: 60, default: '' },
+          tehsil: { type: String, trim: true, maxlength: 60, default: '' },
+        },
+      ],
+      default: [],
+    },
     enrolmentNumber: { type: String, trim: true, maxlength: 40, default: '' },
+    copNumber: { type: String, trim: true, maxlength: 40, default: '' },
+    memberId: { type: String, default: '' },
+    membershipSeq: { type: Number, default: 0 },
     photo: { type: fileRef, default: null },
     verification: {
       status: { type: String, enum: VERIFICATION, default: 'draft' },

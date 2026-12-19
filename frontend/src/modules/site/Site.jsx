@@ -44,7 +44,7 @@ function Header() {
             </button>
           </div>
           <Link to="/login" className="hidden sm:inline-flex h-10 items-center px-4 rounded-[10px] border border-line-strong text-[14px] font-semibold hover:bg-page">
-            {t('Log in')}
+            {t('Log in / Sign up')}
           </Link>
           <Link to="/app/new" className="hidden sm:inline-flex h-10 items-center px-4 rounded-[10px] bg-gold text-ink text-[14px] font-bold hover:bg-gold-dark">
             {t('Request an advocate')}
@@ -65,7 +65,7 @@ function Header() {
             ))}
             <div className="flex gap-2 pt-3">
               <Link to="/login" className="flex-1 h-11 grid place-items-center rounded-xl border border-line-strong font-semibold">
-                {t('Log in')}
+                {t('Log in / Sign up')}
               </Link>
               <Link to="/app/new" className="flex-1 h-11 grid place-items-center rounded-xl bg-gold font-bold">
                 {t('Request an advocate')}

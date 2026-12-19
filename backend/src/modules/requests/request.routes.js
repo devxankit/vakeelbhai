@@ -3,7 +3,7 @@ import mongoose from 'mongoose'
 import { z } from 'zod'
 import { validate } from '../../middleware/validate.js'
 import { requireAdmin, requireUser } from '../../middleware/auth.js'
-import { singleImage } from '../../middleware/upload.js'
+import { optionalImage, singleImage } from '../../middleware/upload.js'
 import { withTransaction } from '../../config/db.js'
 import { badRequest, conflict, forbidden, notFound } from '../../utils/errors.js'
 import { created, escapeRegex, ok, pageArgs, pageMeta } from '../../utils/http.js'
@@ -14,15 +14,17 @@ import { audit } from '../audit/audit.service.js'
 import { nextSeq } from '../common/counter.model.js'
 import { Category } from '../categories/category.model.js'
 import { AdvocateProfile } from '../advocates/advocate.models.js'
-import { activeMembership } from '../membership/membership.model.js'
+import { activeMembership, hasMembershipFeature } from '../membership/membership.model.js'
 import { getSettings } from '../settings/settings.service.js'
 import { User } from '../users/user.model.js'
-import { Message, ServiceRequest } from './request.models.js'
+import { CASE_ENTRY_STAGES, CaseEntry, Message, ServiceRequest } from './request.models.js'
 import { Payment } from '../payments/payment.models.js'
 import { cancelOpenForRequest } from '../payments/payment.service.js'
+import { addCaseEntry, getCaseFilePayload, parseDateField } from './caseFile.service.js'
 import {
   CHAT_OPEN,
   advocateCard,
+  caseMetaView,
   caseView,
   chatSide,
   clientInfo,
@@ -39,7 +41,27 @@ import {
 import { notifyUser } from '../notifications/notifications.js'
 
 const numberParam = z.object({ number: z.string().regex(/^VB-\d{4,9}$/, 'Invalid request number') })
+const entryParam = numberParam.extend({ eid: z.string().regex(/^[a-f0-9]{24}$/, 'Invalid entry id') })
 const MAX_ATTACHMENTS = 5
+const ADVOCATE_STAGES = CASE_ENTRY_STAGES.filter((s) => s !== 'Admin note')
+
+const dateInputSchema = z.string().trim().max(40).optional().or(z.literal(''))
+const advocateCaseEntryBody = z.object({
+  stage: z.enum(ADVOCATE_STAGES),
+  eventDate: dateInputSchema,
+  summary: z.string().trim().min(3, 'Describe what happened in this hearing/update').max(2000),
+  nextHearingAt: dateInputSchema,
+  courtName: z.string().trim().max(120).optional(),
+  caseNumber: z.string().trim().max(60).optional(),
+})
+const adminCaseEntryBody = z.object({
+  stage: z.enum(CASE_ENTRY_STAGES).default('Admin note'),
+  eventDate: dateInputSchema,
+  summary: z.string().trim().min(3, 'Enter a case update or note').max(2000),
+  nextHearingAt: dateInputSchema,
+  courtName: z.string().trim().max(120).optional(),
+  caseNumber: z.string().trim().max(60).optional(),
+})
 
 /* ================================================================== client */
 
@@ -118,6 +140,18 @@ export function clientRequestRoutes() {
     await sendPrivate(res, p.photo)
   })
 
+  r.get('/:number/case-file', validate({ params: numberParam }), async (req, res) => {
+    const doc = await requestFor(req.valid.params.number, req.auth)
+    ok(res, await getCaseFilePayload(doc, 'client', req.auth.id))
+  })
+
+  r.get('/:number/case-file/:eid/file', validate({ params: entryParam }), async (req, res) => {
+    const doc = await requestFor(req.valid.params.number, req.auth)
+    const entry = await CaseEntry.findOne({ _id: req.valid.params.eid, request: doc._id, hiddenAt: null }).lean()
+    if (!entry?.file) throw notFound('File')
+    await sendPrivate(res, entry.file)
+  })
+
   return r
 }
 
@@ -126,6 +160,21 @@ export function clientRequestRoutes() {
 async function requireApproved(req) {
   const p = await AdvocateProfile.findOne({ user: req.auth.id }).select('verification.status').lean()
   if (p?.verification?.status !== 'approved') throw forbidden('Your profile is not verified yet', 'NOT_VERIFIED')
+}
+
+async function requireCaseFeature(req) {
+  const m = await activeMembership(req.auth.id)
+  if (!m) throw forbidden('You need an active membership to access client cases', 'NO_MEMBERSHIP')
+  if (!hasMembershipFeature(m, 'receiveClientCases')) {
+    throw forbidden('Your current membership plan does not include receiving client cases', 'FEATURE_NOT_INCLUDED')
+  }
+  return m
+}
+
+async function hasCommittedCases(me) {
+  return !!(await ServiceRequest.exists({
+    $or: [{ advocate: me, status: { $ne: 'assigned' } }, { assignments: { $elemMatch: { advocate: me, response: 'declined' } }, advocate: { $ne: me } }],
+  }))
 }
 
 export function advocateCaseRoutes() {
@@ -139,19 +188,23 @@ export function advocateCaseRoutes() {
   r.get('/', validate({ query: z.object({ tab: z.enum(['new', 'active', 'completed', 'all']).default('all'), page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(200).optional() }) }), async (req, res) => {
     const me = new mongoose.Types.ObjectId(req.auth.id)
     const q = { tab: req.valid.query.tab }
+    const hasCasePerm = hasMembershipFeature(await activeMembership(req.auth.id), 'receiveClientCases')
+    if (!hasCasePerm) {
+      if (q.tab === 'new' || !(await hasCommittedCases(me))) await requireCaseFeature(req)
+    }
     const pg = pageArgs({ limit: 200, ...req.valid.query }, 200)
-    const filter =
+    const baseFilter =
       q.tab === 'new'
         ? { advocate: me, status: 'assigned' }
         : q.tab === 'active'
           ? { advocate: me, status: { $in: ['accepted', 'quoted', 'paid', 'done', 'disputed'] } }
           : q.tab === 'completed'
             ? { $or: [{ advocate: me, status: { $in: ['completed', 'refunded'] } }, { assignments: { $elemMatch: { advocate: me, response: 'declined' } }, advocate: { $ne: me } }] }
-            : { $or: [{ advocate: me }, { assignments: { $elemMatch: { advocate: me, response: 'declined' } } }] }
+            : { $or: [{ advocate: me, ...(hasCasePerm ? {} : { status: { $ne: 'assigned' } }) }, { assignments: { $elemMatch: { advocate: me, response: 'declined' } } }] }
     const [list, total, newCount, activeCount, completedCount, ratedAgg] = await Promise.all([
-      ServiceRequest.find(filter).sort({ updatedAt: -1 }).skip(pg.skip).limit(pg.limit),
-      ServiceRequest.countDocuments(filter),
-      ServiceRequest.countDocuments({ advocate: me, status: 'assigned' }),
+      ServiceRequest.find(baseFilter).sort({ updatedAt: -1 }).skip(pg.skip).limit(pg.limit),
+      ServiceRequest.countDocuments(baseFilter),
+      hasCasePerm ? ServiceRequest.countDocuments({ advocate: me, status: 'assigned' }) : Promise.resolve(0),
       ServiceRequest.countDocuments({ advocate: me, status: { $in: ['accepted', 'quoted', 'paid', 'done', 'disputed'] } }),
       ServiceRequest.countDocuments({ $or: [{ advocate: me, status: { $in: ['completed', 'refunded'] } }, { assignments: { $elemMatch: { advocate: me, response: 'declined' } }, advocate: { $ne: me } }] }),
       ServiceRequest.aggregate([
@@ -168,10 +221,15 @@ export function advocateCaseRoutes() {
     })
   })
 
-  r.get('/:number', validate({ params: numberParam }), async (req, res) => ok(res, await caseView(await requestFor(req.valid.params.number, req.auth), req.auth.id)))
+  r.get('/:number', validate({ params: numberParam }), async (req, res) => {
+    const doc = await requestFor(req.valid.params.number, req.auth)
+    if (doc.status === 'assigned') await requireCaseFeature(req)
+    ok(res, await caseView(doc, req.auth.id))
+  })
 
   r.get('/:number/attachments/:aid', validate({ params: numberParam.extend({ aid: z.string().regex(/^[a-f0-9]{24}$/) }) }), async (req, res) => {
     const doc = await requestFor(req.valid.params.number, req.auth)
+    if (doc.status === 'assigned') await requireCaseFeature(req)
     if (String(doc.advocate) !== req.auth.id) throw notFound('Document')
     const a = doc.attachments.id(req.valid.params.aid)
     if (!a) throw notFound('Document')
@@ -179,7 +237,7 @@ export function advocateCaseRoutes() {
   })
 
   r.post('/:number/accept', validate({ params: numberParam }), async (req, res) => {
-    if (!(await activeMembership(req.auth.id))) throw forbidden('You need an active membership to accept requests', 'NO_MEMBERSHIP')
+    await requireCaseFeature(req)
     const now = new Date()
     const doc = await ServiceRequest.findOneAndUpdate(
       { number: req.valid.params.number, advocate: req.auth.id, status: 'assigned' },
@@ -232,6 +290,39 @@ export function advocateCaseRoutes() {
       ok(res, await caseView(doc, req.auth.id))
     },
   )
+
+  r.get('/:number/case-file', validate({ params: numberParam }), async (req, res) => {
+    const doc = await requestFor(req.valid.params.number, req.auth)
+    if (doc.status === 'assigned') await requireCaseFeature(req)
+    ok(res, await getCaseFilePayload(doc, 'advocate', req.auth.id))
+  })
+
+  r.post(
+    '/:number/case-file',
+    optionalImage('file'),
+    validate({ params: numberParam, body: advocateCaseEntryBody }),
+    async (req, res) => {
+      const doc = await requestFor(req.valid.params.number, req.auth)
+      const out = await addCaseEntry({
+        req,
+        r: doc,
+        authorRole: 'advocate',
+        authorId: req.auth.id,
+        authorName: 'Adv. ' + (req.auth.user?.name || 'Advocate'),
+        body: req.valid.body,
+        file: req.file,
+      })
+      created(res, out)
+    },
+  )
+
+  r.get('/:number/case-file/:eid/file', validate({ params: entryParam }), async (req, res) => {
+    const doc = await requestFor(req.valid.params.number, req.auth)
+    if (doc.status === 'assigned') await requireCaseFeature(req)
+    const entry = await CaseEntry.findOne({ _id: req.valid.params.eid, request: doc._id, hiddenAt: null }).lean()
+    if (!entry?.file) throw notFound('File')
+    await sendPrivate(res, entry.file)
+  })
 
   return r
 }
@@ -405,6 +496,7 @@ export function adminRequestRoutes() {
       rating: d.rating ?? null,
       review: d.review ?? null,
       dispute: d.dispute ?? null,
+      caseMeta: caseMetaView(d),
       assignments: d.assignments.map((a) => ({ advocateId: String(a.advocate), advocate: advs.get(String(a.advocate))?.name ?? '—', assignedAt: a.assignedAt, response: a.response, respondedAt: a.respondedAt ?? null, reason: a.reason ?? null })),
       messages: messages.map((m) => messageView(m)),
     })
@@ -460,6 +552,168 @@ export function adminRequestRoutes() {
     if (!m?.file) throw notFound('File')
     await sendPrivate(res, m.file)
   })
+
+  r.get('/:number/case-file', validate({ params: numberParam }), async (req, res) => {
+    const doc = await requestFor(req.valid.params.number, req.auth)
+    ok(res, await getCaseFilePayload(doc, 'admin', req.auth.id))
+  })
+
+  r.post(
+    '/:number/case-file',
+    optionalImage('file'),
+    validate({ params: numberParam, body: adminCaseEntryBody }),
+    async (req, res) => {
+      const doc = await requestFor(req.valid.params.number, req.auth)
+      const out = await addCaseEntry({
+        req,
+        r: doc,
+        authorRole: 'admin',
+        authorId: req.auth.id,
+        authorName: req.auth.admin?.name || 'Vakeel Bhai Team',
+        body: req.valid.body,
+        file: req.file,
+      })
+      created(res, out)
+    },
+  )
+
+  r.patch(
+    '/:number/case-meta',
+    validate({
+      params: numberParam,
+      body: z.object({
+        courtName: z.string().trim().max(120).optional(),
+        caseNumber: z.string().trim().max(60).optional(),
+        nextHearingAt: z.union([z.null(), z.string().trim().max(40)]).optional(),
+      }),
+    }),
+    async (req, res) => {
+      const doc = await requestFor(req.valid.params.number, req.auth)
+      const b = req.valid.body
+      const set = {}
+      if (b.courtName !== undefined) set['caseMeta.courtName'] = b.courtName
+      if (b.caseNumber !== undefined) set['caseMeta.caseNumber'] = b.caseNumber
+      if (b.nextHearingAt !== undefined) set['caseMeta.nextHearingAt'] = parseDateField(b.nextHearingAt, { allowNull: true })
+      if (!Object.keys(set).length) return ok(res, caseMetaView(doc))
+      const upd = await withTransaction(async (session) => {
+        const u = await ServiceRequest.findByIdAndUpdate(doc._id, { $set: set }, { new: true, session })
+        await audit(req, { action: 'request.case_meta_updated', entityType: 'ServiceRequest', entityId: doc.number, before: caseMetaView(doc), after: caseMetaView(u) }, session)
+        return u
+      })
+      notifyChange(upd)
+      ok(res, caseMetaView(upd))
+    },
+  )
+
+  r.post(
+    '/:number/case-file/:eid/visibility',
+    validate({
+      params: entryParam,
+      body: z.object({ hidden: z.boolean(), reason: z.string().trim().min(5, 'Provide a reason (min 5 chars)').max(300) }),
+    }),
+    async (req, res) => {
+      const doc = await requestFor(req.valid.params.number, req.auth)
+      const { hidden, reason } = req.valid.body
+      const entry = await CaseEntry.findOne({ _id: req.valid.params.eid, request: doc._id })
+      if (!entry) throw notFound('Case entry')
+      await withTransaction(async (session) => {
+        entry.hiddenAt = hidden ? new Date() : null
+        entry.hiddenReason = hidden ? reason : ''
+        entry.hiddenBy = hidden ? req.auth.id : null
+        await entry.save({ session })
+        const visibleCount = await CaseEntry.countDocuments({ request: doc._id, hiddenAt: null }).session(session)
+        await ServiceRequest.updateOne({ _id: doc._id }, { $set: { 'caseMeta.updateCount': visibleCount } }, { session })
+        await audit(
+          req,
+          {
+            action: hidden ? 'request.case_entry_hidden' : 'request.case_entry_unhidden',
+            entityType: 'ServiceRequest',
+            entityId: doc.number,
+            after: { entryId: String(entry._id), hidden, reason },
+          },
+          session,
+        )
+      })
+      notifyChange(doc)
+      ok(res, await getCaseFilePayload(await ServiceRequest.findById(doc._id), 'admin', req.auth.id))
+    },
+  )
+
+  r.get('/:number/case-file/:eid/file', validate({ params: entryParam }), async (req, res) => {
+    const doc = await requestFor(req.valid.params.number, req.auth)
+    const entry = await CaseEntry.findOne({ _id: req.valid.params.eid, request: doc._id }).lean()
+    if (!entry?.file) throw notFound('File')
+    await sendPrivate(res, entry.file)
+  })
+
+  return r
+}
+
+const CASE_FILE_TABS = {
+  ongoing: { status: { $in: ['accepted', 'quoted', 'paid', 'done', 'disputed'] } },
+  upcoming: { status: { $in: ['accepted', 'quoted', 'paid', 'done', 'disputed'] }, 'caseMeta.nextHearingAt': { $ne: null } },
+  completed: { status: { $in: ['completed', 'refunded'] } },
+  disputed: { status: 'disputed' },
+  all: { status: { $in: ['accepted', 'quoted', 'paid', 'done', 'completed', 'disputed', 'refunded'] } },
+}
+
+/** Admin Case Files index: all accepted/ongoing/completed cases with court/hearing progress. */
+export function adminCaseFileRoutes() {
+  const r = Router()
+  r.use(requireAdmin())
+
+  r.get(
+    '/',
+    validate({
+      query: z.object({
+        tab: z.enum(Object.keys(CASE_FILE_TABS)).default('ongoing'),
+        category: z.string().max(40).optional(),
+        q: z.string().trim().max(40).optional(),
+        page: z.coerce.number().int().min(1).optional(),
+        limit: z.coerce.number().int().min(1).max(100).optional(),
+      }),
+    }),
+    async (req, res) => {
+      const q = req.valid.query
+      const pg = pageArgs({ limit: 25, ...q })
+      const filter = { ...CASE_FILE_TABS[q.tab] }
+      if (q.category) filter.category = q.category
+      if (q.q) {
+        const re = new RegExp(escapeRegex(q.q), 'i')
+        const matchedUsers = await User.find({ $or: [{ name: re }, { phone: re }] }).distinct('_id')
+        filter.$or = [
+          { number: re },
+          { district: re },
+          { 'caseMeta.caseNumber': re },
+          { 'caseMeta.courtName': re },
+          ...(matchedUsers.length ? [{ client: { $in: matchedUsers } }, { advocate: { $in: matchedUsers } }] : []),
+        ]
+      }
+      const sort = q.tab === 'upcoming' ? { 'caseMeta.nextHearingAt': 1, updatedAt: -1 } : { 'caseMeta.lastUpdateAt': -1, updatedAt: -1 }
+      const [items, total] = await Promise.all([
+        ServiceRequest.find(filter).sort(sort).skip(pg.skip).limit(pg.limit).lean(),
+        ServiceRequest.countDocuments(filter),
+      ])
+      const userIds = [...new Set(items.flatMap((d) => [String(d.client), d.advocate ? String(d.advocate) : null]).filter(Boolean))]
+      const users = new Map((await User.find({ _id: { $in: userIds } }).select('name phone').lean()).map((u) => [String(u._id), u]))
+      ok(
+        res,
+        items.map((d) => ({
+          id: d.number,
+          category: d.category,
+          issue: d.issue,
+          district: d.district,
+          status: d.status,
+          client: users.get(String(d.client))?.name || 'Client',
+          advocate: d.advocate ? users.get(String(d.advocate))?.name ?? null : null,
+          caseMeta: caseMetaView(d),
+          createdAt: d.createdAt,
+          updatedAt: d.updatedAt,
+        })),
+        pageMeta(pg, total),
+      )
+    },
+  )
 
   return r
 }

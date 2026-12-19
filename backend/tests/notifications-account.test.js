@@ -21,12 +21,12 @@ const { Otp } = await import('../src/modules/auth/otp.model.js')
 const { User } = await import('../src/modules/users/user.model.js')
 const { setPushSender } = await import('../src/providers/push/firebase.js')
 const { notifyUser } = await import('../src/modules/notifications/notifications.js')
-const DOCS = ['districtBar', 'stateBar', 'enrolment', 'aadhaarFront', 'aadhaarBack']
+const DOCS = ['districtBar', 'stateBar', 'enrolment', 'cop', 'aadhaarFront', 'aadhaarBack']
 
 async function advocate() {
   const s = await loginUser(t, '9876500001', 'advocate')
   const tok = s.accessToken
-  await t.api().patch('/api/advocate/profile').set(bearer(tok)).send({ name: 'Rohan Malhotra', email: 'r@example.com', address: '1 Court Road', state: 'Madhya Pradesh', district: 'Indore', practice: ['criminal'], experienceYears: 10, courts: 'Indore District Court', enrolmentNumber: 'MP/1287/2014' }).expect(200)
+  await t.api().patch('/api/advocate/profile').set(bearer(tok)).send({ name: 'Rohan Malhotra', email: 'r@example.com', address: '1 Court Road', state: 'Madhya Pradesh', district: 'Indore', practice: ['criminal'], experienceYears: 10, courts: 'Indore District Court', enrolmentNumber: 'MP/1287/2014', copNumber: 'COP/1287/2020' }).expect(200)
   await t.api().put('/api/advocate/photo').set(bearer(tok)).attach('file', PNG, 'p.png').expect(200)
   for (const k of DOCS) await t.api().put('/api/advocate/documents/' + k).set(bearer(tok)).attach('file', PNG, 'd.png').expect(200)
   await t.api().post('/api/advocate/verification/submit').set(bearer(tok)).expect(200)
@@ -175,7 +175,7 @@ describe('Admin panel push', () => {
 
       // An advocate submits for verification.
       const s = await loginUser(t, '9876500002', 'advocate')
-      await t.api().patch('/api/advocate/profile').set(bearer(s.accessToken)).send({ name: 'Rohan Malhotra', email: 'r@example.com', address: '1 Court Road', state: 'Madhya Pradesh', district: 'Indore', practice: ['criminal'], experienceYears: 10, courts: 'Indore District Court', enrolmentNumber: 'MP/1287/2014' }).expect(200)
+      await t.api().patch('/api/advocate/profile').set(bearer(s.accessToken)).send({ name: 'Rohan Malhotra', email: 'r@example.com', address: '1 Court Road', state: 'Madhya Pradesh', district: 'Indore', practice: ['criminal'], experienceYears: 10, courts: 'Indore District Court', enrolmentNumber: 'MP/1287/2014', copNumber: 'COP/1287/2020' }).expect(200)
       await t.api().put('/api/advocate/photo').set(bearer(s.accessToken)).attach('file', PNG, 'p.png').expect(200)
       for (const k of DOCS) await t.api().put('/api/advocate/documents/' + k).set(bearer(s.accessToken)).attach('file', PNG, 'd.png').expect(200)
       await t.api().post('/api/advocate/verification/submit').set(bearer(s.accessToken)).expect(200)

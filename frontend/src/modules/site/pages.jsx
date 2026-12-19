@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowRight, BadgeCheck, Car, Check, ChevronDown, FileText, Lock, MessageCircle, Receipt, Scale, ShieldCheck, Wallet } from 'lucide-react'
 import { Button, CategoryArt, Dropdown, Field, Note, cx } from '@/components/ui'
-import { CATEGORIES, categoryOf, DISTRICTS, FAQS, IMG, PHOTOS, withValue } from '@/lib/catalog'
+import { allDistricts, CATEGORIES, categoryOf, FAQS, IMG, PHOTOS, withValue } from '@/lib/catalog'
 import { publicApi } from '@/lib/api'
 import { inr, advocatePayout } from '@/lib/money'
 import { useTitle } from '@/lib/format'
@@ -44,7 +44,7 @@ function Hero() {
               aria-label={t('District')}
               value={district}
               onChange={(e) => setDistrict(e.target.value)}
-              options={withValue(meta?.districts ?? DISTRICTS, district)}
+              options={withValue(allDistricts(meta?.districts), district)}
               className="flex-[1_1_130px] min-w-0 h-12 rounded-[10px] bg-white text-text px-3.5 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-gold"
             />
             <button type="submit" className="flex-[1_1_180px] h-12 rounded-[10px] bg-gold text-ink font-bold hover:bg-gold-dark">{t('Request an advocate')}</button>
@@ -401,7 +401,7 @@ export function ForAdvocates() {
           <div className="flex-[1_1_440px] flex flex-col gap-5">
             <h1 className="font-serif font-bold text-[clamp(2rem,4.4vw,3rem)] leading-tight">{t('Grow your practice with verified client requests')}</h1>
             <p className="text-[16px] leading-relaxed text-on-ink max-w-xl">{t('Get verified once. Our team sends you requests that match your practice areas and district. Chat with clients, send quotes and get paid to your wallet.')}</p>
-            <Link to="/login?role=advocate" className="self-start h-12 px-6 inline-flex items-center gap-2 rounded-xl bg-gold text-ink font-bold">
+            <Link to="/login?role=advocate&mode=signup" className="self-start h-12 px-6 inline-flex items-center gap-2 rounded-xl bg-gold text-ink font-bold">
               {t('Register as an advocate')} <ArrowRight className="size-4" />
             </Link>
           </div>

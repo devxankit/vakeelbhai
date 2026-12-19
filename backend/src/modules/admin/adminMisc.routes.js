@@ -12,6 +12,7 @@ import { moneyStats } from '../payments/payment.routes.js'
 import { openTicketCount } from '../support/support.routes.js'
 import { ChallanOrder } from '../challans/challan.models.js'
 import { GstFiling } from '../gstfiling/gstfiling.models.js'
+import { ItrFiling } from '../itrfiling/itrfiling.models.js'
 
 /** Dashboard numbers. More figures (earnings, commission, GST) arrive with the modules that produce them. */
 export function adminDashboardRoutes() {
@@ -42,6 +43,7 @@ export function adminDashboardRoutes() {
       money: await moneyStats(),
       support: { open: await openTicketCount() },
       gstFilings: { open: await GstFiling.countDocuments({ status: { $in: ['requested', 'in_review', 'documents_needed'] } }) },
+      itrFilings: { open: await ItrFiling.countDocuments({ status: { $in: ['requested', 'in_review', 'documents_needed', 'fee_pending', 'paid', 'processing'] } }) },
       challans: { processing: await ChallanOrder.countDocuments({ status: 'processing' }), overdue: await ChallanOrder.countDocuments({ status: 'processing', dueBy: { $lt: new Date() } }) },
     })
   })

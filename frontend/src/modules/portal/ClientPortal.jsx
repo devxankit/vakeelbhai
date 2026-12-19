@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Car, ChevronRight, Compass, FileText, Gift, Headset, House, MessageCircle, Plus, Receipt, ShieldCheck, Star, User, Wallet, X } from 'lucide-react'
+import { Car, ChevronRight, Compass, FileCheck2, FileText, Gift, Headset, House, MessageCircle, Plus, Receipt, ShieldCheck, Star, User, UserRound, Wallet, X } from 'lucide-react'
 import { Button, Card, CategoryArt, Chip, GlowArt, EmptyState, Field, Modal, Note, PageLoader, Pill, REQ_STATUS, SectionTitle, Select, Timeline, Toggle, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
-import { categoryOf, DISPUTE_REASONS, DISTRICTS, REQ_LANGS, STATES, withValue } from '@/lib/catalog'
+import { allDistricts, categoryOf, DISPUTE_REASONS, districtsForState, REQ_LANGS, resolveDistrictForState, STATES, withValue } from '@/lib/catalog'
 import { errText, publicApi, refreshUser, uploadForm, userApi, userFileUrl, userSession } from '@/lib/api'
 import { closeLive, useLive } from '@/lib/live'
 import { getSavedWebFcmToken, registerFCMToken, unregisterFCMToken } from '@/services/pushNotificationService'
@@ -15,6 +15,8 @@ import { PageHead, PortalShell, TrustNote } from './common'
 import LiveChat from './LiveChat'
 import { Challan, ChallanOrder, Explore, HelpDesk, NewTicket, Ticket } from './services'
 import { GstFilingPage, GstFilingDetailPage, Invoices, OffersPage, ReferPage, openInvoice, useBanners } from './growth'
+import { ItrFilingDetailPage, ItrFilingPage } from './itr'
+import { CaseFileSection, useCaseFileData } from './CaseFileSection'
 
 /**
  * Client area of the website. SAME FLOW AS THE APP (mobile-app/src/screens/client.tsx).
@@ -29,6 +31,7 @@ const NAV = [
   { to: '/app/requests', label: 'My requests', short: 'Requests', icon: FileText, mobile: true },
   { to: '/app/challan', label: 'e-Challan', icon: Car },
   { to: '/app/gst', label: 'GST filing', icon: Receipt },
+  { to: '/app/itr', label: 'ITR filing', icon: FileCheck2 },
   { to: '/app/wallet', label: 'Wallet', icon: Wallet, mobile: true },
   { to: '/app/refer', label: 'Refer and earn', icon: Gift },
   { to: '/app/help', label: 'Help desk', icon: Headset },
@@ -124,8 +127,10 @@ export default function ClientPortal() {
         <Route path="help" element={<HelpDesk base="/app/help" wa={meta.supportWhatsApp} />} />
         <Route path="help/new" element={<NewTicket base="/app/help" role="client" />} />
         <Route path="help/:id" element={<Ticket base="/app/help" />} />
-        <Route path="gst" element={<GstFilingPage meta={meta} />} />
-        <Route path="gst/:id" element={<GstFilingDetailPage />} />
+        <Route path="gst" element={<GstFilingPage meta={meta} acct={acct} />} />
+        <Route path="gst/:id" element={<GstFilingDetailPage meta={meta} />} />
+        <Route path="itr" element={<ItrFilingPage meta={meta} acct={acct} />} />
+        <Route path="itr/:id" element={<ItrFilingDetailPage meta={meta} />} />
         <Route path="invoices" element={<Invoices />} />
         <Route path="wallet" element={<ClientWallet />} />
         <Route path="refer" element={<ReferPage />} />
@@ -153,9 +158,20 @@ function Blocked({ onLogout }) {
 
 /** The app's ClientSetup: name, email, city/state (referral code arrives with Refer and earn). */
 function Setup({ acct, meta, onSaved, onLogout }) {
-  const [f, setF] = useState({ name: acct.user.name || '', email: acct.user.email || '', city: acct.city || 'Indore', state: acct.state || 'Madhya Pradesh' })
+  const initState = acct.state || 'Madhya Pradesh'
+  const initCity = resolveDistrictForState(initState, acct.city || 'Indore', meta?.districts)
+  const [f, setF] = useState({ name: acct.user.name || '', email: acct.user.email || '', city: initCity, state: initState })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const cityOptions = districtsForState(f.state, meta?.districts, f.city)
+  const onStateChange = (e) => {
+    const nextState = e.target.value
+    setF((prev) => ({
+      ...prev,
+      state: nextState,
+      city: resolveDistrictForState(nextState, prev.city, meta?.districts),
+    }))
+  }
   useEffect(() => {
     registerFCMToken({ userId: acct.user.id }).catch(() => {})
   }, [acct.user.id])
@@ -188,8 +204,8 @@ function Setup({ acct, meta, onSaved, onLogout }) {
         <Field label="Your name" autoFocus value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={80} />
         <Field label="Email (for invoices)" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} maxLength={120} />
         <div className="grid grid-cols-2 gap-3">
-          <Select label="City / district" value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} options={withValue(meta?.districts ?? DISTRICTS, f.city)} />
-          <Select label="State" value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })} options={withValue(meta?.states ?? STATES, f.state)} />
+          <Select label="State" value={f.state} onChange={onStateChange} options={withValue(meta?.states ?? STATES, f.state)} />
+          <Select label="City / district" value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} options={cityOptions} />
         </div>
         {error ? <Note tone="orange">{error}</Note> : null}
         <Button type="submit" size="lg" loading={busy} disabled={f.name.trim().length < 2}>
@@ -241,6 +257,74 @@ function useMyRequests(tab) {
 }
 
 /* ---------------- home ---------------- */
+
+function AdvocateSpotlight({ nav }) {
+  const [advs, setAdvs] = useState([])
+  const [idx, setIdx] = useState(0)
+  const [paused, setPaused] = useState(false)
+  useEffect(() => {
+    let live = true
+    userApi('/client/advocates?limit=10&page=1')
+      .then((j) => live && setAdvs(j.data ?? []))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [])
+  useEffect(() => {
+    if (advs.length <= 1 || paused) return
+    const t = setInterval(() => setIdx((x) => (x + 1) % advs.length), 4500)
+    return () => clearInterval(t)
+  }, [advs.length, paused])
+  if (!advs.length) return null
+  const a = advs[idx % advs.length]
+  return (
+    <div
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      className="relative rounded-2xl overflow-hidden bg-ink text-white border border-ink-line p-5 sm:p-6">
+      <GlowArt k="other" className="absolute right-2 top-1/2 -translate-y-1/2 h-[95%] aspect-square opacity-25 pointer-events-none" />
+      <div className="relative flex items-center gap-4 sm:gap-6">
+        <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+          <span className="inline-flex items-center gap-1.5 self-start rounded-full bg-gold px-2.5 py-0.5 text-[11px] font-bold text-ink">
+            <ShieldCheck className="size-3.5" /> Verified advocate
+          </span>
+          <p className="font-serif font-bold text-[20px] sm:text-[24px] leading-tight truncate mt-0.5">{a.name}</p>
+          <p className="text-[13.5px] font-semibold text-gold">{a.designation}</p>
+          <p className="text-[12.5px] text-on-ink-muted">Bar Council-verified advocate on Vakeel Bhai</p>
+          <div className="flex flex-wrap items-center gap-4 mt-1.5">
+            <button type="button" onClick={() => nav('/app/explore')} className="text-[13px] font-bold text-gold hover:underline">
+              Explore all advocates ›
+            </button>
+            {advs.length > 1 ? (
+              <div className="flex items-center gap-1.5" role="tablist" aria-label="Featured advocates">
+                {advs.map((x, k) => (
+                  <button
+                    key={x.id}
+                    type="button"
+                    aria-label={'Show ' + x.name}
+                    aria-selected={k === idx % advs.length}
+                    onClick={() => setIdx(k)}
+                    className={cx('h-1.5 rounded-full transition-all', k === idx % advs.length ? 'w-5 bg-gold' : 'w-1.5 bg-white/40 hover:bg-white/70')}
+                  />
+                ))}
+              </div>
+            ) : null}
+          </div>
+        </div>
+        <button type="button" onClick={() => nav('/app/explore')} aria-label={a.name} className="shrink-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-gold">
+          {a.hasPhoto ? (
+            <SecureImage load={userFileUrl} path={'/client/advocates/' + a.id + '/photo'} alt={a.name} className="size-20 sm:size-24 rounded-full object-cover ring-2 ring-gold" />
+          ) : (
+            <span className="grid size-20 sm:size-24 place-items-center rounded-full bg-ink-2 ring-2 ring-gold">
+              <UserRound className="size-9 text-gold" />
+            </span>
+          )}
+        </button>
+      </div>
+    </div>
+  )
+}
 
 function Home({ me, meta }) {
   const nav = useNavigate()
@@ -313,6 +397,8 @@ function Home({ me, meta }) {
         </div>
       </section>
 
+      <AdvocateSpotlight nav={nav} />
+
       {list?.length ? (
         <section className="flex flex-col gap-3">
           <SectionTitle title="Your active requests" action="See all" onAction={() => nav('/app/requests')} />
@@ -330,6 +416,7 @@ function Home({ me, meta }) {
           <span className="relative text-[12px] font-bold text-gold">Pay now ›</span>
         </Link>
         <MiniCard to="/app/gst" icon={Receipt} title="GST filing" sub="Returns filed by our team, tracked here" />
+        <MiniCard to="/app/itr" icon={FileCheck2} title="ITR filing" sub="Income tax returns filed by our team" />
         <MiniCard to="/app/refer" icon={Gift} title="Refer and earn" sub="Earn wallet cash when a friend's first case is paid" />
       </div>
       <TrustNote />
@@ -452,7 +539,7 @@ function NewRequest({ me, meta }) {
           </div>
         ) : null}
         <Field label="Tell us what happened" as="textarea" maxLength={1000} value={issue} onChange={(e) => setIssue(e.target.value)} placeholder="Describe your problem in your own words. Mention dates, places and what you want to achieve." hint={issue.length + ' / 1000'} />
-        <Select label="District" value={district} onChange={(e) => setDistrict(e.target.value)} options={withValue(meta.districts ?? DISTRICTS, district)} />
+        <Select label="District" value={district} onChange={(e) => setDistrict(e.target.value)} options={withValue(allDistricts(meta.districts), district)} />
         <div className="flex flex-col gap-2">
           <span className="text-[13px] font-semibold text-text-2">Preferred language</span>
           <div className="flex flex-wrap gap-2">
@@ -619,6 +706,7 @@ function RequestDetail({ meta }) {
   const nav = useNavigate()
   const toast = useToast()
   const { r, error, load } = useClientRequest(id)
+  const caseFile = useCaseFileData('/client/requests/' + id + '/case-file', id)
   const [preview, setPreview] = useState(null)
 
   if (error === 'notfound') return <Navigate to="/app/requests" replace />
@@ -713,6 +801,15 @@ function RequestDetail({ meta }) {
               ]}
             />
           </Card>
+
+          <CaseFileSection
+            caseFile={caseFile.data}
+            loading={caseFile.loading}
+            error={caseFile.error}
+            onRetry={caseFile.reload}
+            fileUrlLoader={userFileUrl}
+            fileBasePath={'/client/requests/' + r.id + '/case-file'}
+          />
 
           <Card className="p-4 flex flex-col gap-2">
             <p className="font-bold text-[14px]">Your request</p>
@@ -1129,10 +1226,21 @@ function ClientWallet() {
 
 function Profile({ me, meta, onSaved, onLogout, onDeleteAccount }) {
   const toast = useToast()
-  const [f, setF] = useState({ name: me.name, email: me.email, city: me.city || 'Indore', state: me.state || 'Madhya Pradesh' })
+  const initState = me.state || 'Madhya Pradesh'
+  const initCity = resolveDistrictForState(initState, me.city || 'Indore', meta?.districts)
+  const [f, setF] = useState({ name: me.name, email: me.email, city: initCity, state: initState })
   const [busy, setBusy] = useState(false)
   const [confirmDel, setConfirmDel] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const cityOptions = districtsForState(f.state, meta?.districts, f.city)
+  const onStateChange = (e) => {
+    const nextState = e.target.value
+    setF((prev) => ({
+      ...prev,
+      state: nextState,
+      city: resolveDistrictForState(nextState, prev.city, meta?.districts),
+    }))
+  }
   const save = async () => {
     setBusy(true)
     try {
@@ -1169,8 +1277,8 @@ function Profile({ me, meta, onSaved, onLogout, onDeleteAccount }) {
         <Field label="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={80} />
         <Field label="Email (for invoices)" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} maxLength={120} />
         <div className="grid grid-cols-2 gap-3">
-          <Select label="City / district" value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} options={withValue(meta?.districts ?? DISTRICTS, f.city)} />
-          <Select label="State" value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })} options={withValue(meta?.states ?? STATES, f.state)} />
+          <Select label="State" value={f.state} onChange={onStateChange} options={withValue(meta?.states ?? STATES, f.state)} />
+          <Select label="City / district" value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} options={cityOptions} />
         </div>
         <Button loading={busy} disabled={f.name.trim().length < 2} onClick={save}>
           Save

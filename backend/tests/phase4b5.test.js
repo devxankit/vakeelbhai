@@ -19,13 +19,13 @@ const { Category } = await import('../src/modules/categories/category.model.js')
 const { SOW_CATEGORIES } = await import('../src/modules/categories/sowCategories.js')
 const { Offer } = await import('../src/modules/offers/offer.models.js')
 const { Payment } = await import('../src/modules/payments/payment.models.js')
-const DOCS = ['districtBar', 'stateBar', 'enrolment', 'aadhaarFront', 'aadhaarBack']
+const DOCS = ['districtBar', 'stateBar', 'enrolment', 'cop', 'aadhaarFront', 'aadhaarBack']
 const day = 86400000
 
 async function advocate(phone = '9876500001', member = true) {
   const s = await loginUser(t, phone, 'advocate')
   const tok = s.accessToken
-  await t.api().patch('/api/advocate/profile').set(bearer(tok)).send({ name: 'Rohan Malhotra', email: 'r@example.com', address: '1 Court Road', state: 'Madhya Pradesh', district: 'Indore', practice: ['criminal', 'civil'], experienceYears: 10, courts: 'Indore District Court', enrolmentNumber: 'MP/1287/2014' }).expect(200)
+  await t.api().patch('/api/advocate/profile').set(bearer(tok)).send({ name: 'Rohan Malhotra', email: 'r@example.com', address: '1 Court Road', state: 'Madhya Pradesh', district: 'Indore', practice: ['criminal', 'civil'], experienceYears: 10, courts: 'Indore District Court', enrolmentNumber: 'MP/1287/2014', copNumber: 'COP/1287/2020' }).expect(200)
   await t.api().put('/api/advocate/photo').set(bearer(tok)).attach('file', PNG, 'p.png').expect(200)
   for (const k of DOCS) await t.api().put('/api/advocate/documents/' + k).set(bearer(tok)).attach('file', PNG, 'd.png').expect(200)
   await t.api().post('/api/advocate/verification/submit').set(bearer(tok)).expect(200)

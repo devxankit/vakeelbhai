@@ -14,9 +14,10 @@ export default function Login() {
   const nav = useNavigate()
   useTitle('Log in')
   const role = HOME[sp.get('role')] ? sp.get('role') : null
+  const mode = sp.get('mode') === 'signup' ? 'signup' : 'login'
   const next = sp.get('next') ?? ''
   const target = (r) => (next === HOME[r] || next.startsWith(HOME[r] + '/') || next.startsWith(HOME[r] + '?') ? next : HOME[r])
 
   // Both portals check the API session themselves, so a logged-in user who lands here just logs in again.
-  return <PortalLogin key={role ?? 'pick'} role={role} onDone={(r) => nav(target(r), { replace: true })} />
+  return <PortalLogin key={(role ?? 'pick') + '-' + mode} role={role} mode={mode} onDone={(r) => nav(target(r), { replace: true })} />
 }

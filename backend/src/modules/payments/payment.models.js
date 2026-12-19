@@ -13,11 +13,12 @@ const paymentSchema = new mongoose.Schema(
   {
     number: { type: String, required: true, unique: true },
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-    purpose: { type: String, enum: ['service', 'membership', 'challan', 'gst'], required: true },
+    purpose: { type: String, enum: ['service', 'membership', 'challan', 'gst', 'itr'], required: true },
     request: { type: mongoose.Schema.Types.ObjectId, ref: 'ServiceRequest' },
     plan: { type: mongoose.Schema.Types.ObjectId, ref: 'MembershipPlan' },
     challanOrder: { type: mongoose.Schema.Types.ObjectId, ref: 'ChallanOrder' },
     gstFiling: { type: mongoose.Schema.Types.ObjectId, ref: 'GstFiling' },
+    itrFiling: { type: mongoose.Schema.Types.ObjectId, ref: 'ItrFiling' },
     /** The offer applied at checkout (Phase 4b). */
     offer: {
       type: new mongoose.Schema({ id: mongoose.Schema.Types.ObjectId, title: String, code: String, kind: String, cashbackPaise: Number }, { _id: false }),
@@ -27,6 +28,13 @@ const paymentSchema = new mongoose.Schema(
     invoiceNo: { type: String, default: undefined },
     planName: String,
     planMonths: Number,
+    planDurationValue: Number,
+    planDurationUnit: { type: String, enum: ['days', 'months'] },
+    planFeatures: {
+      type: new mongoose.Schema({ listedInExplore: Boolean, receiveClientCases: Boolean }, { _id: false }),
+      default: undefined,
+    },
+    planBenefits: { type: [String], default: undefined },
     amounts: {
       feePaise: { type: Number, required: true },
       discountPaise: { type: Number, default: 0 },
@@ -76,6 +84,22 @@ export const Payment = mongoose.model('Payment', paymentSchema)
 /** Gateway webhook ids already handled (duplicates are ignored). */
 const webhookEventSchema = new mongoose.Schema({ _id: String, provider: String, kind: String, orderId: String }, { timestamps: { createdAt: true, updatedAt: false } })
 export const WebhookEvent = mongoose.model('WebhookEvent', webhookEventSchema)
+
+/** Webhook events received before Payment.orderId was persisted, retained for reconciliation or retry. */
+const pendingWebhookEventSchema = new mongoose.Schema(
+  {
+    _id: String,
+    provider: String,
+    kind: String,
+    orderId: { type: String, index: true },
+    paymentNumber: { type: String, index: true },
+    paymentId: String,
+    reason: String,
+  },
+  { timestamps: { createdAt: true, updatedAt: false } },
+)
+pendingWebhookEventSchema.index({ createdAt: 1 }, { expireAfterSeconds: 86400 * 7 })
+export const PendingWebhookEvent = mongoose.model('PendingWebhookEvent', pendingWebhookEventSchema)
 
 /**
  * Advocate withdrawal (SCOPE-OF-WORK 6.1): the amount leaves the balance when requested;

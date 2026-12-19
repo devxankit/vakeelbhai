@@ -95,6 +95,58 @@ export const DISTRICTS = [
 
 export const STATES = ['Madhya Pradesh', 'Maharashtra', 'Delhi', 'Rajasthan', 'Uttar Pradesh', 'Gujarat', 'West Bengal', 'Karnataka', 'Telangana', 'Tamil Nadu'];
 
+export const STATE_DISTRICTS: Record<string, string[]> = {
+  'Madhya Pradesh': ['Indore', 'Bhopal', 'Ujjain', 'Gwalior', 'Jabalpur', 'Dewas', 'Sagar', 'Ratlam', 'Rewa', 'Satna'],
+  Maharashtra: ['Mumbai', 'Pune', 'Nagpur', 'Nashik', 'Thane', 'Aurangabad', 'Solapur', 'Kolhapur', 'Navi Mumbai'],
+  Delhi: ['Delhi', 'New Delhi', 'Central Delhi', 'North Delhi', 'South Delhi', 'East Delhi', 'West Delhi'],
+  Rajasthan: ['Jaipur', 'Jodhpur', 'Udaipur', 'Kota', 'Ajmer', 'Bikaner', 'Alwar'],
+  'Uttar Pradesh': ['Lucknow', 'Noida', 'Ghaziabad', 'Kanpur', 'Agra', 'Varanasi', 'Prayagraj', 'Meerut'],
+  Gujarat: ['Ahmedabad', 'Surat', 'Vadodara', 'Rajkot', 'Gandhinagar', 'Bhavnagar', 'Jamnagar'],
+  'West Bengal': ['Kolkata', 'Howrah', 'Siliguri', 'Durgapur', 'Asansol', 'Darjeeling'],
+  Karnataka: ['Bengaluru', 'Mysuru', 'Mangaluru', 'Hubballi', 'Belagavi', 'Kalaburagi'],
+  Telangana: ['Hyderabad', 'Warangal', 'Nizamabad', 'Karimnagar', 'Khammam'],
+  'Tamil Nadu': ['Chennai', 'Coimbatore', 'Madurai', 'Tiruchirappalli', 'Salem', 'Tirunelveli'],
+  'Andhra Pradesh': ['Visakhapatnam', 'Vijayawada', 'Guntur', 'Tirupati', 'Kurnool'],
+  Bihar: ['Patna', 'Gaya', 'Bhagalpur', 'Muzaffarpur', 'Purnia'],
+  Chhattisgarh: ['Raipur', 'Bilaspur', 'Durg', 'Bhilai', 'Korba'],
+  Goa: ['North Goa', 'South Goa', 'Panaji', 'Margao'],
+  Haryana: ['Gurugram', 'Faridabad', 'Panipat', 'Ambala', 'Karnal', 'Hisar'],
+  'Himachal Pradesh': ['Shimla', 'Dharamshala', 'Mandi', 'Solan', 'Kullu'],
+  Jharkhand: ['Ranchi', 'Jamshedpur', 'Dhanbad', 'Bokaro', 'Hazaribagh'],
+  Kerala: ['Kochi', 'Thiruvananthapuram', 'Kozhikode', 'Thrissur', 'Kollam'],
+  Odisha: ['Bhubaneswar', 'Cuttack', 'Rourkela', 'Puri', 'Sambalpur'],
+  Punjab: ['Chandigarh', 'Ludhiana', 'Amritsar', 'Jalandhar', 'Patiala', 'Mohali'],
+  Uttarakhand: ['Dehradun', 'Haridwar', 'Nainital', 'Rishikesh', 'Haldwani'],
+  Assam: ['Guwahati', 'Dibrugarh', 'Silchar', 'Jorhat', 'Tezpur'],
+  Chandigarh: ['Chandigarh'],
+};
+
+const ALL_MAPPED_DISTRICTS = new Set(Object.values(STATE_DISTRICTS).flat());
+const unique = (list: string[]) => Array.from(new Set(list.filter(Boolean)));
+
+/** All known districts (admin settings + per-state defaults), deduplicated. */
+export const allDistricts = (metaDistricts?: string[]) =>
+  unique([...(metaDistricts?.length ? metaDistricts : DISTRICTS), ...Object.values(STATE_DISTRICTS).flat()]);
+
+/** Districts/cities belonging to the selected state. */
+export function districtsForState(state: string, metaDistricts?: string[], currentValue?: string): string[] {
+  const mapped = STATE_DISTRICTS[state];
+  const base = metaDistricts?.length ? metaDistricts : DISTRICTS;
+  if (!mapped) return currentValue ? withValue(base, currentValue) : base;
+  const fromMeta = base.filter(d => mapped.includes(d));
+  const list = unique([...fromMeta, ...mapped]);
+  if (currentValue && !list.includes(currentValue) && !ALL_MAPPED_DISTRICTS.has(currentValue)) {
+    return [currentValue, ...list];
+  }
+  return list;
+}
+
+/** Ensures the selected district belongs to `state` (falling back to its first district). */
+export function resolveDistrictForState(state: string, currentDistrict: string, metaDistricts?: string[]): string {
+  const list = districtsForState(state, metaDistricts, currentDistrict);
+  return list.includes(currentDistrict) ? currentDistrict : list[0] ?? '';
+}
+
 /** Vehicle types the client picks before entering the number plate. */
 export const VEHICLE_TYPES = [
   { key: 'bike', label: 'Bike / scooter' },
@@ -121,6 +173,7 @@ export const DOC_STEPS = [
   { key: 'districtBar', title: 'District Bar Association card', hint: 'Photograph your District Bar Association membership card. Both sides if it has text on the back.' },
   { key: 'stateBar', title: 'State Bar Council certificate', hint: 'Photograph the certificate issued by your State Bar Council. Our team checks it against your enrolment number.' },
   { key: 'enrolment', title: 'Enrolment certificate', hint: 'Photograph your enrolment certificate or a clear copy of it.' },
+  { key: 'cop', title: 'Certificate of Practice (COP)', hint: 'Photograph your Certificate of Practice (COP) or a clear copy of it.' },
   { key: 'aadhaarFront', title: 'Aadhaar (front)', hint: 'Photograph the front of your Aadhaar card. Only our verification team can see it.' },
   { key: 'aadhaarBack', title: 'Aadhaar (back)', hint: 'Photograph the back of your Aadhaar card, with the address readable.' },
 ] as const;

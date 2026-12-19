@@ -69,7 +69,7 @@ const bannerSchema = new mongoose.Schema(
     tag: { type: String, trim: true, maxlength: 20, default: '' },
     image: { type: new mongoose.Schema({ path: String, mime: String, size: Number, sha256: String, uploadedAt: Date }, { _id: false }), default: null },
     /** Where a tap goes: offers · challan · categories · category (value = key) · none */
-    link: { kind: { type: String, enum: ['offers', 'challan', 'categories', 'category', 'gst', 'none'], default: 'none' }, value: { type: String, default: '' } },
+    link: { kind: { type: String, enum: ['offers', 'challan', 'categories', 'category', 'gst', 'itr', 'none'], default: 'none' }, value: { type: String, default: '' } },
     audience: { type: String, enum: ['client', 'advocate', 'all'], default: 'client' },
     startAt: { type: Date, default: null },
     endAt: { type: Date, default: null },

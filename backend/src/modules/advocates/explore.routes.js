@@ -20,7 +20,7 @@ async function listedIds() {
   const now = new Date()
   const [profiles, members] = await Promise.all([
     AdvocateProfile.find({ 'verification.status': 'approved' }).select('user practice photo').lean(),
-    Membership.find({ revokedAt: null, startAt: { $lte: now }, endAt: { $gt: now } }).distinct('user'),
+    Membership.find({ revokedAt: null, startAt: { $lte: now }, endAt: { $gt: now }, 'features.listedInExplore': { $ne: false } }).distinct('user'),
   ])
   const active = new Set(members.map(String))
   return profiles.filter((p) => active.has(String(p.user)))

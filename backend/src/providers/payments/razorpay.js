@@ -57,7 +57,7 @@ export const razorpay = {
   parseWebhook(json, headers) {
     const p = json?.payload?.payment?.entity
     const kind = json?.event === 'payment.captured' || json?.event === 'order.paid' ? 'paid' : json?.event === 'payment.failed' ? 'failed' : 'ignore'
-    return { eventId: headers['x-razorpay-event-id'] || json?.event + ':' + p?.id, kind, orderId: p?.order_id, paymentId: p?.id, reason: p?.error_description }
+    return { eventId: headers['x-razorpay-event-id'] || json?.event + ':' + p?.id, kind, orderId: p?.order_id, paymentId: p?.id, paymentNumber: p?.notes?.payment || undefined, reason: p?.error_description }
   },
 
   async refund({ paymentId, amountPaise, notes }) {

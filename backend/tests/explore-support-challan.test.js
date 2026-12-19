@@ -20,13 +20,13 @@ const { SOW_CATEGORIES } = await import('../src/modules/categories/sowCategories
 const { ChallanLock } = await import('../src/modules/challans/challan.models.js')
 const { Payment } = await import('../src/modules/payments/payment.models.js')
 
-const DOCS = ['districtBar', 'stateBar', 'enrolment', 'aadhaarFront', 'aadhaarBack']
+const DOCS = ['districtBar', 'stateBar', 'enrolment', 'cop', 'aadhaarFront', 'aadhaarBack']
 
 /** An advocate taken as far as `stage`: 'draft' | 'approved' | 'member'. */
 async function advocate(phone, name, practice, stage = 'member') {
   const s = await loginUser(t, phone, 'advocate')
   const tok = s.accessToken
-  await t.api().patch('/api/advocate/profile').set(bearer(tok)).send({ name, email: phone + '@example.com', address: '1 Court Road', state: 'Madhya Pradesh', district: 'Indore', practice, experienceYears: 10, courts: 'Indore District Court', enrolmentNumber: 'MP/1287/2014' }).expect(200)
+  await t.api().patch('/api/advocate/profile').set(bearer(tok)).send({ name, email: phone + '@example.com', address: '1 Court Road', state: 'Madhya Pradesh', district: 'Indore', practice, experienceYears: 10, courts: 'Indore District Court', enrolmentNumber: 'MP/1287/2014', copNumber: 'COP/1287/2020' }).expect(200)
   await t.api().put('/api/advocate/photo').set(bearer(tok)).attach('file', PNG, 'p.png').expect(200)
   if (stage === 'draft') return { tok, id: s.user.id }
   for (const k of DOCS) await t.api().put('/api/advocate/documents/' + k).set(bearer(tok)).attach('file', PNG, 'd.png').expect(200)
@@ -225,5 +225,40 @@ describe('e-Challan', () => {
     assert.equal(bad.body.error.code, 'CHALLAN_CHANGED')
     // Cancelled orders are not in the client's history.
     assert.equal((await t.api().get('/api/client/challans/orders').set(bearer(c.tok)).expect(200)).body.data.length, 0)
+  })
+
+  test('advocates can also add vehicles, check challans, pay and view orders (isolated from clients)', async () => {
+    await setFee(49)
+    const a = await advocate('9876500301', 'Rohan Malhotra', ['criminal'], 'draft')
+    const c = await client('9876500302')
+
+    const v = (await t.api().post('/api/advocate/vehicles').set(bearer(a.tok)).send({ plate: 'MP 09 CD 5678' }).expect(201)).body.data
+    assert.equal(v.plate, 'MP09CD5678')
+    assert.equal(v.type, 'other')
+
+    // Client token cannot use advocate challan routes and cannot read advocate's vehicle.
+    await t.api().get('/api/advocate/vehicles').set(bearer(c.tok)).expect(403)
+    await t.api().get('/api/client/vehicles/' + v.id + '/challans').set(bearer(c.tok)).expect(404)
+
+    const list = (await t.api().get('/api/advocate/vehicles/' + v.id + '/challans').set(bearer(a.tok)).expect(200)).body.data.challans
+    assert.ok(list.length >= 1)
+
+    const co = (await t.api().post('/api/advocate/challans/checkout').set(bearer(a.tok)).send({ vehicleId: v.id, challans: [list[0].id] }).expect(201)).body.data
+    const g = (await t.api().post('/api/payments/' + co.payment.id + '/sandbox-pay').set(bearer(a.tok)).expect(200)).body.data
+    await t.api().post('/api/payments/' + co.payment.id + '/verify').set(bearer(a.tok)).send(g).expect(200)
+
+    const orders = (await t.api().get('/api/advocate/challans/orders').set(bearer(a.tok)).expect(200)).body.data
+    assert.equal(orders.length, 1)
+    assert.equal(orders[0].id, co.order.id)
+    assert.equal(orders[0].status, 'processing')
+
+    const queue = (await t.api().get('/api/admin/challans').set(bearer(admin)).expect(200)).body.data
+    assert.equal(queue[0].id, co.order.id)
+    assert.equal(queue[0].client, 'Adv. Rohan Malhotra')
+
+    await t.api().post('/api/admin/challans/' + co.order.id + '/complete').set(bearer(admin)).send({ departmentRef: 'MPTD-ADV-9911' }).expect(200)
+    const done = (await t.api().get('/api/advocate/challans/orders/' + co.order.id).set(bearer(a.tok)).expect(200)).body.data
+    assert.equal(done.status, 'completed')
+    assert.equal(done.departmentRef, 'MPTD-ADV-9911')
   })
 })

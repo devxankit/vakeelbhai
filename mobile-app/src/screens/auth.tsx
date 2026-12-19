@@ -137,7 +137,7 @@ export function Language({ navigation, route }: P) {
           onPress={() => {
             chooseLang(pick);
             if (changing) navigation.goBack();
-            else navigation.replace('Intro');
+            else navigation.navigate('Intro');
           }}
         />
       </BottomBar>
@@ -162,12 +162,27 @@ export function Intro({ navigation }: P) {
   const slide = SLIDES[i];
   const done = () => {
     seeIntro();
-    navigation.replace('Role');
+    navigation.navigate('Role');
   };
   return (
     <View style={{ flex: 1, backgroundColor: colors.ink }}>
       <View style={{ width, height: height * 0.48, paddingTop: insets.top + 24, alignItems: 'center', justifyContent: 'center' }}>
         <GlowArt keys={slide.art} width={Math.min(width - 40, 340)} height={height * 0.48 - insets.top - 40} />
+      </View>
+      <View style={{ position: 'absolute', top: insets.top + 8, left: 16 }}>
+        <Tap
+          onPress={() => {
+            if (i > 0) setI(i - 1);
+            else if (navigation.canGoBack()) navigation.goBack();
+            else navigation.replace('Language');
+          }}
+          accessibilityLabel={tr('Back')}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: 'rgba(14,14,14,0.6)' }}>
+          <ArrowLeft size={15} color={colors.white} />
+          <T w="semibold" size={13} color={colors.white}>
+            Back
+          </T>
+        </Tap>
       </View>
       <View style={{ position: 'absolute', top: insets.top + 8, right: 16 }}>
         <Tap onPress={done} style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: 'rgba(14,14,14,0.6)' }}>
@@ -197,12 +212,47 @@ export function Intro({ navigation }: P) {
   );
 }
 
+/* ---------- Auth Mode Switch ---------- */
+
+type AuthMode = 'login' | 'signup';
+
+function AuthModeSwitch({ mode, onChange }: { mode: AuthMode; onChange: (m: AuthMode) => void }) {
+  return (
+    <View style={{ flexDirection: 'row', backgroundColor: colors.surface2, borderRadius: 12, padding: 4 }}>
+      {(['login', 'signup'] as const).map(k => {
+        const active = mode === k;
+        return (
+          <Tap
+            key={k}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: active }}
+            onPress={() => onChange(k)}
+            style={{
+              flex: 1,
+              height: 38,
+              borderRadius: 9,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: active ? colors.ink : 'transparent',
+            }}>
+            <T w="bold" size={13.5} color={active ? colors.white : colors.muted}>
+              {k === 'login' ? 'Log in' : 'Sign up'}
+            </T>
+          </Tap>
+        );
+      })}
+    </View>
+  );
+}
+
 /* ---------- Role ---------- */
 
-export function RoleSelect({ navigation }: P) {
+export function RoleSelect({ navigation, route }: P) {
   const { prefs, chooseRole } = useApp();
   useLang();
   const [role, setRole] = useState<Role>(prefs.role ?? 'client');
+  const [mode, setMode] = useState<AuthMode>(route?.params?.mode === 'signup' ? 'signup' : 'login');
+  const isSignup = mode === 'signup';
   const card = (r: Role, img: any, title: string, sub: string) => {
     const on = role === r;
     return (
@@ -237,9 +287,12 @@ export function RoleSelect({ navigation }: P) {
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <InkHeader style={{ paddingBottom: 20 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 40 }}>
-          <ServerSwitch>
-            <Wordmark height={30} />
-          </ServerSwitch>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            {navigation.canGoBack() ? <IconBtn icon={ArrowLeft} label="Back" color={colors.white} onPress={() => navigation.goBack()} /> : null}
+            <ServerSwitch>
+              <Wordmark height={30} />
+            </ServerSwitch>
+          </View>
           <Tap
             onPress={() => navigation.navigate('Language', { change: true })}
             style={{ height: 34, borderRadius: 999, borderWidth: 1, borderColor: colors.inkBorder, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -250,16 +303,17 @@ export function RoleSelect({ navigation }: P) {
           </Tap>
         </View>
         <T w="serif" size={24} color={colors.white} style={{ marginTop: 12 }}>
-          Who are you?
+          {isSignup ? 'Sign up' : 'Log in'}
         </T>
         <T size={14} color={colors.onInkMuted} style={{ marginTop: 6 }}>
-          Choose how you want to use Vakeelbhai
+          {isSignup ? 'Choose how you want to create your account' : 'Choose your account to log in'}
         </T>
       </InkHeader>
-      <Body gap={14} style={{ paddingTop: 24, paddingHorizontal: 20 }}>
+      <Body gap={14} style={{ paddingTop: 20, paddingHorizontal: 20 }}>
+        <AuthModeSwitch mode={mode} onChange={setMode} />
         {card('client', IMG.ananya, 'I am a Client', 'Get help from a verified advocate, pay e-Challans and file GST')}
         {card('advocate', IMG.rohan, 'I am an Advocate', 'Get verified, receive client cases in your district and earn')}
-        <View style={{ gap: 8, marginTop: 10, paddingHorizontal: 4 }}>
+        <View style={{ gap: 8, marginTop: 6, paddingHorizontal: 4 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <ShieldCheck size={16} color={colors.green} />
             <T size={12.5} w="medium" color="#5F5B53">
@@ -276,11 +330,11 @@ export function RoleSelect({ navigation }: P) {
       </Body>
       <BottomBar>
         <Button
-          title={role === 'client' ? 'Continue as Client' : 'Continue as Advocate'}
+          title={isSignup ? (role === 'client' ? 'Sign up as Client' : 'Sign up as Advocate') : role === 'client' ? 'Log in as Client' : 'Log in as Advocate'}
           icon={ArrowRight}
           onPress={() => {
             chooseRole(role);
-            navigation.navigate('Login');
+            navigation.navigate('Login', { mode });
           }}
         />
       </BottomBar>
@@ -292,18 +346,25 @@ export function RoleSelect({ navigation }: P) {
 
 const validPhone = (p: string) => /^[6-9]\d{9}$/.test(p.replace(/\D/g, ''));
 
-export function Login({ navigation }: P) {
+export function Login({ navigation, route }: P) {
   const { prefs } = useApp();
+  const [mode, setMode] = useState<AuthMode>(route?.params?.mode === 'signup' ? 'signup' : 'login');
+  useEffect(() => {
+    if (route?.params?.mode === 'signup' || route?.params?.mode === 'login') {
+      setMode(route.params.mode);
+    }
+  }, [route?.params?.mode]);
   const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState(false);
   const ok = validPhone(phone);
   const isClient = prefs.role !== 'advocate';
+  const isSignup = mode === 'signup';
   const send = async () => {
     const p = phone.replace(/\D/g, '');
     setBusy(true);
     try {
       await sendOtp(p, prefs.role ?? 'client');
-      navigation.navigate('Otp', { phone: p });
+      navigation.navigate('Otp', { phone: p, mode });
     } catch (e) {
       toast.error(tr('Could not send the code'), errText(e));
     } finally {
@@ -314,7 +375,7 @@ export function Login({ navigation }: P) {
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <InkHeader style={{ paddingLeft: 8, paddingBottom: 20 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <IconBtn icon={ArrowLeft} label="Back to role selection" color={colors.white} onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.replace('Role'))} />
+          <IconBtn icon={ArrowLeft} label="Back to role selection" color={colors.white} onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.replace('Role', { mode }))} />
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderColor: colors.inkBorder, borderRadius: 999, paddingVertical: 5, paddingLeft: 5, paddingRight: 12 }}>
             <Image source={isClient ? IMG.ananya : IMG.rohan} style={{ width: 22, height: 22, borderRadius: 11 }} />
             <T w="semibold" size={12} color={colors.gold}>
@@ -324,16 +385,19 @@ export function Login({ navigation }: P) {
         </View>
         <View style={{ paddingLeft: 12 }}>
           <ServerSwitch>
-          <T w="serif" size={24} color={colors.white} style={{ marginTop: 8 }}>
-            Log in
-          </T>
+            <T w="serif" size={24} color={colors.white} style={{ marginTop: 8 }}>
+              {isSignup ? 'Sign up' : 'Log in'}
+            </T>
           </ServerSwitch>
           <T size={14} color={colors.onInkMuted} lh={21} style={{ marginTop: 6 }}>
-            Use your mobile number. New here? The same step creates your account.
+            {isSignup
+              ? 'Enter your mobile number to create your account. Already have one? Switch to Log in.'
+              : 'Use your mobile number. New here? Switch to Sign up — OTP works for both.'}
           </T>
         </View>
       </InkHeader>
-      <Body style={{ paddingTop: 24, paddingHorizontal: 20 }}>
+      <Body gap={16} style={{ paddingTop: 20, paddingHorizontal: 20 }}>
+        <AuthModeSwitch mode={mode} onChange={setMode} />
         <Field
           label="Mobile number"
           prefix="+91"
@@ -348,7 +412,7 @@ export function Login({ navigation }: P) {
         />
       </Body>
       <BottomBar>
-        <Button title="Get OTP" disabled={!ok} loading={busy} onPress={send} />
+        <Button title={isSignup ? 'Sign up with OTP' : 'Get OTP'} disabled={!ok} loading={busy} onPress={send} />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center' }}>
           <T size={12} color={colors.muted}>
             By continuing you agree to our{' '}
@@ -378,6 +442,7 @@ export function Otp({ navigation, route }: P) {
   const { prefs, login } = useApp();
   useLang();
   const phone: string = route.params?.phone ?? '';
+  const mode: AuthMode = route?.params?.mode === 'signup' ? 'signup' : 'login';
   const [code, setCode] = useState('');
   const [left, setLeft] = useState(30);
   const [busy, setBusy] = useState(false);
@@ -421,13 +486,13 @@ export function Otp({ navigation, route }: P) {
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <InkHeader style={{ paddingLeft: 8, paddingBottom: 20 }}>
-        <IconBtn icon={ArrowLeft} label="Back" color={colors.white} onPress={() => navigation.goBack()} />
+        <IconBtn icon={ArrowLeft} label="Back" color={colors.white} onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.replace('Login', { mode }))} />
         <View style={{ paddingLeft: 12 }}>
           <T w="serif" size={24} color={colors.white} style={{ marginTop: 8 }}>
             Enter the code
           </T>
           <T size={14} color={colors.onInkMuted} style={{ marginTop: 6 }}>
-            {tr('Logging in as {role}', { role: tr(prefs.role === 'advocate' ? 'Advocate' : 'Client') })}
+            {tr(mode === 'signup' ? 'Signing up as {role}' : 'Logging in as {role}', { role: tr(prefs.role === 'advocate' ? 'Advocate' : 'Client') })}
           </T>
         </View>
       </InkHeader>

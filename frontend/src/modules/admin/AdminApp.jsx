@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
-import { BadgeCheck, BarChart3, Car, Contact, FileText, Headset, Receipt, Tag, Inbox, IndianRupee, Landmark, CreditCard, FolderTree, History, LayoutDashboard, LogOut, Menu, Settings as SettingsIcon, UserCog, Users, X } from 'lucide-react'
+import { BadgeCheck, BarChart3, Briefcase, Car, ClipboardList, Contact, FileCheck2, FileText, Headset, Receipt, Tag, Inbox, IndianRupee, Landmark, CreditCard, FolderTree, History, LayoutDashboard, LogOut, Menu, Settings as SettingsIcon, UserCog, Users, X } from 'lucide-react'
 import { Button, Field, Note, PasswordField, PageLoader, Wordmark, cx } from '@/components/ui'
 import { IMG } from '@/lib/catalog'
 import { useTitle } from '@/lib/format'
@@ -11,9 +11,12 @@ import { AdminCtx, useAdmin } from './context'
 import { Account, AuditLogPage, Categories, Dashboard, SettingsPage, Team } from './pages'
 import { AdvocateDetail, Advocates, Clients, Plans } from './people'
 import { RequestDetail, Requests } from './requests'
+import { CaseFiles } from './caseFiles'
 import { Payments, Withdrawals } from './money'
 import { ChallanDetail, Challans, HelpDesk, HelpDeskTicket } from './service'
 import { ContentPage, GstFilingDetail, GstFilings, OffersPage, Reports } from './growth'
+import { ItrFilingDetail, ItrFilings } from './itr'
+import { DocumentRequirements } from './documents'
 
 /**
  * Admin panel at /admin. Unlike the portals (still on the demo store), every screen here
@@ -23,6 +26,7 @@ import { ContentPage, GstFilingDetail, GstFilings, OffersPage, Reports } from '.
 const NAV = [
   { to: '/admin', end: true, label: 'Dashboard', icon: LayoutDashboard },
   { to: '/admin/requests', label: 'Request queue', icon: Inbox },
+  { to: '/admin/case-files', label: 'Case files', icon: Briefcase },
   { to: '/admin/advocates', label: 'Advocates', icon: BadgeCheck },
   { to: '/admin/clients', label: 'Clients', icon: Contact },
   { to: '/admin/payments', label: 'Payments', icon: IndianRupee },
@@ -30,6 +34,8 @@ const NAV = [
   { to: '/admin/challans', label: 'e-Challan', icon: Car },
   { to: '/admin/support', label: 'Help desk', icon: Headset },
   { to: '/admin/gst-filings', label: 'GST filing', icon: Receipt },
+  { to: '/admin/itr-filings', label: 'ITR filing', icon: FileCheck2 },
+  { to: '/admin/documents', label: 'Document checklist', icon: ClipboardList },
   { to: '/admin/offers', label: 'Offers & banners', icon: Tag },
   { to: '/admin/reports', label: 'Reports', icon: BarChart3 },
   { to: '/admin/content', label: 'Content', icon: FileText },
@@ -95,6 +101,8 @@ export default function AdminApp() {
           <Route index element={<Dashboard />} />
           <Route path="requests" element={<Requests />} />
           <Route path="requests/:id" element={<RequestDetail />} />
+          <Route path="case-files" element={<CaseFiles />} />
+          <Route path="case-files/:id" element={<RequestDetail backTo="/admin/case-files" backLabel="Case files" />} />
           <Route path="advocates" element={<Advocates />} />
           <Route path="advocates/:id" element={<AdvocateDetail />} />
           <Route path="clients" element={<Clients />} />
@@ -107,6 +115,9 @@ export default function AdminApp() {
           <Route path="support/:id" element={<HelpDeskTicket />} />
           <Route path="gst-filings" element={<GstFilings />} />
           <Route path="gst-filings/:id" element={<GstFilingDetail />} />
+          <Route path="itr-filings" element={<ItrFilings />} />
+          <Route path="itr-filings/:id" element={<ItrFilingDetail />} />
+          <Route path="documents" element={<DocumentRequirements />} />
           <Route path="offers" element={<OffersPage />} />
           <Route path="reports" element={<Reports />} />
           <Route path="content" element={<ContentPage />} />

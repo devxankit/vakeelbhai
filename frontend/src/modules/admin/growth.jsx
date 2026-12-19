@@ -303,7 +303,7 @@ function BannerForm({ open, initial, categories, onClose, onSaved }) {
             const kind = e.target.value
             setF({ ...f, link: { kind, value: kind === 'category' ? f.link.value || categories[0]?.key || '' : '' } })
           }}
-          options={[{ value: 'offers', label: 'Offers' }, { value: 'categories', label: 'Legal services' }, { value: 'category', label: 'One service' }, { value: 'challan', label: 'e-Challan' }, { value: 'gst', label: 'GST filing' }, { value: 'none', label: 'Nothing' }]}
+          options={[{ value: 'offers', label: 'Offers' }, { value: 'categories', label: 'Legal services' }, { value: 'category', label: 'One service' }, { value: 'challan', label: 'e-Challan' }, { value: 'gst', label: 'GST filing' }, { value: 'itr', label: 'ITR filing' }, { value: 'none', label: 'Nothing' }]}
         />
         {f.link.kind === 'category' ? (
           categories.length ? (
@@ -408,7 +408,18 @@ function Banners() {
 
 /* ================================================================== GST filing */
 
-const GST_STATUS = { requested: ['Requested', 'orange'], in_review: ['In review', 'blue'], documents_needed: ['Documents needed', 'orange'], filed: ['Filed', 'green'], closed: ['Closed', 'neutral'] }
+const GST_STATUS = {
+  draft: ['Draft', 'neutral'],
+  requested: ['Requested', 'orange'],
+  in_review: ['In review', 'blue'],
+  documents_needed: ['Documents needed', 'orange'],
+  filed: ['Filed', 'green'],
+  closed: ['Closed', 'neutral'],
+  doc_replaced: ['Document replaced', 'blue'],
+  doc_removed: ['Document removed', 'orange'],
+  override: ['Admin override', 'orange'],
+}
+const GST_EDIT_STATUS = ['requested', 'in_review', 'documents_needed', 'filed', 'closed']
 
 export function GstFilings() {
   const nav = useNavigate()
@@ -436,12 +447,12 @@ export function GstFilings() {
         right={
           <label className="flex items-center gap-2 h-11 px-3 rounded-xl border border-line-strong bg-white w-full sm:w-64 focus-within:border-ink">
             <Search className="size-4 text-muted" />
-            <input value={search} maxLength={30} onChange={(e) => setSearch(e.target.value)} placeholder="Request no. or GSTIN" className="flex-1 bg-transparent outline-none text-[14px]" aria-label="Search GST filings" />
+            <input value={search} maxLength={40} onChange={(e) => setSearch(e.target.value)} placeholder="Request no., client, business or GSTIN" className="flex-1 bg-transparent outline-none text-[14px]" aria-label="Search GST filings" />
           </label>
         }
       />
       <div className="flex flex-wrap gap-2">
-        {[['open', 'Open'], ['requested', 'New'], ['in_review', 'In review'], ['documents_needed', 'Documents needed'], ['filed', 'Filed'], ['closed', 'Closed'], ['all', 'All']].map(([k, l]) => (
+        {[['open', 'Open'], ['requested', 'New'], ['in_review', 'In review'], ['documents_needed', 'Documents needed'], ['filed', 'Filed'], ['closed', 'Closed'], ['draft', 'Drafts'], ['all', 'All']].map(([k, l]) => (
           <Chip key={k} active={status === k} onClick={() => (setStatus(k), setPage(1))}>{l}</Chip>
         ))}
       </div>
@@ -460,7 +471,7 @@ export function GstFilings() {
               g.returnType,
               g.gstin || g.businessName || '—',
               g.period || '—',
-              g.fee ? inr(g.fee.total) + (g.paid ? ' · paid' : g.refunded ? ' · refunded' : ' · unpaid') : 'Not set',
+              g.feeWaived ? 'Waived (₹0)' : g.fee ? inr(g.fee.total) + (g.paid ? ' · paid' : g.refunded ? ' · refunded' : ' · unpaid') : 'Not set',
               <Pill key="s" tone={GST_STATUS[g.status]?.[1] ?? 'neutral'}>{GST_STATUS[g.status]?.[0] ?? g.status}</Pill>,
             ],
           }))}
@@ -485,16 +496,16 @@ export function GstFilingDetail() {
   const toast = useToast()
   const { isSuper } = useAdmin()
   const { data: g, error, loading, reload } = useAdminData('/admin/gst-filings/' + id)
-  const [f, setF] = useState({ status: 'in_review', fee: '', filedRef: '', note: '' })
+  const [f, setF] = useState({ status: 'in_review', fee: '', filedRef: '', note: '', overrideMissingDocs: false, overrideReason: '' })
   const [busy, setBusy] = useState(false)
   const [refunding, setRefunding] = useState(false)
   const [previewDoc, setPreviewDoc] = useState(null)
   const syncedId = useRef('')
   useLive('admin', { 'gst:update': (p) => p.number === id && reload(), reconnect: reload })
   useEffect(() => {
-    if (g && syncedId.current !== g.id) {
-      syncedId.current = g.id
-      setF({ status: g.status === 'requested' ? 'in_review' : g.status, fee: g.fee ? String(g.fee.fee) : '', filedRef: g.filedRef ?? '', note: '' })
+    if (g && syncedId.current !== g.id + ':' + g.status + ':' + (g.fee?.fee ?? '')) {
+      syncedId.current = g.id + ':' + g.status + ':' + (g.fee?.fee ?? '')
+      setF({ status: g.status === 'requested' ? 'in_review' : g.status === 'draft' ? 'closed' : g.status, fee: g.fee ? String(g.fee.fee) : '', filedRef: g.filedRef ?? '', note: '', overrideMissingDocs: false, overrideReason: '' })
     }
   }, [g])
   if (error) return <LoadError error={error} onRetry={reload} />
@@ -502,7 +513,13 @@ export function GstFilingDetail() {
   const save = async () => {
     setBusy(true)
     try {
-      const body = { status: f.status, ...(f.note.trim() ? { note: f.note.trim() } : {}), ...(f.filedRef.trim() && f.status === 'filed' ? { filedRef: f.filedRef.trim() } : {}), ...(!g.paid && f.fee !== '' && Number(f.fee) !== g.fee?.fee ? { fee: Number(f.fee) } : {}) }
+      const body = {
+        status: f.status,
+        ...(f.note.trim() ? { note: f.note.trim() } : {}),
+        ...(f.filedRef.trim() && f.status === 'filed' ? { filedRef: f.filedRef.trim() } : {}),
+        ...(!g.paid && f.fee !== '' && Number(f.fee) !== g.fee?.fee ? { fee: Number(f.fee) } : {}),
+        ...(f.overrideMissingDocs ? { overrideMissingDocs: true, overrideReason: f.overrideReason.trim() } : {}),
+      }
       await adminApi('/admin/gst-filings/' + id + '/update', { method: 'POST', body })
       syncedId.current = ''
       toast('Updated. The client is notified.', 'green')
@@ -523,21 +540,58 @@ export function GstFilingDetail() {
             {g.gstin ? <BillRow label="GSTIN" value={g.gstin} /> : null}
             {g.businessName ? <BillRow label="Business" value={g.businessName} /> : null}
             {g.period ? <BillRow label="Period" value={g.period} /> : null}
+            {g.contactPhone ? <BillRow label="Contact mobile" value={'+91 ' + g.contactPhone} /> : null}
+            {g.contactEmail ? <BillRow label="Contact email" value={g.contactEmail} /> : null}
             {g.note ? <p className="text-[14px] text-text-2 whitespace-pre-wrap mt-2">{g.note}</p> : null}
           </Card>
           <Card className="p-5 flex flex-col gap-3">
             <p className="font-bold">Documents ({g.docs.length})</p>
-            {g.docs.length ? (
-              <div className="flex flex-wrap gap-3">
-                {g.docs.map((d) => (
-                  <button key={d.id} type="button" onClick={() => setPreviewDoc(d)} className="rounded-lg overflow-hidden border border-line hover:border-ink focus:outline-none">
-                    <SecureImage load={adminFileUrl} path={'/admin/gst-filings/' + g.id + '/documents/' + d.id} alt={d.name || 'Document'} className="size-28 object-cover" />
-                  </button>
-                ))}
+            {(g.docChecklist ?? []).length ? (
+              <div className="flex flex-col gap-2.5">
+                {g.docChecklist.map((c) => {
+                  const files = g.docs.filter((d) => d.requirementKey === c.key)
+                  return (
+                    <div key={c.key} className="rounded-xl border border-line p-3 flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="font-semibold text-[14px]">{c.name}</p>
+                          {c.description ? <p className="text-[12px] text-muted">{c.description}</p> : null}
+                        </div>
+                        <div className="flex gap-1.5 shrink-0">
+                          <Pill tone={c.required ? 'orange' : 'neutral'}>{c.required ? 'Required' : 'Optional'}</Pill>
+                          <Pill tone={files.length ? 'green' : 'neutral'}>{files.length ? files.length + ' uploaded' : 'Missing'}</Pill>
+                        </div>
+                      </div>
+                      {files.length ? (
+                        <div className="flex flex-wrap gap-2">
+                          {files.map((d) => (
+                            <button key={d.id} type="button" onClick={() => setPreviewDoc(d)} className="rounded-lg overflow-hidden border border-line hover:border-ink focus:outline-none">
+                              <SecureImage load={adminFileUrl} path={'/admin/gst-filings/' + g.id + '/documents/' + d.id} alt={d.name || c.name} className="size-24 object-cover" />
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  )
+                })}
               </div>
-            ) : (
-              <p className="text-[13px] text-muted">No documents yet. Ask for them by setting "Documents needed".</p>
-            )}
+            ) : null}
+            {(() => {
+              const checklistKeys = new Set((g.docChecklist ?? []).map((c) => c.key))
+              const restDocs = g.docs.filter((d) => !d.requirementKey || !checklistKeys.has(d.requirementKey))
+              if (restDocs.length) {
+                return (
+                  <div className="flex flex-wrap gap-3">
+                    {restDocs.map((d) => (
+                      <button key={d.id} type="button" onClick={() => setPreviewDoc(d)} className="rounded-lg overflow-hidden border border-line hover:border-ink focus:outline-none">
+                        <SecureImage load={adminFileUrl} path={'/admin/gst-filings/' + g.id + '/documents/' + d.id} alt={d.name || 'Document'} className="size-28 object-cover" />
+                      </button>
+                    ))}
+                  </div>
+                )
+              }
+              return !(g.docChecklist ?? []).length ? <p className="text-[13px] text-muted">No documents yet. Ask for them by setting "Documents needed".</p> : null
+            })()}
             <Modal open={!!previewDoc} wide onClose={() => setPreviewDoc(null)} title={previewDoc?.name || 'GST document'}>
               {previewDoc ? <SecureImage load={adminFileUrl} path={'/admin/gst-filings/' + g.id + '/documents/' + previewDoc.id} alt={previewDoc.name || 'Document'} className="max-h-[75vh] w-auto mx-auto rounded-lg object-contain" /> : null}
             </Modal>
@@ -555,15 +609,43 @@ export function GstFilingDetail() {
           <Card className="p-4 flex flex-col gap-3">
             <p className="text-[12px] font-semibold text-muted">Status</p>
             <Pill tone={GST_STATUS[g.status]?.[1] ?? 'neutral'}>{GST_STATUS[g.status]?.[0] ?? g.status}</Pill>
-            {g.fee ? <BillRow label={'Fee + GST ' + g.fee.gstPercent + '%'} value={inr(g.fee.total) + (g.paid ? ' · paid' : g.refunded ? ' · refunded' : ' · unpaid')} /> : null}
+            {g.feeWaived ? <BillRow label="Fee" value="Waived (₹0)" /> : g.fee ? <BillRow label={'Fee + GST ' + g.fee.gstPercent + '%'} value={inr(g.fee.total) + (g.paid ? ' · paid' : g.refunded ? ' · refunded' : ' · unpaid')} /> : <BillRow label="Fee" value="Not quoted yet" />}
             {g.filedRef ? <BillRow label="ARN" value={g.filedRef} /> : null}
           </Card>
           {g.status !== 'closed' ? (
             <Card className="p-4 flex flex-col gap-3">
               <p className="font-bold">Update</p>
-              <Select label="Status" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })} options={Object.entries(GST_STATUS).map(([k, v]) => ({ value: k, label: v[0] }))} />
-              {!g.paid ? <Field label="Service fee (₹, before GST)" type="number" min={0} value={f.fee} onChange={(e) => setF({ ...f, fee: e.target.value })} hint="The client pays fee + GST in the app" /> : null}
+              {(g.status === 'draft' || (g.missingRequiredDocs?.length ?? 0) > 0) ? (
+                <Note tone={g.docOverride ? 'neutral' : 'orange'}>
+                  {g.docOverride
+                    ? 'Document override active (' + g.docOverride.reason + '). Missing: ' + (g.missingRequiredDocs?.map((d) => d.name).join(', ') || 'draft')
+                    : g.status === 'draft'
+                      ? 'Draft request — waiting for client submission. Close abandoned drafts or use super-admin override.'
+                      : 'Missing required documents: ' + g.missingRequiredDocs.map((d) => d.name).join(', ')}
+                </Note>
+              ) : null}
+              <Select label="Status" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })} options={GST_EDIT_STATUS.map((k) => ({ value: k, label: GST_STATUS[k][0] }))} />
+              {!g.paid ? <Field label="Service fee (₹, before GST)" type="number" min={0} value={f.fee} onChange={(e) => setF({ ...f, fee: e.target.value })} hint="Set 0 to waive fee; >0 requires client payment" /> : null}
               {f.status === 'filed' ? <Field label="ARN (acknowledgement number)" value={f.filedRef} onChange={(e) => setF({ ...f, filedRef: e.target.value.toUpperCase() })} /> : null}
+              {isSuper &&
+              !g.docOverride &&
+              ((g.status === 'draft' && f.status !== 'closed') || ((g.missingRequiredDocs?.length ?? 0) > 0 && (f.status === 'filed' || (f.status === 'in_review' && f.fee !== '')))) ? (
+                <div className="rounded-xl border border-orange/40 bg-orange/5 p-3 flex flex-col gap-2">
+                  <label className="flex items-center gap-2 text-[13px] font-semibold cursor-pointer">
+                    <input type="checkbox" checked={f.overrideMissingDocs} onChange={(e) => setF({ ...f, overrideMissingDocs: e.target.checked })} />
+                    Override missing documents (super admin)
+                  </label>
+                  {f.overrideMissingDocs ? (
+                    <Field
+                      label="Override reason (audited)"
+                      value={f.overrideReason}
+                      onChange={(e) => setF({ ...f, overrideReason: e.target.value })}
+                      maxLength={300}
+                      placeholder="Mandatory reason (min 5 chars)"
+                    />
+                  ) : null}
+                </div>
+              ) : null}
               <Field label="Note to the client (optional)" as="textarea" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} maxLength={500} />
               <Button loading={busy} onClick={save}>Save and notify the client</Button>
               {g.paid && isSuper ? <Button variant="danger" onClick={() => setRefunding(true)}>Refund the fee and close</Button> : null}
@@ -625,18 +707,19 @@ export function Reports() {
         <PageLoader />
       ) : tab === 'summary' ? (
         <Table
-          head={['Month', 'Collected', 'Service fees', 'Commission', 'Memberships', 'e-Challan charges', 'GST filing', 'Discounts', 'Cashback + referral', 'GST total', 'Refunds']}
+          head={['Month', 'Collected', 'Service fees', 'Commission', 'Memberships', 'e-Challan charges', 'GST filing', 'ITR filing', 'Discounts', 'Cashback + referral', 'GST total', 'Refunds']}
           empty="No payments in this period"
           rowKey={(_r, i) => (data?.months?.[i]?.month ?? i)}
           rows={(Array.isArray(data?.months) ? data.months : []).map((m) => ({
             cells: [
               <span key="m" className="font-bold">{m.month}</span>,
-              inr(m.services.collected + m.memberships.collected + m.challans.collected + m.gstFiling.collected),
+              inr(m.services.collected + m.memberships.collected + m.challans.collected + m.gstFiling.collected + (m.itrFiling?.collected ?? 0)),
               m.services.count + ' · ' + inr(m.services.fees),
               inr(m.commission),
               m.memberships.count + ' · ' + inr(m.memberships.base),
               m.challans.count + ' · ' + inr(m.challans.charges),
               m.gstFiling.count + ' · ' + inr(m.gstFiling.fees),
+              (m.itrFiling?.count ?? 0) + ' · ' + inr(m.itrFiling?.fees ?? 0),
               inr(m.services.discounts),
               inr(m.cashback + m.referralRewards),
               <span key="g" className="font-semibold">{inr(m.gstTotal)}</span>,
@@ -655,7 +738,7 @@ export function Reports() {
           <Pager meta={meta} page={refPage} setPage={setRefPage} />
         </>
       )}
-      <Note tone="neutral">GST total = GST on service fees, memberships, e-Challan charges and GST filing fees, plus GST on the commission kept from advocates. The CA must confirm the treatment before filing.</Note>
+      <Note tone="neutral">GST total = GST on service fees, memberships, e-Challan charges, GST filing fees and ITR filing fees, plus GST on the commission kept from advocates. The CA must confirm the treatment before filing.</Note>
     </div>
   )
 }

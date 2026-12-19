@@ -35,6 +35,24 @@ const patchSchema = z
       .optional(),
     districts: names(1000, 60).optional(),
     states: names(60, 60).optional(),
+    courtLocations: z
+      .array(
+        z.object({
+          state: z.string().trim().min(2).max(60),
+          highCourts: names(10, 80).default([]),
+          districts: z
+            .array(
+              z.object({
+                name: z.string().trim().min(2).max(60),
+                tehsils: names(120, 60).default([]),
+              }),
+            )
+            .max(150)
+            .default([]),
+        }),
+      )
+      .max(60)
+      .optional(),
     declineReasons: names(12, 100).optional(),
     withdrawalAmounts: z.array(z.number().int().positive().max(9_999_999)).max(6).transform((l) => [...new Set(l)].sort((a, b) => a - b)).optional(),
     challanPayHours: z.number().int().min(1).max(240).optional(),

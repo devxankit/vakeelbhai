@@ -141,6 +141,8 @@ export default function RootNavigator() {
         <Stack.Screen name="ChallanReceipt" component={X.ChallanReceipt} />
         <Stack.Screen name="GstFiling" component={X.GstFiling} />
         <Stack.Screen name="GstDetail" component={X.GstDetail} />
+        <Stack.Screen name="ItrFiling" component={X.ItrFiling} />
+        <Stack.Screen name="ItrDetail" component={X.ItrDetail} />
         <Stack.Screen name="Invoices" component={S.Invoices} />
 
         <Stack.Screen name="AdvDetails" component={V.AdvDetails} />

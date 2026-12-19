@@ -6,6 +6,7 @@ export const HI = {
   'For advocates': 'अधिवक्ताओं के लिए',
   Help: 'सहायता',
   'Log in': 'लॉग इन',
+  'Log in / Sign up': 'लॉग इन / साइन अप',
   'Request an advocate': 'अधिवक्ता के लिए अनुरोध करें',
   'Bar Council-verified advocates only': 'केवल बार काउंसिल से सत्यापित अधिवक्ता',
   'Legal help from a verified advocate, in your language.': 'सत्यापित अधिवक्ता से कानूनी मदद, आपकी भाषा में।',

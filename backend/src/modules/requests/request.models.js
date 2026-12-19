@@ -15,6 +15,7 @@ import mongoose from 'mongoose'
  * no automatic timeout (pending business decision).
  */
 export const REQUEST_STATUS = ['submitted', 'assigned', 'accepted', 'quoted', 'paid', 'done', 'completed', 'disputed', 'refunded', 'cancelled']
+export const CASE_ENTRY_STAGES = ['Hearing attended', 'Filing / Drafting', 'Arguments', 'Evidence / Documents', 'Order / Judgment', 'Admin note', 'Other update']
 
 const fileRef = new mongoose.Schema({ path: { type: String, required: true }, mime: String, size: Number, sha256: String, uploadedAt: Date }, { _id: false })
 
@@ -65,6 +66,20 @@ const serviceRequestSchema = new mongoose.Schema(
       ),
       default: null,
     },
+    /** Case file summary updated whenever hearings or admin notes are logged. */
+    caseMeta: {
+      type: new mongoose.Schema(
+        {
+          courtName: { type: String, trim: true, maxlength: 120, default: '' },
+          caseNumber: { type: String, trim: true, maxlength: 60, default: '' },
+          nextHearingAt: { type: Date, default: null },
+          lastUpdateAt: { type: Date, default: null },
+          updateCount: { type: Number, default: 0, min: 0 },
+        },
+        { _id: false },
+      ),
+      default: () => ({}),
+    },
   },
   { timestamps: true },
 )
@@ -74,6 +89,7 @@ serviceRequestSchema.index({ client: 1, createdAt: -1 })
 serviceRequestSchema.index({ advocate: 1, status: 1, updatedAt: -1 })
 serviceRequestSchema.index({ 'assignments.advocate': 1 })
 serviceRequestSchema.index({ status: 1, createdAt: 1 })
+serviceRequestSchema.index({ 'caseMeta.nextHearingAt': 1 })
 
 export const ServiceRequest = mongoose.model('ServiceRequest', serviceRequestSchema)
 
@@ -94,3 +110,32 @@ const messageSchema = new mongoose.Schema(
 messageSchema.index({ request: 1, createdAt: 1 })
 
 export const Message = mongoose.model('Message', messageSchema)
+
+/**
+ * Case file progress / hearing log entry: appended by the assigned advocate after each
+ * hearing or proceeding (or by an admin), visible across Client, Advocate, Admin and Mobile.
+ */
+const caseEntrySchema = new mongoose.Schema(
+  {
+    request: { type: mongoose.Schema.Types.ObjectId, ref: 'ServiceRequest', required: true },
+    authorRole: { type: String, enum: ['advocate', 'admin'], required: true },
+    authorUser: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    authorAdmin: { type: mongoose.Schema.Types.ObjectId, ref: 'AdminUser', default: null },
+    authorName: { type: String, trim: true, maxlength: 80, required: true },
+    stage: { type: String, enum: CASE_ENTRY_STAGES, required: true },
+    eventDate: { type: Date, required: true },
+    summary: { type: String, trim: true, minlength: 3, maxlength: 2000, required: true },
+    nextHearingAt: { type: Date, default: null },
+    courtName: { type: String, trim: true, maxlength: 120, default: '' },
+    caseNumber: { type: String, trim: true, maxlength: 60, default: '' },
+    file: { type: fileRef, default: undefined },
+    hiddenAt: { type: Date, default: null },
+    hiddenReason: { type: String, trim: true, maxlength: 300, default: '' },
+    hiddenBy: { type: mongoose.Schema.Types.ObjectId, ref: 'AdminUser', default: null },
+  },
+  { timestamps: true },
+)
+
+caseEntrySchema.index({ request: 1, eventDate: -1, createdAt: -1 })
+
+export const CaseEntry = mongoose.model('CaseEntry', caseEntrySchema)

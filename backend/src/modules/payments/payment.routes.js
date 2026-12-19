@@ -21,7 +21,7 @@ import { Message, ServiceRequest } from '../requests/request.models.js'
 import { notifyChange, notifyMessage, requestFor } from '../requests/request.service.js'
 import { TX_TYPES, Wallet, WalletTransaction } from '../wallet/wallet.models.js'
 import { getWallet, post, txView, walletView } from '../wallet/wallet.service.js'
-import { Payment, PayoutAccount, WebhookEvent, Withdrawal } from './payment.models.js'
+import { Payment, PayoutAccount, PendingWebhookEvent, WebhookEvent, Withdrawal } from './payment.models.js'
 import { notifyUser } from '../notifications/notifications.js'
 import { toAdmins } from '../../realtime/io.js'
 import { completeRequest, executeGatewayRefund, finalizePaid, markFailed, nextInvoiceNo, paymentView, previewServiceBill, refundPayment, startMembershipCheckout, startServiceCheckout, verifyFromClient } from './payment.service.js'
@@ -260,11 +260,37 @@ export function webhookRoutes() {
     const ev = provider.parseWebhook(JSON.parse(raw), req.headers)
     if (await WebhookEvent.exists({ _id: ev.eventId })) return res.json({ success: true, data: { duplicate: true } })
     let confirmed = true
-    if (ev.kind !== 'ignore' && ev.orderId) {
-      const p = await Payment.findOne({ orderId: ev.orderId })
-      if (p && p.status === 'created') {
+    let pending = false
+    if (ev.kind !== 'ignore' && (ev.orderId || ev.paymentNumber)) {
+      let p = ev.orderId ? await Payment.findOne({ orderId: ev.orderId }) : null
+      if (!p && ev.paymentNumber) {
+        p = await Payment.findOne({ number: ev.paymentNumber })
+        if (p && !p.orderId && ev.orderId) {
+          await Payment.updateOne({ _id: p._id, orderId: null }, { $set: { orderId: ev.orderId } })
+          p.orderId = ev.orderId
+        }
+      }
+      if (!p) {
+        confirmed = false
+        pending = true
+        await PendingWebhookEvent.updateOne(
+          { _id: ev.eventId },
+          {
+            $set: {
+              provider: 'razorpay',
+              kind: ev.kind,
+              orderId: ev.orderId ?? null,
+              paymentNumber: ev.paymentNumber ?? null,
+              paymentId: ev.paymentId ?? null,
+              reason: ev.reason ?? null,
+            },
+          },
+          { upsert: true },
+        )
+        logger.warn({ eventId: ev.eventId, orderId: ev.orderId, paymentNumber: ev.paymentNumber }, 'Webhook arrived before payment orderId persisted; queued for retry/reconciliation')
+      } else if (p && p.status === 'created') {
         if (ev.kind === 'paid') {
-          const c = await provider.confirm({ paymentId: ev.paymentId, orderId: ev.orderId, amountPaise: p.amounts.totalPaise })
+          const c = await provider.confirm({ paymentId: ev.paymentId, orderId: ev.orderId || p.orderId, amountPaise: p.amounts.totalPaise })
           if (c.ok) await finalizePaid(p._id, { gatewayPaymentId: ev.paymentId, method: c.method })
           else {
             confirmed = false
@@ -272,7 +298,7 @@ export function webhookRoutes() {
           }
         } else if (ev.kind === 'failed') await markFailed(p._id, ev.reason || 'Payment failed')
       } else if (p && ['failed', 'expired', 'cancelled'].includes(p.status) && ev.kind === 'paid') {
-        const c = await provider.confirm({ paymentId: ev.paymentId, orderId: ev.orderId, amountPaise: p.amounts.totalPaise })
+        const c = await provider.confirm({ paymentId: ev.paymentId, orderId: ev.orderId || p.orderId, amountPaise: p.amounts.totalPaise })
         if (c.ok) {
           const prevStatus = p.status
           await withTransaction(async (session) => {
@@ -298,7 +324,8 @@ export function webhookRoutes() {
         }
       }
     }
-    if (!confirmed) return res.json({ success: true, data: { received: true, confirmed: false } })
+    if (!confirmed) return res.json({ success: true, data: { received: true, confirmed: false, ...(pending ? { pending: true } : {}) } })
+    await PendingWebhookEvent.deleteOne({ _id: ev.eventId })
     try {
       await WebhookEvent.create({ _id: ev.eventId, provider: 'razorpay', kind: ev.kind, orderId: ev.orderId })
     } catch (e) {
@@ -318,7 +345,7 @@ export function adminMoneyRoutes() {
 
   r.get(
     '/payments',
-    validate({ query: z.object({ status: z.enum(['created', 'paid', 'failed', 'expired', 'cancelled', 'refunded', 'all']).optional(), purpose: z.enum(['service', 'membership', 'challan', 'gst']).optional(), attention: z.enum(['1']).optional(), q: z.string().trim().max(30).optional(), page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }),
+    validate({ query: z.object({ status: z.enum(['created', 'paid', 'failed', 'expired', 'cancelled', 'refunded', 'all']).optional(), purpose: z.enum(['service', 'membership', 'challan', 'gst', 'itr']).optional(), attention: z.enum(['1']).optional(), q: z.string().trim().max(30).optional(), page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }),
     async (req, res) => {
       const q = req.valid.query
       const pg = pageArgs(q)
@@ -331,7 +358,7 @@ export function adminMoneyRoutes() {
         const re = new RegExp(escapeRegex(q.q), 'i')
         f.$or = [{ number: re }, { invoiceNo: re }]
       }
-      const [items, total] = await Promise.all([Payment.find(f).sort({ createdAt: -1 }).skip(pg.skip).limit(pg.limit).populate('user', 'name phone role').populate('request', 'number').populate('challanOrder', 'number').populate('gstFiling', 'number').lean(), Payment.countDocuments(f)])
+      const [items, total] = await Promise.all([Payment.find(f).sort({ createdAt: -1 }).skip(pg.skip).limit(pg.limit).populate('user', 'name phone role').populate('request', 'number').populate('challanOrder', 'number').populate('gstFiling', 'number').populate('itrFiling', 'number').lean(), Payment.countDocuments(f)])
       ok(
         res,
         items.map((p) => ({
@@ -339,7 +366,7 @@ export function adminMoneyRoutes() {
           refund: p.refund?.status ? { status: p.refund.status, at: p.refund.at, error: p.refund.error ?? null } : null,
           who: p.user?.name || '+91 ' + p.user?.phone,
           role: p.user?.role,
-          request: p.request?.number ?? p.challanOrder?.number ?? p.gstFiling?.number ?? null,
+          request: p.request?.number ?? p.challanOrder?.number ?? p.gstFiling?.number ?? p.itrFiling?.number ?? null,
           plan: p.planName ?? null,
           provider: p.provider,
           needsAttention: p.needsAttention,
@@ -356,7 +383,7 @@ export function adminMoneyRoutes() {
   r.post('/payments/:pay/refund', requireAdmin('super_admin'), validate({ params: payParam, body: z.object({ reason: z.string().trim().min(5).max(300) }) }), async (req, res) => {
     const p = await Payment.findOne({ number: req.valid.params.pay })
     if (!p) throw notFound('Payment')
-    if (!p.needsAttention) throw conflict('Refund service payments by resolving the dispute on the request', 'USE_DISPUTE')
+    if (!p.needsAttention && p.purpose !== 'membership') throw conflict('Refund service payments by resolving the dispute on the request', 'USE_DISPUTE')
     // A late capture on a closed checkout: its wallet part was already returned when it closed.
     const walletPaise = p.status === 'paid' ? p.amounts.walletPaise : 0
     const out = await refundPayment(p, { adminId: req.auth.id, reason: req.valid.body.reason })
@@ -481,13 +508,14 @@ export async function moneyStats() {
   const sum = (rows) => {
     const s = (p, k) => rows.find((x) => x._id === p)?.[k] ?? 0
     return {
-      collected: toRupees(s('service', 'collected') + s('membership', 'collected') + s('challan', 'collected') + s('gst', 'collected')),
+      collected: toRupees(s('service', 'collected') + s('membership', 'collected') + s('challan', 'collected') + s('gst', 'collected') + s('itr', 'collected')),
       gstFiling: toRupees(s('gst', 'collected')),
+      itrFiling: toRupees(s('itr', 'collected')),
       challans: toRupees(s('challan', 'collected')),
       services: toRupees(s('service', 'collected')),
       memberships: toRupees(s('membership', 'collected')),
       commission: toRupees(s('service', 'commission')),
-      gst: toRupees(s('service', 'gst') + s('membership', 'gst') + s('challan', 'gst') + s('gst', 'gst') + s('service', 'gstOnCommission')),
+      gst: toRupees(s('service', 'gst') + s('membership', 'gst') + s('challan', 'gst') + s('gst', 'gst') + s('itr', 'gst') + s('service', 'gstOnCommission')),
     }
   }
   return { allTime: sum(all), thisMonth: sum(month), withdrawalsPending: { count: pendingWd[0]?.n ?? 0, amount: toRupees(pendingWd[0]?.amount ?? 0) }, paymentsNeedingAttention: attention, openDisputes: disputes }

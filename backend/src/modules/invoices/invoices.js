@@ -15,6 +15,7 @@ import { ClientProfile } from '../clients/clientProfile.model.js'
 import { ServiceRequest } from '../requests/request.models.js'
 import { ChallanOrder, prettyPlate } from '../challans/challan.models.js'
 import { GstFiling } from '../gstfiling/gstfiling.models.js'
+import { ItrFiling } from '../itrfiling/itrfiling.models.js'
 import { Payment } from '../payments/payment.models.js'
 import { Category } from '../categories/category.model.js'
 
@@ -49,8 +50,11 @@ async function invoiceData(p) {
       lines.push(['Amount (no GST on this service)', p.amounts.basePaise, true])
     }
   } else if (p.purpose === 'membership') {
+    const durUnit = p.planDurationUnit === 'days' ? 'days' : 'months'
+    const durVal = p.planDurationValue ?? p.planMonths
+    const durText = durVal != null ? `${durVal} ${durUnit === 'days' ? (durVal === 1 ? 'day' : 'days') : durVal === 1 ? 'month' : 'months'}` : ''
     subject = 'Advocate membership · ' + (p.planName ?? '')
-    lines.push([(p.planName ?? 'Membership') + ' plan (' + (p.planMonths ?? '') + ' months)', p.amounts.feePaise])
+    lines.push([(p.planName ?? 'Membership') + ' plan' + (durText ? ' (' + durText + ')' : ''), p.amounts.feePaise])
     if (p.amounts.discountPaise) lines.push(['Offer' + (p.offer?.code ? ' ' + p.offer.code : ''), -p.amounts.discountPaise])
     lines.push(['Taxable value', p.amounts.basePaise, true])
     lines.push(['GST ' + gstPct + '%', p.amounts.gstPaise])
@@ -58,12 +62,17 @@ async function invoiceData(p) {
     const o = await ChallanOrder.findById(p.challanOrder).lean()
     subject = 'e-Challan payment ' + (o?.number ?? '') + ' · ' + (o ? prettyPlate(o.vehicle.plate) : '')
     for (const c of o?.items ?? []) lines.push(['Challan ' + c.challanNo + ' · ' + c.offence + ' (paid to the department, no GST)', c.amountPaise])
-    lines.push(['Vakeel Bhai service charge (taxable)', o?.amounts.feePaise ?? 0, true])
+    lines.push(['Legal charges (taxable)', o?.amounts.feePaise ?? 0, true])
     lines.push(['GST ' + gstPct + '% on the service charge', p.amounts.gstPaise])
   } else if (p.purpose === 'gst') {
     const g = await GstFiling.findById(p.gstFiling).lean()
     subject = 'GST filing assistance · ' + (g?.number ?? '') + ' · ' + (g?.returnType ?? '')
     lines.push(['GST filing service fee', p.amounts.basePaise, true])
+    lines.push(['GST ' + gstPct + '%', p.amounts.gstPaise])
+  } else if (p.purpose === 'itr') {
+    const g = await ItrFiling.findById(p.itrFiling).lean()
+    subject = 'ITR filing assistance · ' + (g?.number ?? '') + (g?.assessmentYear ? ' · AY ' + g.assessmentYear : '')
+    lines.push(['ITR filing service fee', p.amounts.basePaise, true])
     lines.push(['GST ' + gstPct + '%', p.amounts.gstPaise])
   }
   return { settings, user, city: [prof?.city, prof?.state].filter(Boolean).join(', '), lines, subject }

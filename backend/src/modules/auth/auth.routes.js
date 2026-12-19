@@ -156,6 +156,7 @@ export function authRoutes() {
       await Promise.all([removePrivate(prof?.photo?.path), ...docs.map((d) => removePrivate(d.file?.path))])
     }
     u.status = 'deleted'
+    u.accountResetAt = new Date()
     u.name = ''
     u.email = ''
     u.waEnabled = true

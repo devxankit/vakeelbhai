@@ -117,6 +117,7 @@ function PaymentList({ tab, page, setPage }) {
             { value: 'membership', label: 'Memberships' },
             { value: 'challan', label: 'e-Challans' },
             { value: 'gst', label: 'GST filings' },
+            { value: 'itr', label: 'ITR filings' },
           ]}
         />
         <label className="flex items-center gap-2 h-11 px-3 rounded-xl border border-line-strong bg-white w-full sm:w-64 focus-within:border-ink">
@@ -145,6 +146,10 @@ function PaymentList({ tab, page, setPage }) {
             ) : p.purpose === 'gst' ? (
               <Link key="r" to={'/admin/gst-filings/' + p.request} className="font-semibold text-gold-text hover:underline">
                 GST filing · {p.request}
+              </Link>
+            ) : p.purpose === 'itr' ? (
+              <Link key="r" to={'/admin/itr-filings/' + p.request} className="font-semibold text-gold-text hover:underline">
+                ITR filing · {p.request}
               </Link>
             ) : p.purpose === 'challan' ? (
               <Link key="r" to={'/admin/challans/' + p.request} className="font-semibold text-gold-text hover:underline">
@@ -176,7 +181,7 @@ function PaymentList({ tab, page, setPage }) {
                   Retry refund
                 </Button>
               ) : null}
-              {p.needsAttention && p.status !== 'refunded' && isSuper ? (
+              {isSuper && p.status !== 'refunded' && (p.needsAttention || (p.purpose === 'membership' && p.status === 'paid')) ? (
                 <Button size="sm" variant="danger" disabled={!!retrying} onClick={() => setRefund(p)}>
                   Refund
                 </Button>
@@ -191,7 +196,15 @@ function PaymentList({ tab, page, setPage }) {
       <ReasonModal
         open={!!refund}
         title={'Refund ' + (refund?.id ?? '')}
-        intro={refund ? inr(refund.total) + ' goes back to the original payment method' + (refund.wallet ? (refund.status === 'paid' ? ' and ' + inr(refund.wallet) + ' to the wallet' : '. The ' + inr(refund.wallet) + ' wallet part was already returned') : '') + '.' : ''}
+        intro={
+          refund
+            ? inr(refund.total) +
+              ' goes back to the original payment method' +
+              (refund.purpose === 'membership' ? ' and the linked membership will be revoked' : '') +
+              (refund.wallet ? (refund.status === 'paid' ? ' and ' + inr(refund.wallet) + ' to the wallet' : '. The ' + inr(refund.wallet) + ' wallet part was already returned') : '') +
+              '.'
+            : ''
+        }
         action="Refund in full"
         danger
         onClose={() => setRefund(null)}

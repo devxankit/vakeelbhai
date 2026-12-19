@@ -22,13 +22,13 @@ const { SOW_CATEGORIES } = await import('../src/modules/categories/sowCategories
 const { AuditLog } = await import('../src/modules/audit/auditLog.model.js')
 const { Membership } = await import('../src/modules/membership/membership.model.js')
 
-const DOCS = ['districtBar', 'stateBar', 'enrolment', 'aadhaarFront', 'aadhaarBack']
+const DOCS = ['districtBar', 'stateBar', 'enrolment', 'cop', 'aadhaarFront', 'aadhaarBack']
 
 /** A verified advocate; with `member` also an active membership granted by the admin. */
 async function advocate(phone, { name = 'Rohan Malhotra', practice = ['criminal', 'civil'], district = 'Indore', member = true } = {}) {
   const s = await loginUser(t, phone, 'advocate')
   const tok = s.accessToken
-  await t.api().patch('/api/advocate/profile').set(bearer(tok)).send({ name, email: phone + '@example.com', address: '1 Court Road', state: 'Madhya Pradesh', district, practice, experienceYears: 10, courts: district + ' District Court', enrolmentNumber: 'MP/' + phone.slice(-4) + '/2014' }).expect(200)
+  await t.api().patch('/api/advocate/profile').set(bearer(tok)).send({ name, email: phone + '@example.com', address: '1 Court Road', state: 'Madhya Pradesh', district, practice, experienceYears: 10, courts: district + ' District Court', enrolmentNumber: 'MP/' + phone.slice(-4) + '/2014', copNumber: 'COP/' + phone.slice(-4) + '/2020' }).expect(200)
   await t.api().put('/api/advocate/photo').set(bearer(tok)).attach('file', PNG, 'p.png').expect(200)
   for (const k of DOCS) await t.api().put('/api/advocate/documents/' + k).set(bearer(tok)).attach('file', PNG, 'd.png').expect(200)
   await t.api().post('/api/advocate/verification/submit').set(bearer(tok)).expect(200)
@@ -56,7 +56,9 @@ describe('membership grant', () => {
     await t.api().post('/api/admin/advocates/' + a.id + '/membership').set(bearer(admin)).send({ planId, reason: 'Extension for pilot' }).expect(200)
     const again = (await t.api().get('/api/advocate/profile').set(bearer(a.tok))).body.data.membership
     assert.equal(again.memberId, me.membership.memberId, 'member ID never changes')
-    assert.ok(new Date(again.endAt) > firstEnd)
+    assert.equal(new Date(again.endAt).getTime(), firstEnd.getTime(), 'active period retains actual expiry')
+    assert.ok(new Date(again.totalEndAt) > firstEnd, 'stacked total end date extends past first end')
+    assert.equal(again.upcoming.length, 1)
     assert.equal(await AuditLog.countDocuments({ action: 'membership.granted' }), 2)
   })
 
@@ -299,5 +301,132 @@ describe('live updates (Socket.IO)', () => {
       stopRealtime()
       server.close()
     }
+  })
+})
+
+describe('case file & hearing history', () => {
+  test('advocate posts hearing updates (with encrypted file), visible across client, advocate and admin; admin notes, visibility & committed-case expiry', async () => {
+    const { Notification } = await import('../src/modules/notifications/notifications.js')
+    const c = await client('9876500110', 'Suresh Patidar')
+    const otherC = await client('9876500111', 'Other Client')
+    const a = await advocate('9876500011', { name: 'Meera Joshi' })
+    const otherA = await advocate('9876500012', { name: 'Vikram Rao' })
+
+    const r = (await newRequest(c.tok).expect(201)).body.data
+    await t.api().post('/api/admin/requests/' + r.id + '/assign').set(bearer(admin)).send({ advocateId: a.id }).expect(200)
+
+    // Cannot post case update before accepting
+    await t
+      .api()
+      .post('/api/advocate/cases/' + r.id + '/case-file')
+      .set(bearer(a.tok))
+      .send({ stage: 'Hearing attended', summary: 'Should fail before accept' })
+      .expect(409)
+
+    await t.api().post('/api/advocate/cases/' + r.id + '/accept').set(bearer(a.tok)).expect(200)
+
+    // Client or unrelated advocate cannot post to advocate case-file endpoint
+    await t.api().post('/api/advocate/cases/' + r.id + '/case-file').set(bearer(c.tok)).send({ stage: 'Hearing attended', summary: 'Client post' }).expect(403)
+    await t.api().post('/api/advocate/cases/' + r.id + '/case-file').set(bearer(otherA.tok)).send({ stage: 'Hearing attended', summary: 'Other advocate post' }).expect(404)
+
+    // Advocate posts hearing #1 with court details, next date & encrypted photo attachment
+    const up1 = (
+      await t
+        .api()
+        .post('/api/advocate/cases/' + r.id + '/case-file')
+        .set(bearer(a.tok))
+        .field('stage', 'Hearing attended')
+        .field('eventDate', '2026-12-19')
+        .field('nextHearingAt', '2026-12-28')
+        .field('courtName', 'District Court Indore')
+        .field('caseNumber', 'CR/142/2026')
+        .field('summary', 'Arguments heard on bail application; notice issued to state.')
+        .attach('file', PNG, 'order.png')
+        .expect(201)
+    ).body.data
+
+    assert.equal(up1.entry.stage, 'Hearing attended')
+    assert.equal(up1.entry.hasFile, true)
+    assert.equal(up1.caseMeta.courtName, 'District Court Indore')
+    assert.equal(up1.caseMeta.caseNumber, 'CR/142/2026')
+    assert.equal(up1.caseMeta.updateCount, 1)
+    assert.ok(up1.caseMeta.nextHearingAt)
+
+    // System message posted in chat + client notified
+    const chat = (await t.api().get('/api/requests/' + r.id + '/messages').set(bearer(c.tok)).expect(200)).body.data
+    assert.ok(chat.some((m) => m.from === 'system' && m.text.includes('Case file update (Hearing attended')))
+    const notes = await Notification.find({ user: c.id }).lean()
+    assert.ok(notes.some((n) => n.link?.kind === 'request' && n.link?.id === r.id && n.title === 'Case file updated'))
+
+    // Client, advocate, and admin all see the case file & can download encrypted attachment; strangers get 404
+    const clientCf = (await t.api().get('/api/client/requests/' + r.id + '/case-file').set(bearer(c.tok)).expect(200)).body.data
+    assert.equal(clientCf.entries.length, 1)
+    assert.ok(clientCf.milestones.some((m) => m.key === 'submitted'))
+    assert.ok(clientCf.milestones.some((m) => m.key === 'accepted'))
+    assert.ok(!clientCf.milestones.some((m) => m.key === 'assigned'), 'client does not see internal assigned milestone')
+
+    const advCf = (await t.api().get('/api/advocate/cases/' + r.id + '/case-file').set(bearer(a.tok)).expect(200)).body.data
+    assert.equal(advCf.entries.length, 1)
+
+    const eid = up1.entry.id
+    await t.api().get('/api/client/requests/' + r.id + '/case-file/' + eid + '/file').set(bearer(c.tok)).expect(200)
+    await t.api().get('/api/advocate/cases/' + r.id + '/case-file/' + eid + '/file').set(bearer(a.tok)).expect(200)
+    await t.api().get('/api/admin/requests/' + r.id + '/case-file/' + eid + '/file').set(bearer(admin)).expect(200)
+    await t.api().get('/api/client/requests/' + r.id + '/case-file/' + eid + '/file').set(bearer(otherC.tok)).expect(404)
+    await t.api().get('/api/advocate/cases/' + r.id + '/case-file/' + eid + '/file').set(bearer(otherA.tok)).expect(404)
+
+    // Admin Case Files list finds it under ongoing & upcoming tabs and searches by CNR / court / client
+    const ongoing = (await t.api().get('/api/admin/case-files?tab=ongoing').set(bearer(admin)).expect(200)).body.data
+    assert.equal(ongoing.length, 1)
+    assert.equal(ongoing[0].caseMeta.caseNumber, 'CR/142/2026')
+    const byCnr = (await t.api().get('/api/admin/case-files?tab=upcoming&q=' + encodeURIComponent('CR/142/2026')).set(bearer(admin)).expect(200)).body.data
+    assert.equal(byCnr.length, 1)
+
+    // Admin adds official note, updates caseMeta, and hides erroneous entry with audit log
+    await t
+      .api()
+      .post('/api/admin/requests/' + r.id + '/case-file')
+      .set(bearer(admin))
+      .send({ stage: 'Admin note', summary: 'Verified court filing receipt with clerk.' })
+      .expect(201)
+    assert.ok(await AuditLog.exists({ action: 'request.case_entry_added', entityId: r.id }))
+
+    const updatedMeta = (
+      await t.api().patch('/api/admin/requests/' + r.id + '/case-meta').set(bearer(admin)).send({ caseNumber: 'CR/142/2026-A' }).expect(200)
+    ).body.data
+    assert.equal(updatedMeta.caseNumber, 'CR/142/2026-A')
+    assert.ok(await AuditLog.exists({ action: 'request.case_meta_updated', entityId: r.id }))
+
+    await t
+      .api()
+      .post('/api/admin/requests/' + r.id + '/case-file/' + eid + '/visibility')
+      .set(bearer(admin))
+      .send({ hidden: true, reason: 'Uploaded wrong page scan' })
+      .expect(200)
+    assert.ok(await AuditLog.exists({ action: 'request.case_entry_hidden', entityId: r.id }))
+
+    const afterHideClient = (await t.api().get('/api/client/requests/' + r.id + '/case-file').set(bearer(c.tok)).expect(200)).body.data
+    assert.equal(afterHideClient.entries.length, 1) // only the Admin note remains visible
+    assert.equal(afterHideClient.entries[0].stage, 'Admin note')
+    await t.api().get('/api/client/requests/' + r.id + '/case-file/' + eid + '/file').set(bearer(c.tok)).expect(404)
+
+    const afterHideAdmin = (await t.api().get('/api/admin/requests/' + r.id + '/case-file').set(bearer(admin)).expect(200)).body.data
+    assert.equal(afterHideAdmin.entries.length, 2) // admin still sees hidden entry for audit
+    assert.equal(afterHideAdmin.entries.find((x) => x.id === eid).hidden, true)
+
+    // Committed-case rule: advocate can still update case file after membership expires
+    await Membership.updateMany({ user: a.id }, { $set: { endAt: new Date(Date.now() - 86400000) } })
+    const afterExpiry = (
+      await t
+        .api()
+        .post('/api/advocate/cases/' + r.id + '/case-file')
+        .set(bearer(a.tok))
+        .send({ stage: 'Order / Judgment', summary: 'Bail granted by the court.' })
+        .expect(201)
+    ).body.data
+    assert.equal(afterExpiry.entry.stage, 'Order / Judgment')
+    // Check meta endpoint exposes caseStages
+    const meta = (await t.api().get('/api/meta').expect(200)).body.data
+    assert.ok(Array.isArray(meta.caseStages) && meta.caseStages.includes('Hearing attended'))
   })
 })

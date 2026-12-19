@@ -9,6 +9,7 @@ import {
   ChevronRight,
   CircleHelp,
   Compass,
+  FileCheck2,
   FileText,
   Gift,
   Globe,
@@ -37,8 +38,9 @@ import { AppBar, BillRow, Body, BottomBar, Button, Card, Chip, Divider, EmptySta
 import { AdvocateCard, AdvocateRow, REQ_STATUS } from '../components/brand';
 import { CategoryArt, GlowArt } from '../components/art';
 import { LoadError, Loading, SecureImage, usePay } from '../components/data';
+import { CaseFileCard, CaseFilePayload } from '../components/CaseFileCard';
 import { colors, categoryTone } from '../theme';
-import { CATEGORIES, categoryOf, CategoryKey, DISTRICTS, STATES, withValue } from '../data/catalog';
+import { allDistricts, CATEGORIES, categoryOf, CategoryKey, districtsForState, resolveDistrictForState, STATES, withValue } from '../data/catalog';
 import { ReqStatus, useApp, useClientMe } from '../store/AppStore';
 import { api, apiUrl, errText, photoForm } from '../api/client';
 import ReactNativeBlobUtil from 'react-native-blob-util';
@@ -138,19 +140,25 @@ export function Initials({ name, size = 40, dark }: { name: string; size?: numbe
 
 /* ---------- profile setup ---------- */
 
-function DistrictPicker({ value, onChange, label = 'City / district' }: { value: string; onChange: (d: string) => void; label?: string }) {
+function DistrictPicker({ value, onChange, label = 'City / district', state }: { value: string; onChange: (d: string) => void; label?: string; state?: string }) {
   const { meta } = useApp();
-  return <Select label={label} value={value} options={withValue(meta?.districts ?? DISTRICTS, value)} onChange={onChange} placeholder="Choose your city" />;
+  const options = state ? districtsForState(state, meta?.districts, value) : withValue(allDistricts(meta?.districts), value);
+  return <Select label={label} value={value} options={options} onChange={onChange} placeholder="Choose your city" />;
 }
 
 export function ClientSetup({ navigation, route }: P) {
-  const { reloadMe, meta } = useApp();
+  const { reloadMe, meta, logout } = useApp();
   const me = useClientMe();
   const editing = route?.params?.edit;
+  const initState = me?.state || 'Madhya Pradesh';
   const [name, setName] = useState(me?.user.name ?? '');
   const [email, setEmail] = useState(me?.user.email ?? '');
-  const [city, setCity] = useState(me?.city || 'Indore');
-  const [state, setState] = useState(me?.state || 'Madhya Pradesh');
+  const [state, setState] = useState(initState);
+  const [city, setCity] = useState(() => resolveDistrictForState(initState, me?.city || 'Indore', meta?.districts));
+  const onStateChange = (nextState: string) => {
+    setState(nextState);
+    setCity(prev => resolveDistrictForState(nextState, prev, meta?.districts));
+  };
   const [busy, setBusy] = useState(false);
   const [ref, setRef] = useState('');
   const ok = name.trim().length >= 2 && (!email.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()));
@@ -182,19 +190,35 @@ export function ClientSetup({ navigation, route }: P) {
         <AppBar title="Edit profile" onBack={() => navigation.goBack()} />
       ) : (
         <InkHeader style={{ paddingBottom: 24 }}>
-          <T w="serif" size={23} color={colors.white} style={{ marginTop: 6 }}>
-            A few details
-          </T>
-          <T size={14} color={colors.onInkMuted} style={{ marginTop: 6 }}>
-            So the right advocate can help you. Takes 30 seconds.
-          </T>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginTop: 6 }}>
+            <View style={{ flex: 1 }}>
+              <T w="serif" size={23} color={colors.white}>
+                A few details
+              </T>
+              <T size={14} color={colors.onInkMuted} style={{ marginTop: 6 }}>
+                So the right advocate can help you. Takes 30 seconds.
+              </T>
+            </View>
+            <Tap
+              onPress={() =>
+                confirm({ title: tr('Log out?'), body: tr('You can log in again with a different number or role.'), ok: tr('Log out'), destructive: true }).then(yes => {
+                  if (yes) logout();
+                })
+              }
+              hitSlop={8}
+              style={{ paddingTop: 4 }}>
+              <T size={13} w="semibold" color={colors.onInkMuted}>
+                Log out
+              </T>
+            </Tap>
+          </View>
         </InkHeader>
       )}
       <Body>
         <Field label="Your name" value={name} onChangeText={setName} placeholder="Full name" maxLength={80} autoFocus={!editing} />
         <Field label="Email (for invoices)" value={email} onChangeText={setEmail} placeholder="name@example.com" maxLength={120} keyboardType="email-address" />
-        <DistrictPicker value={city} onChange={setCity} />
-        <Select label="State" value={state} options={withValue(meta?.states ?? STATES, state)} onChange={setState} placeholder="Choose your state" />
+        <Select label="State" value={state} options={withValue(meta?.states ?? STATES, state)} onChange={onStateChange} placeholder="Choose your state" />
+        <DistrictPicker value={city} onChange={setCity} state={state} />
         {!editing ? <Field label="Referral code (optional)" value={ref} onChangeText={t => setRef(t.toUpperCase().replace(/[^A-Z0-9]/g, ''))} placeholder="e.g. VBRAHUL123" maxLength={20} autoCapitalize="characters" /> : null}
       </Body>
       <BottomBar>
@@ -217,9 +241,12 @@ export function ClientHome({ navigation }: P) {
   const { width } = useWindowDimensions();
   const bannerW = width - 28;
   const [slide, setSlide] = useState(0);
+  const [advSlide, setAdvSlide] = useState(0);
   const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const advScroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const requests = useApi<ClientRequest[]>('/client/requests?tab=active');
   const wallet = useApi<{ balance: number }>('/client/wallet');
+  const advocates = useApi<Listed[]>('/client/advocates?limit=10&page=1');
   const live = useApi<{ id: string; title: string; sub: string; tag: string; hasImage: boolean; imageVersion: number; link: { kind: string; value: string } }[]>('/banners?audience=client');
   useLive({ 'request:update': requests.reload, notification: (n: any) => n?.link?.kind === 'wallet' && wallet.reload(), reconnect: () => { requests.reload(); wallet.reload(); } });
   const focused = useIsFocused();
@@ -233,7 +260,9 @@ export function ClientHome({ navigation }: P) {
           ? () => navigation.navigate('Challan')
           : kind === 'gst'
             ? () => navigation.navigate('GstFiling')
-            : kind === 'category'
+            : kind === 'itr'
+              ? () => navigation.navigate('ItrFiling')
+              : kind === 'category'
               ? () => navigation.navigate('RequestNew', { category: b.link.value })
               : kind === 'categories'
                 ? () => navigation.navigate('Categories')
@@ -249,6 +278,8 @@ export function ClientHome({ navigation }: P) {
     };
   });
   const count = banners.length;
+  const advList = advocates.data ?? [];
+  const advCount = advList.length;
   useEffect(() => {
     if (count <= 1 || !focused) return;
     const t = setInterval(() => {
@@ -260,6 +291,17 @@ export function ClientHome({ navigation }: P) {
     }, 4500);
     return () => clearInterval(t);
   }, [bannerW, count, focused]);
+  useEffect(() => {
+    if (advCount <= 1 || !focused) return;
+    const t = setInterval(() => {
+      setAdvSlide(i => {
+        const n = (i + 1) % advCount;
+        advScroller.current?.scrollTo({ x: n * (bannerW + 10), animated: true });
+        return n;
+      });
+    }, 4500);
+    return () => clearInterval(t);
+  }, [bannerW, advCount, focused]);
 
   const active = requests.data ?? [];
   const tileW = Math.floor((width - 28 - 24 - 30) / 4);
@@ -373,6 +415,61 @@ export function ClientHome({ navigation }: P) {
           </View>
         </View>
 
+        {advCount ? (
+          <View style={{ gap: 8 }}>
+            <ScrollView
+              ref={advScroller}
+              horizontal
+              snapToInterval={bannerW + 10}
+              decelerationRate="fast"
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ paddingHorizontal: 14, gap: 10 }}
+              onMomentumScrollEnd={e => setAdvSlide(Math.round(e.nativeEvent.contentOffset.x / (bannerW + 10)))}>
+              {advList.map(a => (
+                <Tap
+                  key={a.id}
+                  onPress={() => navigation.navigate('Explore')}
+                  style={{ width: bannerW, borderRadius: 16, overflow: 'hidden', backgroundColor: colors.ink, borderWidth: 1, borderColor: colors.inkLine, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  <View style={{ position: 'absolute', right: 0, top: 0, opacity: 0.25 }}>
+                    <GlowArt keys={['other']} width={120} height={132} />
+                  </View>
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.gold, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 }}>
+                      <ShieldCheck size={12} color={colors.ink} />
+                      <T w="bold" size={10} color={colors.ink}>
+                        Verified advocate
+                      </T>
+                    </View>
+                    <T w="serif" size={18} color={colors.white} numberOfLines={1} raw style={{ marginTop: 2 }}>
+                      {a.name}
+                    </T>
+                    <T size={12.5} w="semibold" color={colors.gold} numberOfLines={1} raw>
+                      {a.designation}
+                    </T>
+                    <T size={11.5} color={colors.onInkMuted} numberOfLines={1}>
+                      Bar Council-verified advocate on Vakeelbhai
+                    </T>
+                    <T w="bold" size={12} color={colors.gold} style={{ marginTop: 2 }}>
+                      Explore all advocates ›
+                    </T>
+                  </View>
+                  <SecureImage
+                    path={a.hasPhoto ? '/client/advocates/' + a.id + '/photo' : null}
+                    style={{ width: 72, height: 72, borderRadius: 36, borderWidth: 2, borderColor: colors.gold }}
+                  />
+                </Tap>
+              ))}
+            </ScrollView>
+            {advCount > 1 ? (
+              <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 5 }}>
+                {advList.map((a, i) => (
+                  <View key={a.id} style={{ height: 5, width: i === advSlide % advCount ? 16 : 5, borderRadius: 3, backgroundColor: i === advSlide % advCount ? colors.ink : colors.lineStrong }} />
+                ))}
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+
         {active.length ? (
           <View style={{ marginHorizontal: 14, gap: 8 }}>
             <SectionHeader title={tr('Your requests') + ' · ' + active.length} action="View all" onAction={() => navigation.navigate('Requests')} />
@@ -382,10 +479,15 @@ export function ClientHome({ navigation }: P) {
           </View>
         ) : null}
 
-        <View style={{ flexDirection: 'row', gap: 10, marginHorizontal: 14 }}>
-          <QuickCard icon={Compass} title="Explore" sub="Verified advocates" onPress={() => navigation.navigate('Explore')} />
-          <QuickCard icon={Receipt} title="GST filing" sub="Returns by our team" onPress={() => navigation.navigate('GstFiling')} />
-          <QuickCard icon={Headset} title="Help desk" sub="Talk to our team" onPress={() => navigation.navigate('Help')} />
+        <View style={{ gap: 10, marginHorizontal: 14 }}>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <QuickCard icon={Compass} title="Explore" sub="Verified advocates" onPress={() => navigation.navigate('Explore')} />
+            <QuickCard icon={Receipt} title="GST filing" sub="Returns by our team" onPress={() => navigation.navigate('GstFiling')} />
+          </View>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <QuickCard icon={FileCheck2} title="ITR filing" sub="Income tax returns" onPress={() => navigation.navigate('ItrFiling')} />
+            <QuickCard icon={Headset} title="Help desk" sub="Talk to our team" onPress={() => navigation.navigate('Help')} />
+          </View>
         </View>
 
         <View style={{ marginHorizontal: 14, flexDirection: 'row', backgroundColor: colors.ink, borderRadius: 14, paddingVertical: 12 }}>
@@ -903,7 +1005,19 @@ export function RequestDetail({ navigation, route }: P) {
   useLang();
   const id = route.params?.id;
   const { data: r, error, reload } = useApi<ClientRequest>('/client/requests/' + id);
-  useLive({ 'request:update': p => p.number === id && reload(), reconnect: reload });
+  const caseFile = useApi<CaseFilePayload>('/client/requests/' + id + '/case-file');
+  useLive({
+    'request:update': p => {
+      if (p.number === id) {
+        reload();
+        caseFile.reload();
+      }
+    },
+    reconnect: () => {
+      reload();
+      caseFile.reload();
+    },
+  });
   if (error) return <Shell title={id} onBack={() => navigation.goBack()}><LoadError error={error} onRetry={reload} /></Shell>;
   if (!r) return <Shell title={id} onBack={() => navigation.goBack()}><Loading /></Shell>;
   const c = categoryOf(r.category, meta);
@@ -992,6 +1106,14 @@ export function RequestDetail({ navigation, route }: P) {
             />
           </Card>
         ) : null}
+
+        <CaseFileCard
+          caseFile={caseFile.data}
+          loading={caseFile.loading}
+          error={caseFile.error}
+          onRetry={caseFile.reload}
+          fileBasePath={'/client/requests/' + r.id + '/case-file'}
+        />
 
         <Card style={{ gap: 8 }}>
           <T w="bold" size={14}>
@@ -1658,6 +1780,8 @@ export function ClientProfile({ navigation }: P) {
           <ListRow icon={Car} title="e-Challan" sub="Vehicles and receipts" onPress={() => navigation.navigate('Challan')} />
           <Divider />
           <ListRow icon={Receipt} title="GST filing" onPress={() => navigation.navigate('GstFiling')} />
+          <Divider />
+          <ListRow icon={FileCheck2} title="ITR filing" onPress={() => navigation.navigate('ItrFiling')} />
           <Divider />
           <ListRow icon={Gift} title="Refer and earn" onPress={() => navigation.navigate('Refer')} />
           <Divider />

@@ -17,12 +17,12 @@ export function advocateRoute(a: Extract<Me, { kind: 'advocate' }>): { name: str
   const v = a.verification.status;
   if (v === 'draft') {
     if (!a.user.name || !a.user.email || !a.address || !a.state || !a.district || !a.hasPhoto) return { name: 'AdvDetails' };
-    if (!a.practice.length || a.experienceYears == null || !a.courts || !a.enrolmentNumber) return { name: 'AdvPractice' };
+    if (!a.practice.length || a.experienceYears == null || (!a.courts && !a.courtList?.length) || !a.enrolmentNumber || !a.copNumber) return { name: 'AdvPractice' };
     const i = DOC_STEPS.findIndex(d => a.documents.find(x => x.key === d.key)?.status === 'missing');
     if (i >= 0) return { name: 'AdvDoc', params: { i } };
     return { name: 'AdvReview' };
   }
   if (v !== 'approved') return { name: 'AdvStatus' };
-  if (!a.membership?.active) return { name: 'Plans' };
+  if (!a.membership?.active && !a.hasCommittedCases) return { name: 'Plans' };
   return { name: 'AdvTabs' };
 }

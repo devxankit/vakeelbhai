@@ -76,7 +76,7 @@ export function supportRoutes() {
 
   r.post(
     '/tickets',
-    validate({ body: z.object({ topic: z.enum(SUPPORT_TOPICS), subject: z.string().trim().min(3, 'Add a short subject').max(120), message: z.string().trim().min(5, 'Describe the problem').max(2000), ref: z.string().trim().regex(/^(VB|EC|HD|PAY|WD|GST)-[A-Z0-9]{3,20}$/, 'Invalid reference').optional() }) }),
+    validate({ body: z.object({ topic: z.enum(SUPPORT_TOPICS), subject: z.string().trim().min(3, 'Add a short subject').max(120), message: z.string().trim().min(5, 'Describe the problem').max(2000), ref: z.string().trim().regex(/^(VB|EC|HD|PAY|WD|GST|ITR)-[A-Z0-9]{3,20}$/, 'Invalid reference').optional() }) }),
     async (req, res) => {
       const b = req.valid.body
       const { t, m } = await withTransaction(async (session) => {

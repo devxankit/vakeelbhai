@@ -30,6 +30,23 @@ export type ClientMe = { kind: 'client'; user: PublicUser; city: string; state: 
 
 export type DocView = { key: DocKey; title: string; status: 'missing' | 'uploaded' | 'approved' | 'reupload' | 'rejected'; note: string | null; uploadedAt: string | null; version: number };
 
+export type CourtLevel = 'supreme' | 'high' | 'district' | 'tehsil';
+export type CourtEntry = { level: CourtLevel; state?: string; bench?: string; district?: string; tehsil?: string };
+export type CourtLocationState = { state: string; highCourts: string[]; districts: { name: string; tehsils: string[] }[] };
+
+export type PlanFeatures = { listedInExplore: boolean; receiveClientCases: boolean };
+
+export type UpcomingMembership = {
+  planName: string;
+  durationValue?: number;
+  durationUnit?: 'days' | 'months';
+  durationLabel?: string;
+  startAt: string;
+  endAt: string;
+  features?: PlanFeatures;
+  benefits?: string[];
+};
+
 export type AdvocateMe = {
   kind: 'advocate';
   user: PublicUser;
@@ -39,18 +56,55 @@ export type AdvocateMe = {
   practice: CategoryKey[];
   experienceYears: number | null;
   courts: string;
+  courtList?: CourtEntry[];
   enrolmentNumber: string;
+  copNumber?: string;
   hasPhoto: boolean;
+  hasCommittedCases?: boolean;
   verification: { status: 'draft' | 'pending' | 'reupload' | 'approved' | 'rejected'; submittedAt: string | null; reviewedAt: string | null; reason: string | null };
   documents: DocView[];
   missing: string[];
-  membership: { active: boolean; planName: string; memberId: string; startAt: string; endAt: string } | null;
+  membership: {
+    active: boolean;
+    revoked?: boolean;
+    revokedAt?: string | null;
+    revokeReason?: string | null;
+    planName: string;
+    memberId: string;
+    startAt: string;
+    endAt: string;
+    totalEndAt?: string;
+    durationValue?: number;
+    durationUnit?: 'days' | 'months';
+    durationLabel?: string;
+    features?: PlanFeatures;
+    planFeatures?: PlanFeatures;
+    benefits?: string[];
+    upcoming?: UpcomingMembership[];
+  } | null;
 };
 
 export type Me = ClientMe | AdvocateMe;
 
+export type DocAppliesTo = 'gst' | 'itr' | 'both';
+export type DocRequirement = { id: string; key: string; name: string; description: string; appliesTo: DocAppliesTo; required: boolean; order: number };
+export type DocChecklistItem = { key: string; name: string; description: string; required: boolean; order: number };
+export type ItrConfig = { assessmentYears: string[]; filingTypes: string[]; incomeSources: string[]; incomeRanges: string[] };
+
 export type MetaCategory = { key: string; name: string; short: string; covers: string; gstOnService?: boolean; commission?: number | null };
-export type Plan = { id: string; name: string; note: string; months: number; price: number | null; best: boolean; benefits: string[] };
+export type Plan = {
+  id: string;
+  name: string;
+  note: string;
+  months: number | null;
+  durationValue?: number;
+  durationUnit?: 'days' | 'months';
+  durationLabel?: string;
+  price: number | null;
+  best: boolean;
+  benefits: string[];
+  features?: PlanFeatures;
+};
 export type Meta = {
   categories: MetaCategory[];
   plans: Plan[];
@@ -61,6 +115,7 @@ export type Meta = {
   /** Lists the admin edits in Settings. */
   districts?: string[];
   states?: string[];
+  courtLocations?: CourtLocationState[];
   declineReasons?: string[];
   withdrawalAmounts?: number[];
   supportWhatsApp: string;
@@ -68,6 +123,10 @@ export type Meta = {
   challan: { fee: number | null; payWithinHours: number; lookup: boolean; vehicleTypes: string[] };
   supportTopics: string[];
   gstReturnTypes: string[];
+  caseStages?: string[];
+  documentMaxCount?: number;
+  documentRequirements?: { gst: DocRequirement[]; itr: DocRequirement[] };
+  itrConfig?: ItrConfig;
   referral: { rewardType: 'flat' | 'percent'; reward: number | null } | null;
 };
 

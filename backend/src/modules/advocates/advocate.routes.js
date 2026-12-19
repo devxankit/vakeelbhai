@@ -9,9 +9,17 @@ import { ok } from '../../utils/http.js'
 import { removePrivate, savePrivate, sendPrivate } from '../../providers/storage/privateFiles.js'
 import { AdvocateDocument, AdvocateProfile, DOC_KEYS, VerificationEvent } from './advocate.models.js'
 import { sendPushToAdmins } from '../../providers/push/firebase.js'
-import { checkPractice, getOrCreateProfile, missingForSubmit, ownView } from './advocate.service.js'
+import { checkPractice, formatCourts, getOrCreateProfile, missingForSubmit, normalizeCourtList, ownView } from './advocate.service.js'
 
 const docKey = z.object({ key: z.enum(DOC_KEYS) })
+
+const courtEntry = z.object({
+  level: z.enum(['supreme', 'high', 'district', 'tehsil']),
+  state: z.string().trim().max(60).optional(),
+  bench: z.string().trim().max(80).optional(),
+  district: z.string().trim().max(60).optional(),
+  tehsil: z.string().trim().max(60).optional(),
+})
 
 const profilePatch = z
   .object({
@@ -22,8 +30,10 @@ const profilePatch = z
     district: z.string().trim().min(2).max(60),
     practice: z.array(z.string().trim().min(1).max(40)).min(1).max(7),
     experienceYears: z.number().int().min(0).max(70),
-    courts: z.string().trim().min(2).max(200),
+    courts: z.union([z.string().trim().min(2).max(200), z.array(courtEntry).min(1).max(40)]),
+    courtList: z.array(courtEntry).min(1).max(40),
     enrolmentNumber: z.string().trim().min(3).max(40),
+    copNumber: z.string().trim().min(3).max(40),
   })
   .partial()
   .strict()
@@ -48,6 +58,14 @@ export function advocateRoutes() {
       await checkPractice(p.practice)
     }
     const { name, email, ...rest } = p
+    if (p.courtList !== undefined || Array.isArray(p.courts)) {
+      const list = normalizeCourtList({ courtList: p.courtList ?? p.courts })
+      if (!list.length) throw badRequest('Please complete at least one court selection', 'INVALID_COURTS')
+      rest.courtList = list
+      rest.courts = formatCourts(list)
+    } else if (typeof p.courts === 'string') {
+      rest.courtList = normalizeCourtList({ courts: p.courts, state: p.state ?? profile.state, district: p.district ?? profile.district })
+    }
     const user = req.auth.user
     if (name !== undefined) user.name = name
     if (email !== undefined) user.email = email

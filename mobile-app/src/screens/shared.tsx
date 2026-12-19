@@ -364,6 +364,7 @@ export function Notifications({ navigation }: P) {
     else if (l.kind === 'ticket' && l.id) navigation.navigate('Ticket', { id: l.id });
     else if (l.kind === 'challan' && l.id) navigation.navigate('ChallanReceipt', { id: l.id });
     else if (l.kind === 'gst' && l.id) navigation.navigate('GstDetail', { id: l.id });
+    else if (l.kind === 'itr' && l.id) navigation.navigate('ItrDetail', { id: l.id });
     else if (l.kind === 'wallet') navigation.navigate(user?.role === 'advocate' ? 'AdvTabs' : 'ClientTabs', { screen: user?.role === 'advocate' ? 'AdvWallet' : 'Wallet' });
     else if (l.kind === 'membership') navigation.navigate('MembershipCard');
     else if (l.kind === 'verification') reloadMe().then(m => resetTo(navigation, m?.kind === 'advocate' ? advocateRoute(m) : { name: 'Splash' })).catch(() => {});
@@ -422,8 +423,9 @@ const TOPICS: { key: string; label: string; client?: boolean }[] = [
   { key: 'payments', label: 'Payments' },
   { key: 'services', label: 'Legal services' },
   { key: 'membership', label: 'Membership' },
-  { key: 'echallan', label: 'e-Challan', client: true },
+  { key: 'echallan', label: 'e-Challan' },
   { key: 'gst', label: 'GST filing', client: true },
+  { key: 'itr', label: 'ITR filing', client: true },
   { key: 'account', label: 'My account' },
   { key: 'technical', label: 'Technical issue' },
   { key: 'other', label: 'Something else' },
@@ -709,7 +711,7 @@ export function Legal({ navigation, route }: P) {
 
 /* ---------- invoices ---------- */
 
-const PURPOSE: Record<string, string> = { service: 'Legal service', membership: 'Membership', challan: 'e-Challan', gst: 'GST filing' };
+const PURPOSE: Record<string, string> = { service: 'Legal service', membership: 'Membership', challan: 'e-Challan', gst: 'GST filing', itr: 'ITR filing' };
 
 type InvoiceRow = { payment: string; invoiceNo: string; purpose: string; total: number; paidAt: string; status: string };
 

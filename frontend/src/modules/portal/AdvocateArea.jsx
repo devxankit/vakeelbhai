@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { ArrowDownLeft, ArrowUpRight, Briefcase, ChevronRight, Clock, FileCheck, FileText, IdCard, Landmark, LayoutDashboard, LogOut, MessageCircle, ShieldCheck, User, Wallet, Headset } from 'lucide-react'
-import { BillRow, Button, Card, CASE_STATUS, Chip, EmptyState, Field, Modal, Note, PageLoader, Pill, SectionTitle, Stat, Timeline, cx, useToast } from '@/components/ui'
+import { ArrowDownLeft, ArrowUpRight, Briefcase, Car, Check, ChevronRight, Clock, FileCheck, FileText, IdCard, Landmark, LayoutDashboard, LogOut, MessageCircle, ShieldCheck, User, Wallet, Headset, X } from 'lucide-react'
+import { BillRow, Button, Card, CASE_STATUS, Chip, EmptyState, Field, GlowArt, Modal, Note, PageLoader, Pill, SectionTitle, Stat, Timeline, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { categoryOf, DECLINE_REASONS, IMG } from '@/lib/catalog'
 import { errText, userApi, userFileUrl } from '@/lib/api'
@@ -10,9 +10,10 @@ import { advocatePayout, inr } from '@/lib/money'
 import { ago, dateShort } from '@/lib/format'
 import { PageHead, PortalShell } from './common'
 import LiveChat from './LiveChat'
-import { HelpDesk, NewTicket, Ticket } from './services'
+import { Challan, ChallanOrder, HelpDesk, NewTicket, Ticket } from './services'
 import { Invoices } from './growth'
 import { Plans } from './AdvocatePortal'
+import { CASE_STAGES, CaseFileSection, useCaseFileData } from './CaseFileSection'
 
 /**
  * Advocate area after verification + active membership. SAME FLOW AS THE APP
@@ -24,6 +25,7 @@ import { Plans } from './AdvocatePortal'
 const NAV = [
   { to: '/advocate', end: true, label: 'Dashboard', icon: LayoutDashboard, mobile: true },
   { to: '/advocate/cases', label: 'Cases', icon: Briefcase, mobile: true },
+  { to: '/advocate/challan', label: 'e-Challan', icon: Car },
   { to: '/advocate/wallet', label: 'Wallet', icon: Wallet, mobile: true },
   { to: '/advocate/help', label: 'Help desk', icon: Headset },
   { to: '/advocate/profile', label: 'Profile', icon: User, mobile: true },
@@ -41,15 +43,19 @@ export default function AdvocateArea({ me, meta, onLogout, onDeleteAccount, onRe
   const loc = useLocation()
   const nav = useNavigate()
   const title = NAV.find((n) => (n.end ? loc.pathname === n.to : loc.pathname.startsWith(n.to)))?.label ?? 'Advocate'
-  const cases = useCases()
+  const hasCasePerm = !!me.membership?.active && me.membership?.features?.receiveClientCases !== false
+  const canSeeCases = hasCasePerm || !!me.hasCommittedCases
+  const cases = useCases(canSeeCases)
   const user = { name: 'Adv. ' + me.user.name, photo: null, photoPath: me.hasPhoto ? '/advocate/photo' : null }
   return (
     <PortalShell nav={NAV} user={user} userId={me.user.id} title={title} roleLabel="Verified advocate" onLogout={onLogout}>
       <Routes>
         <Route index element={<Dashboard me={me} meta={meta} cases={cases} />} />
-        <Route path="cases" element={<Cases meta={meta} cases={cases} />} />
-        <Route path="cases/:id" element={<CaseDetail meta={meta} onChanged={cases.reload} />} />
-        <Route path="cases/:id/quote" element={<SendQuote meta={meta} onChanged={cases.reload} />} />
+        <Route path="cases" element={<Cases me={me} meta={meta} cases={cases} />} />
+        <Route path="cases/:id" element={<CaseDetail me={me} meta={meta} onChanged={cases.reload} />} />
+        <Route path="cases/:id/quote" element={<SendQuote me={me} meta={meta} onChanged={cases.reload} />} />
+        <Route path="challan" element={<Challan meta={meta} apiBase="/advocate" base="/advocate/challan" />} />
+        <Route path="challan/orders/:id" element={<ChallanOrder apiBase="/advocate" base="/advocate/challan" helpBase="/advocate/help" />} />
         <Route path="membership" element={<MembershipCardPage me={me} />} />
         <Route path="wallet" element={<WalletPage />} />
         <Route path="wallet/withdraw" element={<Withdraw meta={meta} />} />
@@ -67,12 +73,18 @@ export default function AdvocateArea({ me, meta, onLogout, onDeleteAccount, onRe
 }
 
 /** All my cases, refreshed live when the admin assigns one or a case changes. */
-function useCases() {
+function useCases(enabled = true) {
   const [list, setList] = useState(null)
   const [stats, setStats] = useState(null)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
   const reload = useCallback(async () => {
+    if (!enabled) {
+      setList([])
+      setStats(null)
+      setError('')
+      return
+    }
     try {
       const r = await userApi('/advocate/cases?tab=all&limit=50&page=1')
       setList(r.data)
@@ -81,9 +93,9 @@ function useCases() {
     } catch (e) {
       setError(errText(e))
     }
-  }, [])
+  }, [enabled])
   const loadMore = useCallback(async () => {
-    if (!stats || stats.page >= stats.pages || loadingMore) return
+    if (!enabled || !stats || stats.page >= stats.pages || loadingMore) return
     setLoadingMore(true)
     try {
       const r = await userApi('/advocate/cases?tab=all&limit=50&page=' + (stats.page + 1))
@@ -180,13 +192,38 @@ function Dashboard({ me, meta, cases }) {
           <img src={IMG.emblem} alt="" className="size-[26px]" />
           <span className="flex-1">
             <span className="block text-[13px] font-bold text-gold">
-              {m.planName} member · {m.memberId}
+              {m ? `${m.planName} member · ${m.memberId}` : 'Membership'}
             </span>
-            <span className="block text-[12px] font-medium text-on-ink-muted">Active till {dateShort(new Date(m.endAt).getTime())} · View card</span>
+            <span className="block text-[12px] font-medium text-on-ink-muted">
+              {m?.active
+                ? `Active till ${dateShort(new Date(m.endAt).getTime())}${m.durationLabel ? ' · ' + m.durationLabel : ''} · View card`
+                : m?.revoked
+                  ? 'Membership revoked · View details'
+                  : m
+                    ? `Expired ${dateShort(new Date(m.endAt).getTime())} · Renew now`
+                    : 'Choose a plan'}
+            </span>
           </span>
           <ChevronRight className="size-[18px] text-on-ink-muted" />
         </Link>
       </div>
+
+      {!m?.active ? (
+        <Note tone="orange">
+          {m?.revoked ? 'Your membership was revoked.' : 'Your membership has expired.'} You can still view and complete your existing active cases below, or{' '}
+          <Link to="/advocate/membership/plans" className="underline font-bold">
+            renew your plan
+          </Link>{' '}
+          to accept new requests.
+        </Note>
+      ) : m.features && (!m.features.listedInExplore || !m.features.receiveClientCases) ? (
+        <Note tone="gold">
+          Active plan permissions: Explore directory ({m.features.listedInExplore ? 'Included' : 'Not included'}) · Client cases ({m.features.receiveClientCases ? 'Included' : 'Not included'}).{' '}
+          <Link to="/advocate/membership/plans" className="underline font-bold">
+            Upgrade plan
+          </Link>
+        </Note>
+      ) : null}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
         <Stat label="Wallet balance" value={w ? inr(w.balance) : '—'} sub={w?.hold ? inr(w.hold) + ' on hold' : undefined} onClick={() => nav('/advocate/wallet')} />
@@ -197,7 +234,19 @@ function Dashboard({ me, meta, cases }) {
 
       <section className="flex flex-col gap-2.5">
         <SectionTitle title={'New requests · ' + groups.new.length} action="All cases" onAction={() => nav('/advocate/cases')} />
-        {groups.new.length === 0 ? (
+        {!m?.active || m.features?.receiveClientCases === false ? (
+          <Card className="p-4 flex flex-col items-start gap-2.5">
+            <p className="font-bold text-[14px]">
+              {!m?.active ? 'Renew your membership to accept new requests' : `Client cases are not included in your ${m.planName} plan`}
+            </p>
+            <p className="text-[13px] text-muted">
+              {!m?.active ? 'Your existing active cases remain accessible below.' : 'Upgrade to a plan with Client Cases enabled to receive requests and quote fees.'}
+            </p>
+            <Button size="sm" variant="line" onClick={() => nav('/advocate/membership/plans')}>
+              {!m?.active ? 'Renew plan' : 'View plans'}
+            </Button>
+          </Card>
+        ) : groups.new.length === 0 ? (
           <Card className="p-4 text-[13px] text-muted">No new requests right now. Our team assigns requests that match your practice areas and district.</Card>
         ) : (
           groups.new.map((c) => {
@@ -244,13 +293,22 @@ function Dashboard({ me, meta, cases }) {
           After platform commission ({pct(meta.rates.commission)}) and GST on the commission ({pct(meta.rates.gst)}). Open a wallet entry to see the breakup for that case.
         </p>
       </Card>
+
+      <Link to="/advocate/challan" className="relative h-[128px] rounded-2xl overflow-hidden bg-ink text-white p-5 pr-[118px] flex flex-col justify-center gap-1.5">
+        <GlowArt k="challan" className="absolute right-3 top-1/2 -translate-y-1/2 h-[72%] aspect-square" />
+        <span className="relative font-bold text-[16px]">Check and pay e-Challan</span>
+        <span className="relative text-[12px] text-on-ink">Add your vehicle. We pay the department for you.</span>
+        <span className="relative text-[12px] font-bold text-gold">Pay now ›</span>
+      </Link>
     </div>
   )
 }
 
 /* ---------------- cases (app: AdvCases) ---------------- */
 
-function Cases({ meta, cases }) {
+function Cases({ me, meta, cases }) {
+  const hasCasePerm = !!me.membership?.active && me.membership?.features?.receiveClientCases !== false
+  const canSeeCases = hasCasePerm || !!me.hasCommittedCases
   const [tab, setTab] = useState('active')
   const [rows, setRows] = useState(null)
   const [tabMeta, setTabMeta] = useState(null)
@@ -259,6 +317,12 @@ function Cases({ meta, cases }) {
   const apiTab = tab === 'done' ? 'completed' : tab
 
   const reload = useCallback(async () => {
+    if (!canSeeCases || (tab === 'new' && !hasCasePerm)) {
+      setRows([])
+      setTabMeta(null)
+      setError('')
+      return
+    }
     try {
       const r = await userApi('/advocate/cases?tab=' + apiTab + '&limit=25&page=1')
       setRows(r.data)
@@ -267,7 +331,7 @@ function Cases({ meta, cases }) {
     } catch (e) {
       setError(errText(e))
     }
-  }, [apiTab])
+  }, [apiTab, canSeeCases, hasCasePerm, tab])
 
   const loadMore = useCallback(async () => {
     if (!tabMeta || tabMeta.page >= tabMeta.pages || loadingMore) return
@@ -297,6 +361,20 @@ function Cases({ meta, cases }) {
 
   const counts = tabMeta?.counts ?? cases.stats?.counts
   const shown = rows ?? []
+  if (!canSeeCases) {
+    return (
+      <div className="flex flex-col gap-4">
+        <PageHead title="Cases" />
+        <Card className="p-5 flex flex-col items-start gap-2.5">
+          <p className="font-bold text-[15px]">Client cases are not included in your {me.membership?.planName ?? 'current'} plan</p>
+          <p className="text-[13.5px] text-muted">Upgrade to a membership plan that includes receiving and handling client cases.</p>
+          <Link to="/advocate/membership/plans">
+            <Button size="sm">Upgrade plan</Button>
+          </Link>
+        </Card>
+      </div>
+    )
+  }
   return (
     <div className="flex flex-col gap-4">
       <PageHead title="Cases" />
@@ -311,7 +389,17 @@ function Cases({ meta, cases }) {
           </button>
         ))}
       </div>
-      {error ? (
+      {tab === 'new' && !hasCasePerm ? (
+        <Card className="p-5 flex flex-col items-start gap-2.5">
+          <p className="font-bold text-[15px]">
+            {!me.membership?.active ? 'Renew your membership to accept new requests' : 'New requests require Client Cases on your plan'}
+          </p>
+          <p className="text-[13.5px] text-muted">Your existing active and completed cases remain accessible in the other tabs.</p>
+          <Link to="/advocate/membership/plans">
+            <Button size="sm">{!me.membership?.active ? 'Renew plan' : 'Upgrade plan'}</Button>
+          </Link>
+        </Card>
+      ) : error ? (
         <Card className="p-5 flex items-center justify-between gap-3">
           <span className="text-[14px] text-muted">{error}</span>
           <Button size="sm" variant="line" onClick={reload}>
@@ -345,11 +433,14 @@ function Cases({ meta, cases }) {
 function useCase(id) {
   const [c, setC] = useState(null)
   const [error, setError] = useState('')
+  const [errorCode, setErrorCode] = useState('')
   const load = useCallback(async () => {
     try {
       setC((await userApi('/advocate/cases/' + id)).data)
       setError('')
+      setErrorCode('')
     } catch (e) {
+      setErrorCode(e.code ?? '')
       setError(e.status === 404 ? 'notfound' : errText(e))
     }
   }, [id])
@@ -357,20 +448,34 @@ function useCase(id) {
     load()
   }, [load])
   useLive('user', { 'request:update': (p) => p.number === id && load(), reconnect: load })
-  return { c, setC, error, load }
+  return { c, setC, error, errorCode, load }
 }
 
-function CaseDetail({ meta, onChanged }) {
+function CaseDetail({ me, meta, onChanged }) {
   const { id } = useParams()
   const nav = useNavigate()
   const toast = useToast()
-  const { c, setC, error, load } = useCase(id)
+  const { c, setC, error, errorCode, load } = useCase(id)
+  const caseFile = useCaseFileData(c && c.status !== 'new' && c.status !== 'declined' ? '/advocate/cases/' + id + '/case-file' : null, id)
   const [declining, setDeclining] = useState(false)
   const [confirmDone, setConfirmDone] = useState(false)
   const [busy, setBusy] = useState(false)
   const [preview, setPreview] = useState(null)
 
   if (error === 'notfound') return <Navigate to="/advocate/cases" replace />
+  if (errorCode === 'FEATURE_NOT_INCLUDED' || errorCode === 'NO_MEMBERSHIP') {
+    return (
+      <Card className="p-6 flex flex-col items-start gap-3">
+        <p className="font-bold">
+          {!me.membership?.active ? 'Active membership required for new cases' : `Client cases are not included in your ${me.membership?.planName} plan`}
+        </p>
+        <p className="text-[14px] text-muted">{error}</p>
+        <Link to="/advocate/membership/plans">
+          <Button size="sm">{!me.membership?.active ? 'Renew membership' : 'Upgrade plan'}</Button>
+        </Link>
+      </Card>
+    )
+  }
   if (error)
     return (
       <Card className="p-6 flex flex-col items-start gap-3">
@@ -474,6 +579,25 @@ function CaseDetail({ meta, onChanged }) {
               You declined this request{c.declineReason ? ': ' + c.declineReason : ''}. It went back to the admin queue.
             </Note>
           )}
+
+          {c.status !== 'new' && c.status !== 'declined' ? (
+            <CaseFileSection
+              caseFile={caseFile.data}
+              loading={caseFile.loading}
+              error={caseFile.error}
+              onRetry={caseFile.reload}
+              fileUrlLoader={userFileUrl}
+              fileBasePath={'/advocate/cases/' + c.id + '/case-file'}
+              canAdd={ACTIVE.includes(c.status)}
+              stageOptions={(meta?.caseStages ?? CASE_STAGES).filter((s) => s !== 'Admin note')}
+              onAddEntry={async (payload) => {
+                await userApi('/advocate/cases/' + c.id + '/case-file', { method: 'POST', body: payload })
+                caseFile.reload()
+                load()
+                onChanged()
+              }}
+            />
+          ) : null}
 
           {pay ? (
             <Card className="p-4 flex flex-col gap-2">
@@ -579,15 +703,28 @@ function DoneDialog({ open, busy, onClose, onConfirm }) {
   )
 }
 
-function SendQuote({ meta, onChanged }) {
+function SendQuote({ me, meta, onChanged }) {
   const { id } = useParams()
   const nav = useNavigate()
   const toast = useToast()
-  const { c, error, load } = useCase(id)
+  const { c, error, errorCode, load } = useCase(id)
   const [fee, setFee] = useState('')
   const [scope, setScope] = useState('')
   const [busy, setBusy] = useState(false)
   if (error === 'notfound') return <Navigate to="/advocate/cases" replace />
+  if (errorCode === 'FEATURE_NOT_INCLUDED' || errorCode === 'NO_MEMBERSHIP') {
+    return (
+      <Card className="p-6 flex flex-col items-start gap-3">
+        <p className="font-bold">
+          {!me.membership?.active ? 'Active membership required for new cases' : `Client cases are not included in your ${me.membership?.planName} plan`}
+        </p>
+        <p className="text-[14px] text-muted">{error}</p>
+        <Link to="/advocate/membership/plans">
+          <Button size="sm">{!me.membership?.active ? 'Renew membership' : 'Upgrade plan'}</Button>
+        </Link>
+      </Card>
+    )
+  }
   if (error)
     return (
       <Card className="p-6 flex flex-col items-start gap-3">
@@ -639,6 +776,21 @@ function SendQuote({ meta, onChanged }) {
 
 function MembershipCardPage({ me }) {
   const m = me.membership
+  if (!m) {
+    return (
+      <div className="flex flex-col gap-4 max-w-xl">
+        <PageHead title="Membership card" back />
+        <Card className="p-5 flex flex-col items-start gap-3">
+          <p className="font-bold text-[15px]">No active membership</p>
+          <p className="text-[13.5px] text-muted">Choose a membership plan to activate plan features.</p>
+          <Link to="/advocate/membership/plans">
+            <Button size="sm">Choose a plan</Button>
+          </Link>
+        </Card>
+      </div>
+    )
+  }
+  const mf = m.active ? m.features : m.planFeatures
   return (
     <div className="flex flex-col gap-4 max-w-xl">
       <PageHead title="Membership card" back />
@@ -660,13 +812,59 @@ function MembershipCardPage({ me }) {
         </div>
       </div>
       <Card className="p-4 flex flex-col gap-2.5">
-        <BillRow label="Plan" value={m.planName} />
+        <BillRow label="Plan" value={m.planName + (m.durationLabel ? ' (' + m.durationLabel + ')' : '')} />
         <BillRow label="Member ID" value={m.memberId} />
         <BillRow label="Started" value={dateShort(new Date(m.startAt).getTime())} />
         <BillRow label="Valid till" value={dateShort(new Date(m.endAt).getTime())} />
-        <BillRow label="Status" value={m.active ? 'Active' : 'Expired'} tone={m.active ? 'green' : undefined} />
+        <BillRow label="Status" value={m.active ? 'Active' : m.revoked ? 'Revoked' : 'Expired'} tone={m.active ? 'green' : undefined} />
       </Card>
-      <Note icon={ShieldCheck}>Renewing extends your membership from the current end date.</Note>
+      <Card className="p-4 flex flex-col gap-2.5">
+        <p className="text-[14px] font-bold">Plan permissions & benefits</p>
+        {[
+          { key: 'listedInExplore', label: 'Listed in Explore directory' },
+          { key: 'receiveClientCases', label: 'Receive & handle client cases' },
+        ].map((f) => {
+          const on = m.active && (mf ? !!mf[f.key] : true)
+          return (
+            <p key={f.key} className={cx('flex items-center gap-2.5 text-[13px] font-medium', on ? 'text-text-2' : 'text-muted')}>
+              {on ? <Check className="size-[18px] text-green shrink-0" /> : <X className="size-[18px] text-muted shrink-0" />}
+              <span className={on ? undefined : 'line-through'}>{f.label}</span>
+              {!on ? <span className="text-[11px] font-semibold text-muted">({m.active ? 'Not included' : 'Inactive'})</span> : null}
+            </p>
+          )
+        })}
+        {(m.benefits ?? []).map((b) => (
+          <p key={b} className="flex items-center gap-2.5 text-[13px] font-medium text-text-2">
+            <Check className="size-[18px] text-green shrink-0" /> {b}
+          </p>
+        ))}
+      </Card>
+      {m.upcoming?.length ? (
+        <Card className="p-4 flex flex-col gap-3">
+          <p className="text-[14px] font-bold">Upcoming stacked memberships</p>
+          {m.upcoming.map((u, idx) => (
+            <div key={idx} className="border-t border-line-soft pt-2.5 first:border-0 first:pt-0 flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[13.5px] font-bold">
+                  {u.planName} ({u.durationLabel})
+                </p>
+                <Pill tone="gold" dot={false}>
+                  Queued
+                </Pill>
+              </div>
+              <p className="text-[12.5px] text-muted">
+                Starts {dateShort(new Date(u.startAt).getTime())} · Valid till {dateShort(new Date(u.endAt).getTime())}
+              </p>
+              <p className="text-[12px] text-text-2">
+                Explore: {u.features?.listedInExplore ? 'Included' : 'Not included'} · Client cases: {u.features?.receiveClientCases ? 'Included' : 'Not included'}
+              </p>
+            </div>
+          ))}
+        </Card>
+      ) : null}
+      <Note icon={ShieldCheck}>
+        Renewing extends your membership from the end of your latest period ({dateShort(new Date(m.totalEndAt ?? m.endAt).getTime())}).
+      </Note>
       <Link to="/advocate/membership/plans">
         <Button variant="line" className="w-full">
           Renew or change plan
@@ -1030,6 +1228,7 @@ function Profile({ me, meta, onLogout, onDeleteAccount }) {
       </Card>
       <Card className="overflow-hidden">
         {row(IdCard, 'Membership card', me.membership.planName + ' · ' + me.membership.memberId, () => nav('/advocate/membership'))}
+        {row(Car, 'e-Challan', 'Vehicles and challan receipts', () => nav('/advocate/challan'))}
         {row(FileText, 'My invoices', 'GST invoices for memberships', () => nav('/advocate/invoices'))}
         {row(FileCheck, 'My documents', me.documents.every((d) => d.status === 'approved') ? 'All approved' : 'View verification status', () => document.getElementById('adv-docs')?.scrollIntoView({ behavior: 'smooth' }))}
         {row(Briefcase, 'Practice details', me.practice.map((k) => catOf(meta, k).short).join(', '), () => setShowPractice((v) => !v))}
@@ -1043,6 +1242,7 @@ function Profile({ me, meta, onLogout, onDeleteAccount }) {
           <BillRow label="Courts" value={me.courts || '—'} />
           <BillRow label="District" value={me.district || '—'} />
           <BillRow label="Enrolment no." value={me.enrolmentNumber || '—'} />
+          <BillRow label="COP no." value={me.copNumber || '—'} />
         </Card>
       ) : null}
       <DocsList me={me} />

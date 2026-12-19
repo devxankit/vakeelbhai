@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useLocation } from 'react-router-dom'
-import { ArrowLeft, Camera, Check, Clock, FileCheck, IdCard, Image as ImageIcon, LogOut, MessageCircle, Pencil, RotateCcw, ShieldCheck, TriangleAlert, XCircle } from 'lucide-react'
+import { ArrowLeft, Camera, Check, Clock, FileCheck, IdCard, Image as ImageIcon, LogOut, MessageCircle, Pencil, RotateCcw, ShieldCheck, TriangleAlert, X, XCircle } from 'lucide-react'
 import { Button, Card, CategoryArt, Field, Note, PageLoader, Pill, Radio, Select, Timeline, Wordmark, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import AdvocateArea from './AdvocateArea'
-import { DISTRICTS, DOC_STEPS, IMG, STATES, withValue } from '@/lib/catalog'
+import { districtsForState, DOC_STEPS, IMG, resolveDistrictForState, STATES, withValue } from '@/lib/catalog'
 import { errText, publicApi, refreshUser, uploadForm, userApi, userFileUrl, userSession } from '@/lib/api'
 import { closeLive, useLive } from '@/lib/live'
 import { getSavedWebFcmToken, registerFCMToken, setupForegroundNotificationHandler, unregisterFCMToken } from '@/services/pushNotificationService'
@@ -19,7 +19,7 @@ import { inr } from '@/lib/money'
  * Data comes from the real API. Buying a plan arrives with the payments module.
  */
 
-const TOTAL_STEPS = 8
+const TOTAL_STEPS = 9
 const MAX_MB = 5
 
 export default function AdvocatePortal() {
@@ -51,6 +51,15 @@ export default function AdvocatePortal() {
       .then((d) => (d.user?.role === 'advocate' ? load() : setMe(null)))
       .catch((e) => setMe(e?.code === 'ACCOUNT_BLOCKED' ? 'blocked' : null))
   }, [load])
+
+  useLive(
+    'user',
+    {
+      notification: (n) => ['verification', 'membership'].includes(n?.link?.kind) && load(),
+      reconnect: load,
+    },
+    !!(me && me !== 'blocked'),
+  )
 
   const logout = async () => {
     const fcmToken = getSavedWebFcmToken()
@@ -99,8 +108,10 @@ export default function AdvocatePortal() {
       </Shell>
     )
   if (me === undefined || !meta) return <PageLoader />
-  // Verified with an active membership: the app's main tabs (AdvTabs).
-  if (me.verification.status === 'approved' && me.membership?.active) return <AdvocateArea me={me} meta={meta} onLogout={logout} onDeleteAccount={deleteAccount} onRefresh={load} />
+  // Verified with an active membership, or holding committed in-progress cases that must be completed.
+  if (me.verification.status === 'approved' && (me.membership?.active || me.hasCommittedCases)) {
+    return <AdvocateArea me={me} meta={meta} onLogout={logout} onDeleteAccount={deleteAccount} onRefresh={load} />
+  }
 
   return (
     <Shell me={me} onLogout={logout}>
@@ -206,19 +217,19 @@ function BottomBar({ children, hint }) {
 /* ---------------- registration: steps 1 to 8 ---------------- */
 
 function Registration({ me, meta, setMe }) {
-  // step: 1 details · 2 practice · 3..7 documents · 8 review
+  // step: 1 details · 2 practice · 3..8 documents · 9 review
   const [step, setStep] = useState(() => {
     const m = me.missing
     if (m.some((x) => ['name', 'email', 'address', 'state', 'district', 'photo'].includes(x))) return 1
-    if (m.some((x) => ['practice', 'experienceYears', 'courts', 'enrolmentNumber'].includes(x))) return 2
+    if (m.some((x) => ['practice', 'experienceYears', 'courts', 'enrolmentNumber', 'copNumber'].includes(x))) return 2
     const firstDoc = me.documents.findIndex((d) => d.status === 'missing')
-    return firstDoc >= 0 ? 3 + firstDoc : 8
+    return firstDoc >= 0 ? 3 + firstDoc : 9
   })
   const back = step > 1 ? () => setStep(step - 1) : undefined
   const wa = meta.supportWhatsApp
   if (step === 1) return <DetailsStep me={me} meta={meta} setMe={setMe} wa={wa} onNext={() => setStep(2)} />
   if (step === 2) return <PracticeStep me={me} meta={meta} setMe={setMe} wa={wa} onBack={back} onNext={() => setStep(3)} />
-  if (step <= 7) return <DocStep key={step} i={step - 3} me={me} setMe={setMe} wa={wa} onBack={back} onNext={() => setStep(step + 1)} />
+  if (step <= 8) return <DocStep key={step} i={step - 3} me={me} setMe={setMe} wa={wa} onBack={back} onNext={() => setStep(step + 1)} />
   return <ReviewStep me={me} meta={meta} setMe={setMe} wa={wa} onBack={back} goTo={setStep} />
 }
 
@@ -272,11 +283,22 @@ function useSave(setMe) {
 
 /* 1. details + profile photo */
 function DetailsStep({ me, meta, setMe, wa, onNext }) {
-  const [f, setF] = useState({ name: me.user.name, email: me.user.email, address: me.address, state: me.state || 'Madhya Pradesh', district: me.district || 'Indore' })
+  const initState = me.state || 'Madhya Pradesh'
+  const initDistrict = resolveDistrictForState(initState, me.district || 'Indore', meta?.districts)
+  const [f, setF] = useState({ name: me.user.name, email: me.user.email, address: me.address, state: initState, district: initDistrict })
   const [photoV, setPhotoV] = useState(0)
   const { busy, error, save } = useSave(setMe)
   const pic = useImagePick('/advocate/photo', (d) => (setMe(d), setPhotoV((v) => v + 1)))
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
+  const districtOptions = districtsForState(f.state, meta?.districts, f.district)
+  const onStateChange = (e) => {
+    const nextState = e.target.value
+    setF((prev) => ({
+      ...prev,
+      state: nextState,
+      district: resolveDistrictForState(nextState, prev.district, meta?.districts),
+    }))
+  }
   const strippedName = f.name.trim().replace(/^adv\.?\s*/i, '')
   const ok = strippedName.length >= 3 && /\S+@\S+\.\S+/.test(f.email) && f.address.trim().length >= 5 && me.hasPhoto
   return (
@@ -301,8 +323,8 @@ function DetailsStep({ me, meta, setMe, wa, onNext }) {
       <Field label="Email" type="email" value={f.email} onChange={set('email')} maxLength={120} placeholder="name@example.com" autoComplete="email" />
       <Field label="Address" value={f.address} onChange={set('address')} maxLength={300} placeholder="Chamber or office address" />
       <div className="grid grid-cols-2 gap-3">
-        <Select label="State" value={f.state} onChange={set('state')} options={withValue(meta?.states ?? STATES, f.state)} />
-        <Select label="District" value={f.district} onChange={set('district')} options={withValue(meta?.districts ?? DISTRICTS, f.district)} />
+        <Select label="State" value={f.state} onChange={onStateChange} options={withValue(meta?.states ?? STATES, f.state)} />
+        <Select label="District" value={f.district} onChange={set('district')} options={districtOptions} />
       </div>
       <p className="text-[12px] text-muted">Mobile: +91 {phonePretty(me.user.phone)}</p>
       {error ? <Note tone="orange">{error}</Note> : null}
@@ -316,13 +338,246 @@ function DetailsStep({ me, meta, setMe, wa, onNext }) {
 }
 
 /* 2. practice */
+const COURT_LEVELS = [
+  { key: 'supreme', label: 'Supreme Court' },
+  { key: 'high', label: 'High Court' },
+  { key: 'district', label: 'District Court' },
+  { key: 'tehsil', label: 'Tehsil Court' },
+]
+
+function fallbackCourtLocations(meta) {
+  if (meta?.courtLocations?.length) return meta.courtLocations
+  return (meta?.states?.length ? meta.states : STATES).map((s) => ({
+    state: s,
+    highCourts: [`${s} High Court`],
+    districts: districtsForState(s).map((d) => ({ name: d, tehsils: [] })),
+  }))
+}
+
+function CourtPicker({ me, meta, value, onChange }) {
+  const locations = fallbackCourtLocations(meta)
+  const list = value ?? []
+
+  const [levels, setLevels] = useState(() => {
+    const ls = [...new Set(list.map((c) => c.level).filter(Boolean))]
+    return ls.length ? ls : me.district ? ['district'] : []
+  })
+  const initState =
+    list.find((c) => c.state)?.state ||
+    (locations.some((l) => l.state === me.state) ? me.state : locations[0]?.state || 'Madhya Pradesh')
+  const [stateName, setStateName] = useState(initState)
+
+  const stateEntry = locations.find((l) => l.state === stateName) ?? locations[0]
+  const highCourts = stateEntry?.highCourts ?? []
+  const districts = stateEntry?.districts ?? []
+
+  const [bench, setBench] = useState(() => list.find((c) => c.level === 'high')?.bench || highCourts[0] || '')
+  const [district, setDistrict] = useState(() => {
+    const existing = list.find((c) => c.district)?.district
+    if (existing && districts.some((d) => d.name === existing)) return existing
+    if (me.district && districts.some((d) => d.name === me.district)) return me.district
+    return districts[0]?.name || me.district || ''
+  })
+  const [tehsils, setTehsils] = useState(() => list.filter((c) => c.level === 'tehsil' && c.tehsil).map((c) => c.tehsil))
+  const [customTehsil, setCustomTehsil] = useState('')
+
+  const distEntry = districts.find((d) => d.name === district) ?? districts[0]
+  const tehsilOptions = distEntry?.tehsils ?? []
+
+  const sync = (nextLevels, nextState, nextBench, nextDistrict, nextTehsils) => {
+    const out = []
+    if (nextLevels.includes('supreme')) out.push({ level: 'supreme' })
+    if (nextLevels.includes('high') && nextState && nextBench) out.push({ level: 'high', state: nextState, bench: nextBench })
+    if (nextLevels.includes('district') && nextState && nextDistrict) out.push({ level: 'district', state: nextState, district: nextDistrict })
+    if (nextLevels.includes('tehsil') && nextState && nextDistrict) {
+      for (const t of nextTehsils) out.push({ level: 'tehsil', state: nextState, district: nextDistrict, tehsil: t })
+    }
+    onChange({ levels: nextLevels, entries: out })
+  }
+
+  useEffect(() => {
+    sync(levels, stateName, bench, district, tehsils)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const toggleLevel = (lvl) => {
+    const next = levels.includes(lvl) ? levels.filter((x) => x !== lvl) : [...levels, lvl]
+    let nextBench = bench
+    if (lvl === 'high' && !nextBench && highCourts[0]) nextBench = highCourts[0]
+    let nextDist = district
+    if ((lvl === 'district' || lvl === 'tehsil') && !nextDist && districts[0]?.name) nextDist = districts[0].name
+    if (nextBench !== bench) setBench(nextBench)
+    if (nextDist !== district) setDistrict(nextDist)
+    setLevels(next)
+    sync(next, stateName, nextBench, nextDist, tehsils)
+  }
+
+  const handleStateChange = (nextState) => {
+    const sObj = locations.find((l) => l.state === nextState)
+    const nextBench = sObj?.highCourts?.[0] ?? ''
+    const nextDist = sObj?.districts?.some((d) => d.name === district) ? district : sObj?.districts?.[0]?.name ?? ''
+    setStateName(nextState)
+    setBench(nextBench)
+    setDistrict(nextDist)
+    setTehsils([])
+    sync(levels, nextState, nextBench, nextDist, [])
+  }
+
+  const handleDistrictChange = (nextDist) => {
+    setDistrict(nextDist)
+    setTehsils([])
+    sync(levels, stateName, bench, nextDist, [])
+  }
+
+  const addTehsil = (t) => {
+    const val = t.trim()
+    if (!val || tehsils.includes(val)) return
+    const next = [...tehsils, val]
+    setTehsils(next)
+    sync(levels, stateName, bench, district, next)
+  }
+
+  const removeTehsil = (t) => {
+    const next = tehsils.filter((x) => x !== t)
+    setTehsils(next)
+    sync(levels, stateName, bench, district, next)
+  }
+
+  const needsState = levels.some((l) => l === 'high' || l === 'district' || l === 'tehsil')
+  const needsDistrict = levels.includes('district') || levels.includes('tehsil')
+  const availTehsils = tehsilOptions.filter((t) => !tehsils.includes(t))
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1.5">
+        <p className="text-[13px] font-semibold text-text-2">Court(s) where you practise</p>
+        <div className="flex flex-wrap gap-2">
+          {COURT_LEVELS.map((c) => {
+            const on = levels.includes(c.key)
+            return (
+              <button
+                key={c.key}
+                type="button"
+                role="checkbox"
+                aria-checked={on}
+                onClick={() => toggleLevel(c.key)}
+                className={cx(
+                  'h-9 px-3 rounded-xl text-[13px] font-semibold inline-flex items-center gap-1.5 border transition-colors',
+                  on ? 'bg-gold-tint border-ink border-2 text-ink' : 'bg-white border-line text-text-2',
+                )}>
+                {on ? <Check className="size-3.5" /> : null}
+                {c.label}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
+      {needsState ? (
+        <div className="flex flex-nowrap items-end gap-2.5 overflow-x-auto pb-1">
+          <div className="min-w-[140px] flex-1">
+            <Select
+              label="State"
+              value={stateName}
+              onChange={(e) => handleStateChange(e.target.value)}
+              options={withValue(locations.map((l) => l.state), stateName)}
+            />
+          </div>
+
+          {levels.includes('high') ? (
+            <div className="min-w-[170px] flex-1">
+              <Select
+                label="High Court"
+                value={bench}
+                onChange={(e) => {
+                  setBench(e.target.value)
+                  sync(levels, stateName, e.target.value, district, tehsils)
+                }}
+                options={highCourts.length ? withValue(highCourts, bench) : [{ value: '', label: 'Select state first' }]}
+              />
+            </div>
+          ) : null}
+
+          {needsDistrict ? (
+            <div className="min-w-[140px] flex-1">
+              <Select
+                label="District"
+                value={district}
+                onChange={(e) => handleDistrictChange(e.target.value)}
+                options={districts.length ? withValue(districts.map((d) => d.name), district) : [{ value: '', label: 'Select district' }]}
+              />
+            </div>
+          ) : null}
+
+          {levels.includes('tehsil') ? (
+            tehsilOptions.length ? (
+              <div className="min-w-[145px] flex-1">
+                <Select
+                  label="Tehsil(s)"
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) addTehsil(e.target.value)
+                  }}
+                  options={[
+                    { value: '', label: availTehsils.length ? '+ Add tehsil' : 'All added' },
+                    ...availTehsils.map((t) => ({ value: t, label: t })),
+                  ]}
+                />
+              </div>
+            ) : (
+              <div className="min-w-[165px] flex-1 flex gap-1.5 items-end">
+                <div className="flex-1">
+                  <Field label="Tehsil(s)" value={customTehsil} onChange={(e) => setCustomTehsil(e.target.value)} placeholder="Tehsil name" />
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="line"
+                  disabled={!customTehsil.trim()}
+                  onClick={() => {
+                    addTehsil(customTehsil)
+                    setCustomTehsil('')
+                  }}>
+                  Add
+                </Button>
+              </div>
+            )
+          ) : null}
+        </div>
+      ) : null}
+
+      {levels.includes('tehsil') && tehsils.length ? (
+        <div className="flex flex-wrap gap-1.5">
+          {tehsils.map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => removeTehsil(t)}
+              className="h-7 px-2.5 rounded-lg bg-gold-tint border border-ink/30 text-[12px] font-semibold inline-flex items-center gap-1.5">
+              {t}
+              <X className="size-3.5" />
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 function PracticeStep({ me, meta, setMe, wa, onBack, onNext }) {
   const [practice, setPractice] = useState(me.practice)
   const [years, setYears] = useState(me.experienceYears == null ? '' : String(me.experienceYears))
-  const [courts, setCourts] = useState(me.courts || (me.district ? me.district + ' District Court' : ''))
+  const [courtState, setCourtState] = useState(() => ({ levels: [], entries: me.courtList ?? [] }))
   const [enrol, setEnrol] = useState(me.enrolmentNumber)
+  const [cop, setCop] = useState(me.copNumber ?? '')
   const { busy, error, save } = useSave(setMe)
-  const ok = practice.length > 0 && practice.length <= 7 && /^\d{1,2}$/.test(years) && Number(years) <= 70 && courts.trim().length > 2 && enrol.trim().length >= 5
+  const courtsValid =
+    courtState.levels.length > 0 &&
+    courtState.entries.length > 0 &&
+    (!courtState.levels.includes('high') || courtState.entries.some((c) => c.level === 'high' && c.bench)) &&
+    (!courtState.levels.includes('district') || courtState.entries.some((c) => c.level === 'district' && c.district)) &&
+    (!courtState.levels.includes('tehsil') || courtState.entries.some((c) => c.level === 'tehsil' && c.tehsil))
+  const ok = practice.length > 0 && practice.length <= 7 && /^\d{1,2}$/.test(years) && Number(years) <= 70 && courtsValid && enrol.trim().length >= 5 && cop.trim().length >= 3
   return (
     <div className="flex flex-col gap-4">
       <StepHeader step={2} title="Your practice" sub="We send you requests from these areas only" onBack={onBack} support={wa} />
@@ -349,11 +604,12 @@ function PracticeStep({ me, meta, setMe, wa, onBack, onNext }) {
         })}
       </div>
       <Field label="Years of practice" inputMode="numeric" value={years} onChange={(e) => setYears(e.target.value.replace(/\D/g, '').slice(0, 2))} placeholder="e.g. 8" />
-      <Field label="Court(s) where you practise" value={courts} onChange={(e) => setCourts(e.target.value)} maxLength={200} placeholder="e.g. Indore District Court" />
+      <CourtPicker me={me} meta={meta} value={me.courtList} onChange={setCourtState} />
       <Field label="Bar enrolment number" value={enrol} onChange={(e) => setEnrol(e.target.value.toUpperCase())} maxLength={40} placeholder="e.g. MP/1287/2014" />
+      <Field label="COP (Certificate of Practice) number" value={cop} onChange={(e) => setCop(e.target.value.toUpperCase())} maxLength={40} placeholder="e.g. COP/1234/2020" />
       {error ? <Note tone="orange">{error}</Note> : null}
       <BottomBar>
-        <Button size="lg" loading={busy} disabled={!ok} onClick={() => save({ practice, experienceYears: Number(years), courts: courts.trim(), enrolmentNumber: enrol.trim() }, onNext)}>
+        <Button size="lg" loading={busy} disabled={!ok} onClick={() => save({ practice, experienceYears: Number(years), courts: courtState.entries, enrolmentNumber: enrol.trim(), copNumber: cop.trim() }, onNext)}>
           Next: documents
         </Button>
       </BottomBar>
@@ -446,7 +702,7 @@ function ReviewStep({ me, meta, setMe, wa, onBack, goTo }) {
   }
   return (
     <div className="flex flex-col gap-4">
-      <StepHeader step={8} title="Review and submit" sub="Check everything once. Our team verifies it within 12 to 24 hours." onBack={onBack} support={wa} />
+      <StepHeader step={9} title="Review and submit" sub="Check everything once. Our team verifies it within 12 to 24 hours." onBack={onBack} support={wa} />
       <Card className="p-4 flex items-center gap-3">
         {me.hasPhoto ? <SecureImage load={userFileUrl} path="/advocate/photo" alt="" className="size-[52px] rounded-full object-cover ring-2 ring-gold" /> : <span className="size-[52px] rounded-full bg-surface-2" />}
         <div className="flex-1 min-w-0">
@@ -455,7 +711,7 @@ function ReviewStep({ me, meta, setMe, wa, onBack, goTo }) {
             {me.practice.map((k) => cats[k] ?? k).join(', ')} · {me.experienceYears} yrs
           </p>
           <p className="text-[12px] text-muted">
-            {me.enrolmentNumber} · {me.district}
+            {me.enrolmentNumber}{me.copNumber ? ' · COP ' + me.copNumber : ''} · {me.district}
           </p>
         </div>
         <button onClick={() => goTo(1)} aria-label="Edit details" className="grid size-10 place-items-center rounded-xl border border-line">
@@ -503,26 +759,33 @@ const DOC_PILL = { approved: ['green', 'Approved'], reupload: ['orange', 'Retake
 /** The app's AdvStatus screen, plus "rejected", which the server can also return. */
 function Status({ me, meta, onRetake, onPlans }) {
   const v = me.verification
+  const m = me.membership
   const ok = v.status === 'approved'
   const re = v.status === 'reupload'
   const no = v.status === 'rejected'
   const retakes = me.documents.map((d, i) => ({ d, i })).filter((x) => x.d.status === 'reupload')
-  const Icon = ok ? ShieldCheck : no ? XCircle : Clock
+  const Icon = m?.revoked ? XCircle : ok ? ShieldCheck : no ? XCircle : Clock
   return (
     <div className="flex flex-col gap-3.5">
       <div className="bg-ink rounded-2xl p-5 text-white flex flex-col gap-2">
-        <span className={cx('grid size-11 place-items-center rounded-xl border-[1.5px]', ok ? 'border-green' : no ? 'border-red' : 'border-gold')}>
-          <Icon className={cx('size-[22px]', ok ? 'text-green' : no ? 'text-red' : 'text-gold')} />
+        <span className={cx('grid size-11 place-items-center rounded-xl border-[1.5px]', m?.revoked ? 'border-red' : ok ? 'border-green' : no ? 'border-red' : 'border-gold')}>
+          <Icon className={cx('size-[22px]', m?.revoked ? 'text-red' : ok ? 'text-green' : no ? 'text-red' : 'text-gold')} />
         </span>
-        <h1 className="font-serif font-bold text-[21px]">{ok ? 'You are verified' : re ? 'Almost there' : no ? 'Verification not approved' : 'Verification in progress'}</h1>
+        <h1 className="font-serif font-bold text-[21px]">
+          {m?.revoked ? 'Membership revoked' : ok && m ? 'Membership expired' : ok ? 'You are verified' : re ? 'Almost there' : no ? 'Verification not approved' : 'Verification in progress'}
+        </h1>
         <p className="text-[14px] text-on-ink-muted leading-relaxed">
-          {ok
-            ? 'Your documents are approved. Choose a membership to start receiving client requests.'
-            : re
-              ? 'Our team needs ' + (retakes.length === 1 ? 'one document' : retakes.length + ' documents') + ' again. Retake ' + (retakes.length === 1 ? 'it' : 'them') + ' and we will finish the check.'
-              : no
-                ? v.reason || 'Our team could not verify your details.'
-                : 'Our team is checking your Bar Council documents. This usually takes 12 to 24 hours.'}
+          {m?.revoked
+            ? 'Your membership was revoked' + (m.revokeReason ? ': ' + m.revokeReason : '.') + ' Choose a plan below to reactivate.'
+            : ok && m
+              ? 'Your ' + m.planName + ' membership expired on ' + dateShort(new Date(m.endAt).getTime()) + '. Renew to restore your plan features.'
+              : ok
+                ? 'Your documents are approved. Choose a membership to activate plan features.'
+                : re
+                  ? 'Our team needs ' + (retakes.length === 1 ? 'one document' : retakes.length + ' documents') + ' again. Retake ' + (retakes.length === 1 ? 'it' : 'them') + ' and we will finish the check.'
+                  : no
+                    ? v.reason || 'Our team could not verify your details.'
+                    : 'Our team is checking your Bar Council documents. This usually takes 12 to 24 hours.'}
         </p>
       </div>
 
@@ -599,6 +862,11 @@ function Status({ me, meta, onRetake, onPlans }) {
   )
 }
 
+const PLAN_FEATURES = [
+  { key: 'listedInExplore', label: 'Listed in Explore directory' },
+  { key: 'receiveClientCases', label: 'Receive & handle client cases' },
+]
+
 /**
  * The app's Plans screen (first membership, or renewal). Paying runs through the gateway and
  * the server activates the membership only after verifying the payment (SOW 4.4).
@@ -607,6 +875,11 @@ export function Plans({ me, meta, onBack, renew = false, onPaid }) {
   const toast = useToast()
   const plans = meta.plans
   const [planId, setPlanId] = useState(() => (plans.find((p) => p.best) ?? plans[0])?.id)
+  useEffect(() => {
+    if ((!planId || !plans.some((p) => p.id === planId)) && plans.length) {
+      setPlanId((plans.find((p) => p.best) ?? plans[0])?.id)
+    }
+  }, [planId, plans])
   const [paying, setPaying] = useState(false)
   const [code, setCode] = useState('')
   const { pay, dialog } = useGatewayPay()
@@ -669,7 +942,7 @@ export function Plans({ me, meta, onBack, renew = false, onPaid }) {
                   <span className="text-[15px] font-bold">{p.name}</span>
                   {p.best ? <span className="rounded-md bg-gold-tint px-1.5 py-0.5 text-[10.5px] font-bold text-gold-text">Best value</span> : null}
                 </span>
-                <span className="block text-[12px] text-muted">{p.note}</span>
+                <span className="block text-[12px] text-muted">{[p.durationLabel || (p.months ? p.months + ' months' : ''), p.note].filter(Boolean).join(' · ')}</span>
               </span>
               <span className="text-[15px] font-extrabold">{p.price == null ? '[PRICE]' : inr(p.price)}</span>
             </button>
@@ -677,25 +950,42 @@ export function Plans({ me, meta, onBack, renew = false, onPaid }) {
         })
       )}
 
-      <Card className="p-4 flex flex-col gap-2.5">
-        <p className="text-[14px] font-bold">{sel?.benefits?.length ? 'Plan includes' : 'Every plan includes'}</p>
-        {(sel?.benefits?.length
-          ? sel.benefits
-          : ['Client requests in your practice areas and district', 'Verified badge and a digital membership card', 'Wallet with a full commission and GST breakup, withdrawals to your bank', 'GST invoice for your membership fee']
-        ).map((t) => (
-          <p key={t} className="flex gap-2.5 text-[13px] font-medium text-text-2">
-            <Check className="size-[18px] text-green shrink-0" /> {t}
-          </p>
-        ))}
-      </Card>
+      {sel ? (
+        <Card className="p-4 flex flex-col gap-2.5">
+          <p className="text-[14px] font-bold">{sel.name} features & benefits</p>
+          {PLAN_FEATURES.map((f) => {
+            const on = sel.features ? !!sel.features[f.key] : true
+            return (
+              <p key={f.key} className={cx('flex items-center gap-2.5 text-[13px] font-medium', on ? 'text-text-2' : 'text-muted')}>
+                {on ? <Check className="size-[18px] text-green shrink-0" /> : <X className="size-[18px] text-muted shrink-0" />}
+                <span className={on ? undefined : 'line-through'}>{f.label}</span>
+                {!on ? <span className="text-[11px] font-semibold text-muted">(Not included)</span> : null}
+              </p>
+            )
+          })}
+          {(sel.benefits ?? []).map((t) => (
+            <p key={t} className="flex gap-2.5 text-[13px] font-medium text-text-2">
+              <Check className="size-[18px] text-green shrink-0" /> {t}
+            </p>
+          ))}
+        </Card>
+      ) : null}
       {sel && sel.price == null ? <Note tone="gold">The price for this plan is set by our team before launch.</Note> : null}
-      {renew && me.membership ? <Note tone="neutral">{me.membership.active ? 'Your new period starts when the current one ends (' + dateShort(new Date(me.membership.endAt).getTime()) + ').' : 'Your previous membership expired on ' + dateShort(new Date(me.membership.endAt).getTime()) + '. Your new period starts today.'}</Note> : null}
+      {renew && me.membership ? (
+        <Note tone="neutral">
+          {me.membership.revoked
+            ? 'Your previous membership was revoked. Purchasing a plan starts a new period today.'
+            : me.membership.active
+              ? 'Your new period starts when the current one ends (' + dateShort(new Date(me.membership.totalEndAt ?? me.membership.endAt).getTime()) + ').'
+              : 'Your previous membership expired on ' + dateShort(new Date(me.membership.endAt).getTime()) + '. Your new period starts today.'}
+        </Note>
+      ) : null}
 
       <div className="flex items-center gap-4 mt-1">
         <div>
           <p className="text-[18px] font-extrabold">{sel?.price == null ? '[PRICE]' : inr(sel.price)}</p>
           <p className="text-[11.5px] font-medium text-muted">
-            + {gstPct}% GST{sel ? ' · ' + sel.name : ''}
+            + {gstPct}% GST{sel ? ' · ' + sel.name + (sel.durationLabel ? ' (' + sel.durationLabel + ')' : '') : ''}
           </p>
         </div>
         <Button size="lg" className="flex-1" loading={paying} disabled={!sel || sel.price == null} onClick={buy}>

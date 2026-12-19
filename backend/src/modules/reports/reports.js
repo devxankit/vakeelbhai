@@ -67,7 +67,7 @@ export function reportRoutes() {
     ])
     const months = new Map()
     const m = (k) => {
-      if (!months.has(k)) months.set(k, { month: k, services: { count: 0, collected: 0, fees: 0, discounts: 0, gst: 0 }, commission: 0, gstOnCommission: 0, memberships: { count: 0, collected: 0, base: 0, gst: 0 }, challans: { count: 0, collected: 0, passedOn: 0, charges: 0, gst: 0 }, gstFiling: { count: 0, collected: 0, fees: 0, gst: 0 }, refunds: { count: 0, amount: 0 }, cashback: 0, referralRewards: 0, gstTotal: 0 })
+      if (!months.has(k)) months.set(k, { month: k, services: { count: 0, collected: 0, fees: 0, discounts: 0, gst: 0 }, commission: 0, gstOnCommission: 0, memberships: { count: 0, collected: 0, base: 0, gst: 0 }, challans: { count: 0, collected: 0, passedOn: 0, charges: 0, gst: 0 }, gstFiling: { count: 0, collected: 0, fees: 0, gst: 0 }, itrFiling: { count: 0, collected: 0, fees: 0, gst: 0 }, refunds: { count: 0, amount: 0 }, cashback: 0, referralRewards: 0, gstTotal: 0 })
       return months.get(k)
     }
     for (const x of rows) {
@@ -81,6 +81,7 @@ export function reportRoutes() {
       if (x._id.purpose === 'membership') Object.assign(o.memberships, { count: o.memberships.count + x.n, collected: o.memberships.collected + x.collected, base: o.memberships.base + x.base, gst: o.memberships.gst + x.gst })
       if (x._id.purpose === 'challan') Object.assign(o.challans, { count: o.challans.count + x.n, collected: o.challans.collected + x.collected, gst: o.challans.gst + x.gst })
       if (x._id.purpose === 'gst') Object.assign(o.gstFiling, { count: o.gstFiling.count + x.n, collected: o.gstFiling.collected + x.collected, fees: o.gstFiling.fees + x.base, gst: o.gstFiling.gst + x.gst })
+      if (x._id.purpose === 'itr') Object.assign(o.itrFiling, { count: o.itrFiling.count + x.n, collected: o.itrFiling.collected + x.collected, fees: o.itrFiling.fees + x.base, gst: o.itrFiling.gst + x.gst })
     }
     for (const c of challanFees) Object.assign(m(c._id).challans, { charges: m(c._id).challans.charges + c.fee, passedOn: m(c._id).challans.passedOn + c.challans })
     for (const c of credits) {
@@ -91,7 +92,7 @@ export function reportRoutes() {
     const list = [...months.values()]
       .sort((a, b) => b.month.localeCompare(a.month))
       .map((o) => {
-        o.gstTotal = o.services.gst + o.memberships.gst + o.challans.gst + o.gstFiling.gst + o.gstOnCommission
+        o.gstTotal = o.services.gst + o.memberships.gst + o.challans.gst + o.gstFiling.gst + o.itrFiling.gst + o.gstOnCommission
         const { month, ...rest } = o
         return { month, ...Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, rupees(v)])) }
       })
@@ -101,13 +102,13 @@ export function reportRoutes() {
   /** One row per paid (or refunded) payment: the GST register for the accountant. */
   r.get('/payments.csv', validate({ query: range }), async (req, res) => {
     const { from, to } = window(req.valid.query)
-    const list = await Payment.find({ status: { $in: ['paid', 'refunded'] }, paidAt: { $gte: from, $lt: to } }).sort({ paidAt: 1 }).populate('request', 'number category').populate('challanOrder', 'number amounts').populate('gstFiling', 'number').lean()
+    const list = await Payment.find({ status: { $in: ['paid', 'refunded'] }, paidAt: { $gte: from, $lt: to } }).sort({ paidAt: 1 }).populate('request', 'number category').populate('challanOrder', 'number amounts').populate('gstFiling', 'number').populate('itrFiling', 'number').lean()
     const users = new Map((await User.find({ _id: { $in: list.map((p) => p.user) } }).select('name phone role').lean()).map((u) => [String(u._id), u]))
     const rows = list.map((p) => {
       const u = users.get(String(p.user))
       const r2 = (x) => toRupees(x ?? 0).toFixed(2)
       const taxablePaise = p.purpose === 'challan' ? (p.challanOrder?.amounts?.feePaise ?? 0) : p.amounts.basePaise
-      return [ymd(p.paidAt), p.invoiceNo ?? '', p.number, p.purpose, p.request?.number ?? p.challanOrder?.number ?? p.gstFiling?.number ?? p.planName ?? '', p.request?.category ?? '', u?.name ?? '', u?.phone ?? '', u?.role ?? '', r2(p.amounts.feePaise), r2(p.amounts.discountPaise), r2(taxablePaise), (p.rates?.gstBp ?? 0) / 100, r2(p.amounts.gstPaise), r2(p.amounts.walletPaise), r2(p.amounts.totalPaise), r2(p.payout?.commissionPaise), r2(p.payout?.gstOnCommissionPaise), r2(p.payout?.netPaise), p.offer?.code ?? p.offer?.title ?? '', p.status, p.refund?.status ?? '']
+      return [ymd(p.paidAt), p.invoiceNo ?? '', p.number, p.purpose, p.request?.number ?? p.challanOrder?.number ?? p.gstFiling?.number ?? p.itrFiling?.number ?? p.planName ?? '', p.request?.category ?? '', u?.name ?? '', u?.phone ?? '', u?.role ?? '', r2(p.amounts.feePaise), r2(p.amounts.discountPaise), r2(taxablePaise), (p.rates?.gstBp ?? 0) / 100, r2(p.amounts.gstPaise), r2(p.amounts.walletPaise), r2(p.amounts.totalPaise), r2(p.payout?.commissionPaise), r2(p.payout?.gstOnCommissionPaise), r2(p.payout?.netPaise), p.offer?.code ?? p.offer?.title ?? '', p.status, p.refund?.status ?? '']
     })
     sendCsv(res, 'vakeel-bhai-payments-' + ymd(from) + '-to-' + ymd(new Date(to.getTime() - 86400000)) + '.csv', toCsv(['Date', 'Invoice no.', 'Payment', 'Type', 'For', 'Category', 'Customer', 'Phone', 'Role', 'Fee', 'Discount', 'Taxable value', 'GST %', 'GST', 'Wallet used', 'Paid online', 'Commission', 'GST on commission', 'Advocate net', 'Offer', 'Status', 'Refund'], rows))
   })
@@ -121,7 +122,7 @@ export function reportRoutes() {
       { $group: { _id: { m: { $dateToString: { format: '%Y-%m', date: '$paidAt', timezone: 'Asia/Kolkata' } }, p: '$purpose' }, n: { $sum: 1 }, taxable: { $sum: '$amounts.basePaise' }, challanFee: { $sum: { $ifNull: [{ $first: '$co.amounts.feePaise' }, 0] } }, gst: { $sum: '$amounts.gstPaise' }, comm: { $sum: { $ifNull: ['$payout.commissionPaise', 0] } }, gstComm: { $sum: { $ifNull: ['$payout.gstOnCommissionPaise', 0] } } } },
       { $sort: { '_id.m': 1, '_id.p': 1 } },
     ])
-    const label = { service: 'Legal service fees', membership: 'Advocate memberships', challan: 'e-Challan service charges', gst: 'GST filing fees' }
+    const label = { service: 'Legal service fees', membership: 'Advocate memberships', challan: 'e-Challan service charges', gst: 'GST filing fees', itr: 'ITR filing fees' }
     const out = []
     for (const x of rows) {
       out.push([x._id.m, label[x._id.p] ?? x._id.p, x.n, toRupees(x._id.p === 'challan' ? x.challanFee : x.taxable).toFixed(2), toRupees(x.gst).toFixed(2)])

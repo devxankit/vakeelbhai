@@ -465,6 +465,7 @@ export function Select({
   onChange,
   placeholder = 'Select',
   raw = true,
+  disabled = false,
 }: {
   label?: string;
   value: string;
@@ -473,6 +474,7 @@ export function Select({
   placeholder?: string;
   /** Options are names (cities, states) and are shown untranslated. */
   raw?: boolean;
+  disabled?: boolean;
 }) {
   useLang();
   const insets = useSafeAreaInsets();
@@ -492,10 +494,11 @@ export function Select({
         </T>
       ) : null}
       <Tap
+        disabled={disabled}
         onPress={() => setOpen(true)}
         accessibilityRole="button"
         accessibilityLabel={(label ? tr(label) + ': ' : '') + (value || tr(placeholder))}
-        style={{ height: 46, borderWidth: 1, borderColor: colors.lineStrong, borderRadius: radius.md, backgroundColor: colors.white, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, gap: 8 }}>
+        style={{ height: 46, borderWidth: 1, borderColor: colors.lineStrong, borderRadius: radius.md, backgroundColor: colors.white, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, gap: 8, opacity: disabled ? 0.65 : 1 }}>
         <T w="medium" size={15} color={value ? colors.text : colors.faint} style={{ flex: 1 }} numberOfLines={1} raw={!!value && raw}>
           {value || placeholder}
         </T>
