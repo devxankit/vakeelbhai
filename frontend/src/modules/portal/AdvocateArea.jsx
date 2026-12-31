@@ -58,7 +58,7 @@ export default function AdvocateArea({ me, meta, onLogout, onDeleteAccount, onRe
       : loc.pathname.startsWith('/advocate/invoices')
         ? 'My invoices'
         : loc.pathname.startsWith('/advocate/membership')
-          ? 'Membership'
+          ? 'Membership card'
           : NAV.find((n) => (n.end ? loc.pathname === n.to : loc.pathname.startsWith(n.to)))?.label ?? 'Advocate'
   const hasCasePerm = !!me.membership?.active && me.membership?.features?.receiveClientCases !== false
   const canSeeCases = hasCasePerm || !!me.hasCommittedCases
@@ -889,88 +889,94 @@ function MembershipCardPage({ me }) {
   }
   const mf = m.active ? m.features : m.planFeatures
   return (
-    <div className="flex flex-col gap-4 max-w-xl">
+    <div className="flex flex-col gap-4 max-w-5xl">
       <PageHead title="Membership card" back />
-      <div className="rounded-2xl bg-ink p-5 text-white flex flex-col gap-4 shadow-pop">
-        <div className="flex items-center justify-between">
-          <img src={IMG.wordmarkWhite} alt="Vakeel Bhai" className="h-6" />
-          <span className="text-[11px] font-bold uppercase tracking-wide text-gold">Verified advocate</span>
-        </div>
-        <div className="flex items-center gap-3">
-          {me.hasPhoto ? <SecureImage load={userFileUrl} path="/advocate/photo" alt="" className="size-14 rounded-full object-cover ring-2 ring-gold" /> : null}
-          <div>
-            <p className="font-serif font-bold text-[18px]">Adv. {me.user.name}</p>
-            <p className="text-[12px] text-on-ink-muted">Enrolment {me.enrolmentNumber}</p>
+      <div className="grid lg:grid-cols-[380px_1fr] gap-6 items-start">
+        <div className="flex flex-col gap-4 lg:sticky lg:top-24">
+          <div className="rounded-2xl bg-ink p-5 text-white flex flex-col gap-4 shadow-pop">
+            <div className="flex items-center justify-between">
+              <img src={IMG.wordmarkWhite} alt="Vakeel Bhai" className="h-6" />
+              <span className="text-[11px] font-bold uppercase tracking-wide text-gold">Verified advocate</span>
+            </div>
+            <div className="flex items-center gap-3">
+              {me.hasPhoto ? <SecureImage load={userFileUrl} path="/advocate/photo" alt="" className="size-14 rounded-full object-cover ring-2 ring-gold" /> : null}
+              <div>
+                <p className="font-serif font-bold text-[18px]">Adv. {me.user.name}</p>
+                <p className="text-[12px] text-on-ink-muted">Enrolment {me.enrolmentNumber}</p>
+              </div>
+            </div>
+            <div className="flex justify-between text-[12px]">
+              <span className="text-on-ink-muted">Member ID</span>
+              <span className="font-bold text-gold">{m.memberId}</span>
+            </div>
           </div>
+          <Note icon={ShieldCheck}>
+            {m.revoked
+              ? 'Your previous membership was revoked. Purchasing a plan starts a new period today.'
+              : m.active || m.upcoming?.length
+                ? `Renewing extends your membership from the end of your latest period (${dateShort(new Date(m.totalEndAt ?? m.endAt).getTime())}).`
+                : `Your previous membership expired on ${dateShort(new Date(m.endAt).getTime())}. Renewing starts a new period today.`}
+          </Note>
+          <Link to="/advocate/membership/plans">
+            <Button variant="line" className="w-full">
+              Renew or change plan
+            </Button>
+          </Link>
         </div>
-        <div className="flex justify-between text-[12px]">
-          <span className="text-on-ink-muted">Member ID</span>
-          <span className="font-bold text-gold">{m.memberId}</span>
+        <div className="flex flex-col gap-4 min-w-0">
+          <Card className="p-4 flex flex-col gap-2.5">
+            <BillRow label="Plan" value={m.planName + (m.durationLabel ? ' (' + m.durationLabel + ')' : '')} />
+            <BillRow label="Member ID" value={m.memberId} />
+            <BillRow label="Started" value={dateShort(new Date(m.startAt).getTime())} />
+            <BillRow label="Valid till" value={dateShort(new Date(m.endAt).getTime())} />
+            <BillRow label="Status" value={m.active ? 'Active' : m.revoked ? 'Revoked' : 'Expired'} tone={m.active ? 'green' : undefined} />
+          </Card>
+          <Card className="p-4 flex flex-col gap-2.5">
+            <p className="text-[14px] font-bold">Plan permissions & benefits</p>
+            {[
+              { key: 'listedInExplore', label: 'Listed in Explore directory' },
+              { key: 'receiveClientCases', label: 'Receive & handle client cases' },
+            ].map((f) => {
+              const on = m.active && (mf ? !!mf[f.key] : true)
+              return (
+                <p key={f.key} className={cx('flex items-center gap-2.5 text-[13px] font-medium', on ? 'text-text-2' : 'text-muted')}>
+                  {on ? <Check className="size-[18px] text-green shrink-0" /> : <X className="size-[18px] text-muted shrink-0" />}
+                  <span className={on ? undefined : 'line-through'}>{f.label}</span>
+                  {!on ? <span className="text-[11px] font-semibold text-muted">({m.active ? 'Not included' : 'Inactive'})</span> : null}
+                </p>
+              )
+            })}
+            {(m.benefits ?? []).map((b) => (
+              <p key={b} className="flex items-center gap-2.5 text-[13px] font-medium text-text-2">
+                <Check className="size-[18px] text-green shrink-0" /> {b}
+              </p>
+            ))}
+          </Card>
+          {m.upcoming?.length ? (
+            <Card className="p-4 flex flex-col gap-3">
+              <p className="text-[14px] font-bold">Upcoming stacked memberships</p>
+              {m.upcoming.map((u, idx) => (
+                <div key={idx} className="border-t border-line-soft pt-2.5 first:border-0 first:pt-0 flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[13.5px] font-bold">
+                      {u.planName} ({u.durationLabel})
+                    </p>
+                    <Pill tone="gold" dot={false}>
+                      Queued
+                    </Pill>
+                  </div>
+                  <p className="text-[12.5px] text-muted">
+                    Starts {dateShort(new Date(u.startAt).getTime())} · Valid till {dateShort(new Date(u.endAt).getTime())}
+                  </p>
+                  <p className="text-[12px] text-text-2">
+                    Explore: {u.features?.listedInExplore ? 'Included' : 'Not included'} · Client cases: {u.features?.receiveClientCases ? 'Included' : 'Not included'}
+                  </p>
+                </div>
+              ))}
+            </Card>
+          ) : null}
         </div>
       </div>
-      <Card className="p-4 flex flex-col gap-2.5">
-        <BillRow label="Plan" value={m.planName + (m.durationLabel ? ' (' + m.durationLabel + ')' : '')} />
-        <BillRow label="Member ID" value={m.memberId} />
-        <BillRow label="Started" value={dateShort(new Date(m.startAt).getTime())} />
-        <BillRow label="Valid till" value={dateShort(new Date(m.endAt).getTime())} />
-        <BillRow label="Status" value={m.active ? 'Active' : m.revoked ? 'Revoked' : 'Expired'} tone={m.active ? 'green' : undefined} />
-      </Card>
-      <Card className="p-4 flex flex-col gap-2.5">
-        <p className="text-[14px] font-bold">Plan permissions & benefits</p>
-        {[
-          { key: 'listedInExplore', label: 'Listed in Explore directory' },
-          { key: 'receiveClientCases', label: 'Receive & handle client cases' },
-        ].map((f) => {
-          const on = m.active && (mf ? !!mf[f.key] : true)
-          return (
-            <p key={f.key} className={cx('flex items-center gap-2.5 text-[13px] font-medium', on ? 'text-text-2' : 'text-muted')}>
-              {on ? <Check className="size-[18px] text-green shrink-0" /> : <X className="size-[18px] text-muted shrink-0" />}
-              <span className={on ? undefined : 'line-through'}>{f.label}</span>
-              {!on ? <span className="text-[11px] font-semibold text-muted">({m.active ? 'Not included' : 'Inactive'})</span> : null}
-            </p>
-          )
-        })}
-        {(m.benefits ?? []).map((b) => (
-          <p key={b} className="flex items-center gap-2.5 text-[13px] font-medium text-text-2">
-            <Check className="size-[18px] text-green shrink-0" /> {b}
-          </p>
-        ))}
-      </Card>
-      {m.upcoming?.length ? (
-        <Card className="p-4 flex flex-col gap-3">
-          <p className="text-[14px] font-bold">Upcoming stacked memberships</p>
-          {m.upcoming.map((u, idx) => (
-            <div key={idx} className="border-t border-line-soft pt-2.5 first:border-0 first:pt-0 flex flex-col gap-1">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-[13.5px] font-bold">
-                  {u.planName} ({u.durationLabel})
-                </p>
-                <Pill tone="gold" dot={false}>
-                  Queued
-                </Pill>
-              </div>
-              <p className="text-[12.5px] text-muted">
-                Starts {dateShort(new Date(u.startAt).getTime())} · Valid till {dateShort(new Date(u.endAt).getTime())}
-              </p>
-              <p className="text-[12px] text-text-2">
-                Explore: {u.features?.listedInExplore ? 'Included' : 'Not included'} · Client cases: {u.features?.receiveClientCases ? 'Included' : 'Not included'}
-              </p>
-            </div>
-          ))}
-        </Card>
-      ) : null}
-      <Note icon={ShieldCheck}>
-        {m.revoked
-          ? 'Your previous membership was revoked. Purchasing a plan starts a new period today.'
-          : m.active || m.upcoming?.length
-            ? `Renewing extends your membership from the end of your latest period (${dateShort(new Date(m.totalEndAt ?? m.endAt).getTime())}).`
-            : `Your previous membership expired on ${dateShort(new Date(m.endAt).getTime())}. Renewing starts a new period today.`}
-      </Note>
-      <Link to="/advocate/membership/plans">
-        <Button variant="line" className="w-full">
-          Renew or change plan
-        </Button>
-      </Link>
     </div>
   )
 }
@@ -1055,7 +1061,7 @@ function WalletPage() {
   const rows = match ? w.tx.filter(match) : w.tx
   const dest = w.account ? w.account.upi || 'Bank ••' + w.account.accountLast4 : null
   return (
-    <div className="flex flex-col gap-4 max-w-2xl">
+    <div className="flex flex-col gap-4 max-w-5xl">
       <PageHead
         title="Wallet"
         right={
@@ -1064,38 +1070,40 @@ function WalletPage() {
           </Link>
         }
       />
-      <div className="rounded-[18px] bg-ink p-5 flex flex-col gap-3.5">
-        <div>
-          <p className="text-[12px] font-medium text-on-ink-muted">Available to withdraw</p>
-          <p className="text-[32px] font-extrabold text-white">{inr(w.balance)}</p>
-        </div>
-        <div className="grid grid-cols-2 gap-2.5">
-          <div className="rounded-[10px] bg-ink-2 p-2.5">
-            <p className="text-[11px] font-medium text-on-ink-muted">On hold</p>
-            <p className="text-[14px] font-bold text-white">{inr(w.hold)}</p>
-            <p className="text-[10.5px] font-medium text-[#8A857A]">until client confirms</p>
+      <div className="grid lg:grid-cols-[360px_1fr] gap-6 items-start">
+        <div className="rounded-[18px] bg-ink p-5 flex flex-col gap-3.5 lg:sticky lg:top-24">
+          <div>
+            <p className="text-[12px] font-medium text-on-ink-muted">Available to withdraw</p>
+            <p className="text-[32px] font-extrabold text-white">{inr(w.balance)}</p>
           </div>
-          <div className="rounded-[10px] bg-ink-2 p-2.5">
-            <p className="text-[11px] font-medium text-on-ink-muted">Lifetime earned</p>
-            <p className="text-[14px] font-bold text-white">{inr(w.lifetime)}</p>
-            <p className="text-[10.5px] font-medium text-[#8A857A]">after commission</p>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="rounded-[10px] bg-ink-2 p-2.5">
+              <p className="text-[11px] font-medium text-on-ink-muted">On hold</p>
+              <p className="text-[14px] font-bold text-white">{inr(w.hold)}</p>
+              <p className="text-[10.5px] font-medium text-[#8A857A]">until client confirms</p>
+            </div>
+            <div className="rounded-[10px] bg-ink-2 p-2.5">
+              <p className="text-[11px] font-medium text-on-ink-muted">Lifetime earned</p>
+              <p className="text-[14px] font-bold text-white">{inr(w.lifetime)}</p>
+              <p className="text-[10.5px] font-medium text-[#8A857A]">after commission</p>
+            </div>
           </div>
+          <Button disabled={!!dest && w.balance <= 0} onClick={() => nav(dest ? '/advocate/wallet/withdraw' : '/advocate/wallet/bank')}>{dest ? 'Withdraw to ' + dest : 'Add bank to withdraw'}</Button>
         </div>
-        <Button disabled={!!dest && w.balance <= 0} onClick={() => nav(dest ? '/advocate/wallet/withdraw' : '/advocate/wallet/bank')}>{dest ? 'Withdraw to ' + dest : 'Add bank to withdraw'}</Button>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {TX_FILTERS.map(([k, l]) => (
-          <Chip
-            key={k}
-            active={f === k}
-            onClick={() => {
-              setF(k)
-              setOpen(null)
-            }}>
-            {l}
-          </Chip>
-        ))}
-      </div>
+        <div className="flex flex-col gap-3 min-w-0">
+          <div className="flex flex-wrap gap-2">
+            {TX_FILTERS.map(([k, l]) => (
+              <Chip
+                key={k}
+                active={f === k}
+                onClick={() => {
+                  setF(k)
+                  setOpen(null)
+                }}>
+                {l}
+              </Chip>
+            ))}
+          </div>
       {rows.length === 0 ? (
         <EmptyState title="Nothing here yet" />
       ) : (
@@ -1149,6 +1157,8 @@ function WalletPage() {
           Load more
         </Button>
       ) : null}
+        </div>
+      </div>
     </div>
   )
 }
@@ -1318,53 +1328,57 @@ function Profile({ me, meta, onLogout, onDeleteAccount }) {
     </button>
   )
   return (
-    <div className="flex flex-col gap-4 max-w-xl">
+    <div className="flex flex-col gap-4 max-w-5xl">
       <PageHead title="Profile" />
-      <Card className="p-5 flex items-center gap-4">
-        {me.hasPhoto ? <SecureImage load={userFileUrl} path="/advocate/photo" alt="" className="size-14 rounded-full object-cover ring-2 ring-gold" /> : <ClientAvatar size={56} />}
-        <div>
-          <p className="font-bold text-[17px]">
-            Adv. {me.user.name} <ShieldCheck className="inline size-4 text-green" />
-          </p>
-          <p className="text-[13px] text-muted">
-            {me.enrolmentNumber} · {me.district}
-          </p>
+      <div className="grid lg:grid-cols-[360px_1fr] gap-6 items-start">
+        <div className="flex flex-col gap-4 lg:sticky lg:top-24">
+          <Card className="p-5 flex items-center gap-4">
+            {me.hasPhoto ? <SecureImage load={userFileUrl} path="/advocate/photo" alt="" className="size-14 rounded-full object-cover ring-2 ring-gold" /> : <ClientAvatar size={56} />}
+            <div className="min-w-0">
+              <p className="font-bold text-[17px]">
+                Adv. {me.user.name} <ShieldCheck className="inline size-4 text-green" />
+              </p>
+              <p className="text-[13px] text-muted">
+                {me.enrolmentNumber} · {me.district}
+              </p>
+            </div>
+          </Card>
+          <Card className="overflow-hidden lg:hidden">
+            {row(
+              IdCard,
+              'Membership card',
+              me.membership ? me.membership.planName + ' · ' + me.membership.memberId : 'No active membership',
+              () => nav('/advocate/membership'),
+            )}
+            {row(Car, 'e-Challan', 'Vehicles and challan receipts', () => nav('/advocate/challan'))}
+            {row(FileCheck2, 'ITR filing', 'File your Income Tax Return', () => nav('/advocate/itr'))}
+            {row(FileText, 'My invoices', 'GST invoices for payments', () => nav('/advocate/invoices'))}
+            {row(Tag, 'Offers & coupons', 'Discounts for membership, e-Challan & ITR', () => nav('/advocate/offers'))}
+            {row(FileCheck, 'My documents', me.documents.every((d) => d.status === 'approved') ? 'All approved' : 'View verification status', () => document.getElementById('adv-docs')?.scrollIntoView({ behavior: 'smooth' }))}
+            {row(Briefcase, 'Practice details', me.practice.map((k) => catOf(meta, k).short).join(', '), () => setShowPractice((v) => !v))}
+            {row(MessageCircle, 'Help and support', 'Write to the Vakeel Bhai team', () => nav('/advocate/help'))}
+          </Card>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="line" onClick={() => setConfirmDel(true)}>
+              Delete account
+            </Button>
+            <Button variant="danger" icon={LogOut} onClick={onLogout}>
+              Log out
+            </Button>
+          </div>
         </div>
-      </Card>
-      <Card className="overflow-hidden">
-        {row(
-          IdCard,
-          'Membership card',
-          me.membership ? me.membership.planName + ' · ' + me.membership.memberId : 'No active membership',
-          () => nav('/advocate/membership'),
-        )}
-        {row(Car, 'e-Challan', 'Vehicles and challan receipts', () => nav('/advocate/challan'))}
-        {row(FileCheck2, 'ITR filing', 'File your Income Tax Return', () => nav('/advocate/itr'))}
-        {row(FileText, 'My invoices', 'GST invoices for payments', () => nav('/advocate/invoices'))}
-        {row(Tag, 'Offers & coupons', 'Discounts for membership, e-Challan & ITR', () => nav('/advocate/offers'))}
-        {row(FileCheck, 'My documents', me.documents.every((d) => d.status === 'approved') ? 'All approved' : 'View verification status', () => document.getElementById('adv-docs')?.scrollIntoView({ behavior: 'smooth' }))}
-        {row(Briefcase, 'Practice details', me.practice.map((k) => catOf(meta, k).short).join(', '), () => setShowPractice((v) => !v))}
-        {row(MessageCircle, 'Help and support', 'Write to the Vakeel Bhai team', () => nav('/advocate/help'))}
-      </Card>
-      {showPractice ? (
-        <Card className="p-4 flex flex-col gap-2">
-          <p className="text-[14px] font-bold">Practice details</p>
-          <BillRow label="Practice areas" value={me.practice.map((k) => catOf(meta, k).short).join(', ')} />
-          <BillRow label="Experience" value={me.experienceYears != null ? me.experienceYears + ' years' : '—'} />
-          <BillRow label="Courts" value={me.courts || '—'} />
-          <BillRow label="District" value={me.district || '—'} />
-          <BillRow label="Enrolment no." value={me.enrolmentNumber || '—'} />
-          <BillRow label="COP no." value={me.copNumber || '—'} />
-        </Card>
-      ) : null}
-      <DocsList me={me} />
-      <div className="flex flex-wrap gap-2">
-        <Button variant="line" onClick={() => setConfirmDel(true)}>
-          Delete account
-        </Button>
-        <Button variant="danger" icon={LogOut} onClick={onLogout}>
-          Log out
-        </Button>
+        <div className="flex flex-col gap-4 min-w-0">
+          <Card className={cx('p-4 flex-col gap-2', showPractice ? 'flex' : 'hidden lg:flex')}>
+            <p className="text-[14px] font-bold">Practice details</p>
+            <BillRow label="Practice areas" value={me.practice.map((k) => catOf(meta, k).short).join(', ')} />
+            <BillRow label="Experience" value={me.experienceYears != null ? me.experienceYears + ' years' : '—'} />
+            <BillRow label="Courts" value={me.courts || '—'} />
+            <BillRow label="District" value={me.district || '—'} />
+            <BillRow label="Enrolment no." value={me.enrolmentNumber || '—'} />
+            <BillRow label="COP no." value={me.copNumber || '—'} />
+          </Card>
+          <DocsList me={me} />
+        </div>
       </div>
       <Modal
         open={confirmDel}

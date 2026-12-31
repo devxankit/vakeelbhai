@@ -1234,38 +1234,42 @@ function ClientWallet() {
   if (error) return <LoadFail error={error} onRetry={load} />
   if (!w) return <PageLoader />
   return (
-    <div className="flex flex-col gap-4 max-w-2xl">
+    <div className="flex flex-col gap-4 max-w-5xl">
       <PageHead title="Wallet" />
-      <div className="rounded-2xl bg-ink p-6 flex flex-col gap-3">
-        <span className="text-[12px] text-on-ink-muted">Wallet balance</span>
-        <span className="text-[32px] font-extrabold text-white">{inr(w.balance)}</span>
-        <span className="text-[13px] text-on-ink">Use it at checkout. Referral rewards and cashback land here. Wallet money cannot be withdrawn.</span>
-        <Link to="/app/refer" className="self-start h-10 px-4 inline-flex items-center gap-2 rounded-[10px] bg-gold font-bold text-[14px]">
-          <Gift className="size-4" /> Refer and earn
-        </Link>
+      <div className="grid lg:grid-cols-[380px_1fr] gap-6 items-start">
+        <div className="rounded-2xl bg-ink p-6 flex flex-col gap-3 lg:sticky lg:top-24">
+          <span className="text-[12px] text-on-ink-muted">Wallet balance</span>
+          <span className="text-[32px] font-extrabold text-white">{inr(w.balance)}</span>
+          <span className="text-[13px] text-on-ink">Use it at checkout. Referral rewards and cashback land here. Wallet money cannot be withdrawn.</span>
+          <Link to="/app/refer" className="self-start h-10 px-4 inline-flex items-center gap-2 rounded-[10px] bg-gold font-bold text-[14px]">
+            <Gift className="size-4" /> Refer and earn
+          </Link>
+        </div>
+        <div className="flex flex-col gap-3 min-w-0">
+          <SectionTitle title="History" />
+          {w.tx.length ? (
+            <>
+              {w.tx.map((t) => (
+                <Card key={t.id} className="p-4 flex items-center gap-3">
+                  <span className={cx('grid size-10 shrink-0 place-items-center rounded-[10px]', t.amount >= 0 ? 'bg-green-soft' : 'bg-surface-2')}>{t.amount >= 0 ? <Gift className="size-5 text-green" /> : <Receipt className="size-5" />}</span>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-bold text-[14px]">{t.title}</p>
+                    <p className="text-[12px] text-muted">{(t.sub ? t.sub + ' · ' : '') + dateShort(new Date(t.at).getTime())}</p>
+                  </div>
+                  <span className={cx('font-extrabold tabular-nums shrink-0', t.amount >= 0 && 'text-green')}>{(t.amount >= 0 ? '+' : '') + inr(t.amount)}</span>
+                </Card>
+              ))}
+              {meta && meta.page < meta.pages ? (
+                <Button variant="line" loading={loadingMore} onClick={loadMore} className="self-center">
+                  Load more
+                </Button>
+              ) : null}
+            </>
+          ) : (
+            <EmptyState title="No transactions yet" />
+          )}
+        </div>
       </div>
-      <SectionTitle title="History" />
-      {w.tx.length ? (
-        <>
-          {w.tx.map((t) => (
-            <Card key={t.id} className="p-4 flex items-center gap-3">
-              <span className={cx('grid size-10 shrink-0 place-items-center rounded-[10px]', t.amount >= 0 ? 'bg-green-soft' : 'bg-surface-2')}>{t.amount >= 0 ? <Gift className="size-5 text-green" /> : <Receipt className="size-5" />}</span>
-              <div className="flex-1 min-w-0">
-                <p className="font-bold text-[14px]">{t.title}</p>
-                <p className="text-[12px] text-muted">{(t.sub ? t.sub + ' · ' : '') + dateShort(new Date(t.at).getTime())}</p>
-              </div>
-              <span className={cx('font-extrabold tabular-nums shrink-0', t.amount >= 0 && 'text-green')}>{(t.amount >= 0 ? '+' : '') + inr(t.amount)}</span>
-            </Card>
-          ))}
-          {meta && meta.page < meta.pages ? (
-            <Button variant="line" loading={loadingMore} onClick={loadMore} className="self-center">
-              Load more
-            </Button>
-          ) : null}
-        </>
-      ) : (
-        <EmptyState title="No transactions yet" />
-      )}
     </div>
   )
 }
@@ -1308,44 +1312,48 @@ function Profile({ me, meta, onSaved, onLogout, onDeleteAccount }) {
     }
   }
   return (
-    <div className="flex flex-col gap-4 max-w-xl">
+    <div className="flex flex-col gap-4 max-w-5xl">
       <PageHead title="Profile" />
-      <Card className="p-5 flex items-center gap-4">
-        <span className="grid size-14 shrink-0 place-items-center rounded-full bg-surface-2">
-          <User className="size-7 text-[#4A4740]" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="font-bold text-[17px] truncate">{me.name}</p>
-          <p className="text-[13px] text-muted">+91 {phonePretty(me.phone)}</p>
+      <div className="grid lg:grid-cols-[340px_1fr] gap-6 items-start">
+        <div className="flex flex-col gap-4 lg:sticky lg:top-24">
+          <Card className="p-5 flex items-center gap-4">
+            <span className="grid size-14 shrink-0 place-items-center rounded-full bg-surface-2">
+              <User className="size-7 text-[#4A4740]" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="font-bold text-[17px] truncate">{me.name}</p>
+              <p className="text-[13px] text-muted">+91 {phonePretty(me.phone)}</p>
+            </div>
+          </Card>
+          <div className="flex flex-wrap gap-2">
+            <Link to="/app/offers" className="lg:hidden h-10 px-4 inline-flex items-center rounded-[10px] border border-line-strong bg-white font-semibold text-[14px]">
+              Offers
+            </Link>
+            <Link to="/app/invoices" className="lg:hidden h-10 px-4 inline-flex items-center rounded-[10px] border border-line-strong bg-white font-semibold text-[14px]">
+              My invoices
+            </Link>
+            <Link to="/app/help" className="lg:hidden h-10 px-4 inline-flex items-center rounded-[10px] border border-line-strong bg-white font-semibold text-[14px]">
+              Help desk
+            </Link>
+            <Button variant="line" onClick={() => setConfirmDel(true)}>
+              Delete account
+            </Button>
+            <Button variant="danger" onClick={onLogout}>
+              Log out
+            </Button>
+          </div>
         </div>
-      </Card>
-      <Card className="p-5 flex flex-col gap-4">
-        <Field label="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={80} />
-        <Field label="Email (for invoices)" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} maxLength={120} />
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Select label="State" value={f.state} onChange={onStateChange} options={withValue(meta?.states ?? STATES, f.state)} />
-          <Select label="City / district" value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} options={cityOptions} />
-        </div>
-        <Button loading={busy} disabled={f.name.trim().length < 2} onClick={save}>
-          Save
-        </Button>
-      </Card>
-      <div className="flex flex-wrap gap-2">
-        <Link to="/app/offers" className="h-10 px-4 inline-flex items-center rounded-[10px] border border-line-strong bg-white font-semibold text-[14px]">
-          Offers
-        </Link>
-        <Link to="/app/invoices" className="h-10 px-4 inline-flex items-center rounded-[10px] border border-line-strong bg-white font-semibold text-[14px]">
-          My invoices
-        </Link>
-        <Link to="/app/help" className="h-10 px-4 inline-flex items-center rounded-[10px] border border-line-strong bg-white font-semibold text-[14px]">
-          Help desk
-        </Link>
-        <Button variant="line" onClick={() => setConfirmDel(true)}>
-          Delete account
-        </Button>
-        <Button variant="danger" onClick={onLogout}>
-          Log out
-        </Button>
+        <Card className="p-5 flex flex-col gap-4 min-w-0">
+          <Field label="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={80} />
+          <Field label="Email (for invoices)" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} maxLength={120} />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Select label="State" value={f.state} onChange={onStateChange} options={withValue(meta?.states ?? STATES, f.state)} />
+            <Select label="City / district" value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} options={cityOptions} />
+          </div>
+          <Button loading={busy} disabled={f.name.trim().length < 2} onClick={save}>
+            Save
+          </Button>
+        </Card>
       </div>
       <Modal
         open={confirmDel}

@@ -297,17 +297,19 @@ function AdminShell({ children }) {
 
   const side = (
     <>
-      <Link to="/admin" className="px-2 mb-6 mt-2 flex items-center gap-2">
+      <Link to="/admin" className="px-2 mb-3 mt-1 flex items-center gap-2 shrink-0">
         <Wordmark className="h-7" />
         <span className="rounded-md bg-ink-line px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-gold">Admin</span>
       </Link>
-      {nav.map((n) => (
-        <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => cx('flex items-center gap-3 h-10 px-3 rounded-lg text-[14px] font-medium', isActive ? 'bg-gold text-ink font-bold' : 'text-on-ink hover:bg-ink-2')}>
-          <n.icon className="size-[18px]" />
-          {n.label}
-        </NavLink>
-      ))}
-      <div className="mt-auto border-t border-ink-line pt-4 flex items-center gap-3 px-1">
+      <div className="flex-1 min-h-0 overflow-y-auto thin-scroll flex flex-col gap-0.5 -mx-1 px-1">
+        {nav.map((n) => (
+          <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => cx('flex items-center gap-3 h-9 px-3 rounded-lg text-[14px] font-medium shrink-0', isActive ? 'bg-gold text-ink font-bold' : 'text-on-ink hover:bg-ink-2')}>
+            <n.icon className="size-[18px] shrink-0" />
+            <span className="truncate">{n.label}</span>
+          </NavLink>
+        ))}
+      </div>
+      <div className="shrink-0 border-t border-ink-line pt-3 mt-2 flex items-center gap-3 px-1">
         <div className="min-w-0 flex-1">
           <p className="text-[13px] font-bold truncate">{admin.name}</p>
           <p className="text-[11px] text-on-ink-muted">{isSuper ? 'Super admin' : 'Staff'}</p>
@@ -321,10 +323,10 @@ function AdminShell({ children }) {
 
   return (
     <div className="min-h-screen bg-page lg:flex">
-      <aside className="hidden lg:flex w-[248px] shrink-0 flex-col bg-ink text-white sticky top-0 h-screen overflow-y-auto thin-scroll p-4 gap-1">{side}</aside>
+      <aside className="hidden lg:flex w-[248px] shrink-0 flex-col bg-ink text-white sticky top-0 h-screen overflow-hidden p-4">{side}</aside>
       {open ? (
         <div className="lg:hidden fixed inset-0 z-50 flex bg-ink/50" onMouseDown={(e) => e.target === e.currentTarget && setOpen(false)}>
-          <aside role="dialog" aria-modal="true" aria-label="Admin navigation" className="w-[260px] flex flex-col bg-ink text-white h-full overflow-y-auto thin-scroll p-4 gap-1">{side}</aside>
+          <aside role="dialog" aria-modal="true" aria-label="Admin navigation" className="w-[260px] flex flex-col bg-ink text-white h-full overflow-hidden p-4">{side}</aside>
         </div>
       ) : null}
       <div className="flex-1 min-w-0 flex flex-col">
@@ -333,7 +335,8 @@ function AdminShell({ children }) {
             <button type="button" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open} className="lg:hidden grid size-10 place-items-center rounded-xl border border-line">
               {open ? <X className="size-5" /> : <Menu className="size-5" />}
             </button>
-            <h1 className="text-[18px] font-bold">{title}</h1>
+            <h1 className="lg:hidden text-[18px] font-bold truncate">{title}</h1>
+            <span className="hidden lg:block text-[13px] font-semibold text-muted truncate">Admin · {title}</span>
             <button
               type="button"
               onClick={() => {

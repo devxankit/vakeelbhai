@@ -327,7 +327,7 @@ export function PortalShell({ nav, extraNav = [], user, userId, title, onLogout,
 
   const sideBody = (mobile = false) => (
     <>
-      <Link to="/" className="px-2 mb-6 mt-2 flex items-center justify-between gap-2">
+      <Link to="/" className="px-2 mb-3 mt-1 flex items-center justify-between gap-2 shrink-0">
         <Wordmark className="h-7" />
         {mobile ? (
           <button type="button" onClick={() => setMenuOpen(false)} aria-label="Close menu" className="grid size-8 place-items-center rounded-lg text-on-ink hover:bg-ink-2">
@@ -335,14 +335,16 @@ export function PortalShell({ nav, extraNav = [], user, userId, title, onLogout,
           </button>
         ) : null}
       </Link>
-      {[...nav, ...extraNav].map((n) => (
-        <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => cx('flex items-center gap-3 h-10 px-3 rounded-lg text-[14px] font-medium shrink-0', isActive ? 'bg-gold text-ink font-bold' : 'text-on-ink hover:bg-ink-2')}>
-          <n.icon className="size-[18px] shrink-0" />
-          <span className="truncate">{n.label}</span>
-          {n.badge ? <span className="ml-auto rounded-full bg-ink-line px-2 text-[11px] font-bold">{n.badge}</span> : null}
-        </NavLink>
-      ))}
-      <div className="mt-auto border-t border-ink-line pt-4 flex items-center gap-3 px-1">
+      <div className="flex-1 min-h-0 overflow-y-auto thin-scroll flex flex-col gap-0.5 -mx-1 px-1">
+        {[...nav, ...extraNav].map((n) => (
+          <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => cx('flex items-center gap-3 h-9 px-3 rounded-lg text-[14px] font-medium shrink-0', isActive ? 'bg-gold text-ink font-bold' : 'text-on-ink hover:bg-ink-2')}>
+            <n.icon className="size-[18px] shrink-0" />
+            <span className="truncate">{n.label}</span>
+            {n.badge ? <span className="ml-auto rounded-full bg-ink-line px-2 text-[11px] font-bold">{n.badge}</span> : null}
+          </NavLink>
+        ))}
+      </div>
+      <div className="shrink-0 border-t border-ink-line pt-3 mt-2 flex items-center gap-3 px-1">
         {user.photoPath ? <SecureImage load={userFileUrl} path={user.photoPath} alt="" className="size-9 rounded-full object-cover ring-2 ring-gold shrink-0" /> : <Avatar photo={user.photo} size={36} ring />}
         <div className="min-w-0 flex-1">
           <p className="text-[13px] font-bold truncate">{user.name || 'New user'}</p>
@@ -357,12 +359,12 @@ export function PortalShell({ nav, extraNav = [], user, userId, title, onLogout,
 
   return (
     <div className="min-h-screen bg-page lg:flex">
-      <aside className="hidden lg:flex w-[248px] shrink-0 flex-col bg-ink text-white sticky top-0 h-screen overflow-y-auto thin-scroll p-4 gap-1">
+      <aside className="hidden lg:flex w-[248px] shrink-0 flex-col bg-ink text-white sticky top-0 h-screen overflow-hidden p-4">
         {sideBody(false)}
       </aside>
       {menuOpen ? (
         <div className="lg:hidden fixed inset-0 z-50 flex bg-ink/50" onMouseDown={(e) => e.target === e.currentTarget && setMenuOpen(false)}>
-          <aside role="dialog" aria-modal="true" aria-label="Navigation menu" className="w-[270px] max-w-[82vw] flex flex-col bg-ink text-white h-full overflow-y-auto thin-scroll p-4 gap-1">
+          <aside role="dialog" aria-modal="true" aria-label="Navigation menu" className="w-[270px] max-w-[82vw] flex flex-col bg-ink text-white h-full overflow-hidden p-4">
             {sideBody(true)}
           </aside>
         </div>
@@ -376,7 +378,7 @@ export function PortalShell({ nav, extraNav = [], user, userId, title, onLogout,
             <Link to="/" className="lg:hidden shrink-0">
               <Wordmark dark={false} className="h-6 sm:h-7" />
             </Link>
-            <h1 className="hidden lg:block text-[18px] font-bold truncate">{title}</h1>
+            <span className="hidden lg:block text-[13px] font-semibold text-muted truncate">{roleLabel} · {title}</span>
             <div className="ml-auto flex items-center gap-2 shrink-0">
               <button onClick={() => { setBell(true); markRead() }} aria-label="Notifications" className="relative grid size-10 place-items-center rounded-xl border border-line">
                 <Bell className="size-5" />
