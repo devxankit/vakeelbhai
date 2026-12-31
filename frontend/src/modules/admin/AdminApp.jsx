@@ -4,13 +4,14 @@ import { ArrowLeftRight, BadgeCheck, BarChart3, Briefcase, Car, ClipboardList, C
 import { Button, Field, Note, PasswordField, PageLoader, Wordmark, cx } from '@/components/ui'
 import { IMG } from '@/lib/catalog'
 import { useTitle } from '@/lib/format'
-import { adminApi, adminSession, ApiError, refreshAdmin } from '@/lib/api'
+import { adminApi, adminFileUrl, adminSession, ApiError, refreshAdmin } from '@/lib/api'
 import { closeLive } from '@/lib/live'
 import { registerAdminFCMToken, setupForegroundNotificationHandler, unregisterAdminFCMToken } from '@/services/pushNotificationService'
 import { AdminCtx, useAdmin } from './context'
 import { Account, AuditLogPage, Categories, Dashboard, SettingsPage, Team } from './pages'
 import { AdvocateDetail, Advocates, Clients, Plans } from './people'
 import { RequestDetail, Requests } from './requests'
+import { CaseHistoryPage } from '../portal/CaseFileSection'
 import { CaseFiles } from './caseFiles'
 import { CaseTransferDetail, CaseTransfers } from './transfers'
 import { Payments, Withdrawals } from './money'
@@ -103,8 +104,10 @@ export default function AdminApp() {
           <Route index element={<Dashboard />} />
           <Route path="requests" element={<Requests />} />
           <Route path="requests/:id" element={<RequestDetail />} />
+          <Route path="requests/:id/history" element={<CaseHistoryPage apiBase="/admin/requests" backTo="/admin/requests" apiCall={adminApi} fileUrlLoader={adminFileUrl} isAdmin liveScope="admin" liveEvent="queue:update" />} />
           <Route path="case-files" element={<CaseFiles />} />
           <Route path="case-files/:id" element={<RequestDetail backTo="/admin/case-files" backLabel="Case files" />} />
+          <Route path="case-files/:id/history" element={<CaseHistoryPage apiBase="/admin/requests" backTo="/admin/case-files" apiCall={adminApi} fileUrlLoader={adminFileUrl} isAdmin liveScope="admin" liveEvent="queue:update" />} />
           <Route path="transfers" element={<CaseTransfers />} />
           <Route path="transfers/:id" element={<CaseTransferDetail />} />
           <Route path="advocates" element={<Advocates />} />

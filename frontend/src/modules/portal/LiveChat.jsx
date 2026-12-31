@@ -119,7 +119,7 @@ export default function LiveChat({ number, side, status, onPay, onQuote, headerS
             const isLatest = idx === lastQuoteIdx
             const expired = m.quote.validTill ? new Date(m.quote.validTill).getTime() < Date.now() : false
             return (
-              <div key={m.id} className={cx('w-[290px] max-w-full rounded-2xl border-[1.5px] border-ink bg-white overflow-hidden', mine ? 'self-end' : 'self-start')}>
+              <div key={m.id} className={cx('shrink-0 w-[290px] max-w-full rounded-2xl border-[1.5px] border-ink bg-white overflow-hidden', mine ? 'self-end' : 'self-start')}>
                 <div className="bg-ink px-3.5 py-2.5 flex justify-between">
                   <span className="text-[13px] font-bold text-gold">Fee quote</span>
                   <span className={cx('text-[11px]', expired && isLatest && status === 'quoted' ? 'text-orange font-semibold' : 'text-on-ink-muted')}>{expired ? 'Expired ' : 'Valid till '}{dateShort(new Date(m.quote.validTill).getTime())}</span>
@@ -141,7 +141,7 @@ export default function LiveChat({ number, side, status, onPay, onQuote, headerS
           }
           const imgPath = '/requests/' + number + '/messages/' + m.id + '/file'
           return (
-            <div key={m.id} className={cx('max-w-[80%]', mine ? 'self-end' : 'self-start')}>
+            <div key={m.id} className={cx('shrink-0 max-w-[80%]', mine ? 'self-end' : 'self-start')}>
               <div className={cx('text-[14px] leading-relaxed', m.kind === 'image' ? 'p-1' : 'px-3 py-2', mine ? 'bg-ink text-white rounded-2xl rounded-tr-md' : 'bg-white border border-line rounded-2xl rounded-tl-md')}>
                 {m.kind === 'image' ? (
                   <button type="button" onClick={() => setPreview(imgPath)} className="block rounded-[11px] overflow-hidden text-left hover:opacity-90" aria-label="View photo">

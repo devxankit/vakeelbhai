@@ -16,7 +16,7 @@ import LiveChat from './LiveChat'
 import { Challan, ChallanOrder, Explore, HelpDesk, NewTicket, Ticket } from './services'
 import { GstFilingPage, GstFilingDetailPage, Invoices, OffersPage, ReferPage, openInvoice, useBanners } from './growth'
 import { ItrFilingDetailPage, ItrFilingPage } from './itr'
-import { CaseFileSection, useCaseFileData } from './CaseFileSection'
+import { CaseFileSection, CaseHistoryPage, useCaseFileData } from './CaseFileSection'
 import { CaseTransfersPage } from './CaseTransfersPage'
 
 /**
@@ -131,6 +131,7 @@ export default function ClientPortal() {
         <Route path="submitted/:id" element={<RequestSubmitted />} />
         <Route path="requests" element={<Requests meta={meta} />} />
         <Route path="requests/:id" element={<RequestDetail meta={meta} />} />
+        <Route path="requests/:id/history" element={<CaseHistoryPage apiBase="/client/requests" backTo="/app/requests" fileUrlLoader={userFileUrl} />} />
         <Route path="requests/:id/checkout" element={<Checkout meta={meta} />} />
         <Route path="requests/:id/paid" element={<PaymentDone />} />
         <Route path="requests/:id/confirm" element={<ConfirmPage />} />
@@ -840,6 +841,7 @@ function RequestDetail({ meta }) {
             onRetry={caseFile.reload}
             fileUrlLoader={userFileUrl}
             fileBasePath={'/client/requests/' + r.id + '/case-file'}
+            fullHistoryTo={'/app/requests/' + r.id + '/history'}
           />
 
           <Card className="p-4 flex flex-col gap-2">

@@ -14,7 +14,7 @@ import { Challan, ChallanOrder, HelpDesk, NewTicket, Ticket } from './services'
 import { ItrFilingDetailPage, ItrFilingPage } from './itr'
 import { Invoices, OffersPage } from './growth'
 import { Plans } from './AdvocatePortal'
-import { CASE_STAGES, CaseFileSection, useCaseFileData } from './CaseFileSection'
+import { CASE_STAGES, CaseFileSection, CaseHistoryPage, useCaseFileData } from './CaseFileSection'
 import { CaseTransfersPage } from './CaseTransfersPage'
 
 /**
@@ -70,6 +70,7 @@ export default function AdvocateArea({ me, meta, onLogout, onDeleteAccount, onRe
         <Route index element={<Dashboard me={me} meta={meta} cases={cases} />} />
         <Route path="cases" element={<Cases me={me} meta={meta} cases={cases} />} />
         <Route path="cases/:id" element={<CaseDetail me={me} meta={meta} onChanged={cases.reload} />} />
+        <Route path="cases/:id/history" element={<CaseHistoryPage apiBase="/advocate/cases" backTo="/advocate/cases" fileUrlLoader={userFileUrl} />} />
         <Route path="cases/:id/quote" element={<SendQuote me={me} meta={meta} onChanged={cases.reload} />} />
         <Route path="transfers" element={<CaseTransfersPage role="advocate" meta={meta} me={me} />} />
         <Route path="challan" element={<Challan meta={meta} apiBase="/advocate" base="/advocate/challan" />} />
@@ -641,6 +642,7 @@ function CaseDetail({ me, meta, onChanged }) {
               onRetry={caseFile.reload}
               fileUrlLoader={userFileUrl}
               fileBasePath={'/advocate/cases/' + c.id + '/case-file'}
+              fullHistoryTo={'/advocate/cases/' + c.id + '/history'}
               canAdd={ACTIVE.includes(c.status)}
               stageOptions={(meta?.caseStages ?? CASE_STAGES).filter((s) => s !== 'Admin note')}
               onAddEntry={async (payload) => {

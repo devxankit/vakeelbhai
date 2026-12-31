@@ -278,6 +278,7 @@ export function RequestDetail({ backTo = '/admin/requests', backLabel = 'Request
             onRetry={reloadCaseFile}
             fileUrlLoader={adminFileUrl}
             fileBasePath={'/admin/requests/' + r.id + '/case-file'}
+            fullHistoryTo={(backTo === '/admin/case-files' ? '/admin/case-files/' : '/admin/requests/') + r.id + '/history'}
             canAdd={!['completed', 'refunded', 'cancelled'].includes(r.status)}
             isAdmin
             addLabel="Add admin update"

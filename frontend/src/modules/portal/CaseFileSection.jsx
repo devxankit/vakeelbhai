@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
 import { Calendar, Eye, EyeOff, FileText, Pencil, Plus, Scale, Upload } from 'lucide-react'
-import { Button, Card, Chip, Drawer, Field, Modal, Note, Pill, cx, useToast } from '@/components/ui'
+import { Button, Card, Chip, Drawer, Field, Modal, Note, PageLoader, Pill, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { errText, uploadForm, userApi } from '@/lib/api'
 import { useLive } from '@/lib/live'
 import { dateShort, time } from '@/lib/format'
+import { PageHead } from './common'
 
 /** Shared live-reloading hook for client/advocate case-file endpoints. */
 export function useCaseFileData(path, requestNumber) {
@@ -81,6 +83,7 @@ export function CaseFileSection({
   onRetry,
   fileUrlLoader,
   fileBasePath,
+  fullHistoryTo,
   canAdd = false,
   isAdmin = false,
   stageOptions,
@@ -89,6 +92,7 @@ export function CaseFileSection({
   onUpdateMeta,
   onToggleVisibility,
 }) {
+  const nav = useNavigate()
   const toast = useToast()
   const [view, setView] = useState('updates') // 'updates' | 'full'
   const [adding, setAdding] = useState(false)
@@ -194,9 +198,9 @@ export function CaseFileSection({
 
       <div className="flex flex-wrap gap-2">
         <Chip active={view === 'updates'} onClick={() => setView('updates')}>
-          Hearing & progress updates ({entries.length})
+          Hearing & progress updates ({entries.filter((e) => isAdmin || !e.hidden).length})
         </Chip>
-        <Chip active={view === 'full'} onClick={() => setView('full')}>
+        <Chip active={!fullHistoryTo && view === 'full'} onClick={() => (fullHistoryTo ? nav(fullHistoryTo) : setView('full'))}>
           Full case history ({merged.length})
         </Chip>
       </div>
@@ -293,6 +297,149 @@ export function CaseFileSection({
         {previewPath ? <SecureImage load={fileUrlLoader} path={previewPath} alt="Case attachment" className="max-h-[75vh] w-auto mx-auto rounded-lg object-contain" /> : null}
       </Modal>
     </Card>
+  )
+}
+
+/** Dedicated full case history page (milestones + hearing/progress updates) for Client, Advocate, and Admin. */
+export function CaseHistoryPage({
+  apiBase,
+  backTo,
+  apiCall = userApi,
+  fileUrlLoader,
+  isAdmin = false,
+  liveScope = 'user',
+  liveEvent = 'request:update',
+}) {
+  const { id } = useParams()
+  const [caseFile, setCaseFile] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [previewPath, setPreviewPath] = useState(null)
+
+  const reload = useCallback(async () => {
+    if (!id) return
+    setLoading(true)
+    try {
+      setCaseFile((await apiCall(apiBase + '/' + id + '/case-file')).data)
+      setError('')
+    } catch (e) {
+      setError(errText(e))
+    } finally {
+      setLoading(false)
+    }
+  }, [apiBase, apiCall, id])
+
+  useEffect(() => {
+    reload()
+  }, [reload])
+
+  useLive(liveScope, { [liveEvent]: (p) => (!p?.number || p.number === id) && reload(), reconnect: reload })
+
+  const back = backTo ? backTo + '/' + id : true
+  if (loading && !caseFile) return <PageLoader />
+  if (error && !caseFile) {
+    return (
+      <div className="flex flex-col gap-4 max-w-3xl">
+        <PageHead title="Full case history" sub={id} back={back} />
+        <Card className="p-5 flex flex-col items-start gap-2.5">
+          <p className="font-bold text-[15px]">Could not load case history</p>
+          <p className="text-[13px] text-muted">{error}</p>
+          <Button size="sm" variant="line" onClick={reload}>
+            Try again
+          </Button>
+        </Card>
+      </div>
+    )
+  }
+
+  const meta = caseFile?.caseMeta ?? {}
+  const entries = caseFile?.entries ?? []
+  const milestones = caseFile?.milestones ?? []
+  const fileBasePath = apiBase + '/' + id + '/case-file'
+  const merged = [
+    ...milestones.map((m, idx) => ({
+      id: 'm-' + idx + '-' + m.key,
+      kind: 'milestone',
+      sortAt: new Date(m.at).getTime(),
+      title: m.title,
+      at: m.at,
+      note: m.note,
+    })),
+    ...entries
+      .filter((e) => isAdmin || !e.hidden)
+      .map((e) => ({
+        id: 'e-' + e.id,
+        kind: 'entry',
+        sortAt: new Date(e.eventDate || e.createdAt).getTime(),
+        entry: e,
+      })),
+  ].sort((a, b) => b.sortAt - a.sortAt)
+
+  return (
+    <div className="flex flex-col gap-4 max-w-3xl">
+      <PageHead title="Full case history" sub={id} back={back} />
+      {meta.courtName || meta.caseNumber || meta.nextHearingAt ? (
+        <div className="grid sm:grid-cols-3 gap-2.5 rounded-xl bg-surface p-3.5 border border-line-soft">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Court / Forum</p>
+            <p className="text-[13.5px] font-semibold mt-0.5">{meta.courtName || '—'}</p>
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Case / CNR no.</p>
+            <p className="text-[13.5px] font-semibold font-mono mt-0.5">{meta.caseNumber || '—'}</p>
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Next hearing</p>
+            <p className={cx('text-[13.5px] font-bold mt-0.5 flex items-center gap-1', meta.nextHearingAt ? 'text-gold-text' : '')}>
+              {meta.nextHearingAt ? <Calendar className="size-3.5" /> : null}
+              {meta.nextHearingAt ? fmtDate(meta.nextHearingAt) : 'Not scheduled'}
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      <Card className="p-5 flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Scale className="size-4 text-gold-text" />
+            <p className="font-bold text-[15px]">Timeline</p>
+          </div>
+          <Pill tone="neutral" dot={false}>
+            {merged.length} event{merged.length === 1 ? '' : 's'}
+          </Pill>
+        </div>
+        {merged.length === 0 ? (
+          <p className="text-[13px] text-muted">No history events yet.</p>
+        ) : (
+          <div className="flex flex-col gap-2.5">
+            {merged.map((item) =>
+              item.kind === 'milestone' ? (
+                <div key={item.id} className="rounded-xl border border-line-soft bg-page px-3.5 py-2.5 flex flex-col gap-0.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[13px] font-semibold">{item.title}</span>
+                    <span className="text-[11.5px] text-muted">{fmtDateTime(item.at)}</span>
+                  </div>
+                  {item.note ? <p className="text-[12.5px] text-text-2">{item.note}</p> : null}
+                </div>
+              ) : (
+                <EntryRow
+                  key={item.id}
+                  e={item.entry}
+                  isAdmin={isAdmin}
+                  fileUrlLoader={fileUrlLoader}
+                  fileBasePath={fileBasePath}
+                  onPreview={setPreviewPath}
+                />
+              ),
+            )}
+          </div>
+        )}
+      </Card>
+
+      <Modal open={!!previewPath} wide onClose={() => setPreviewPath(null)} title="Case file attachment">
+        {previewPath ? <SecureImage load={fileUrlLoader} path={previewPath} alt="Case attachment" className="max-h-[75vh] w-auto mx-auto rounded-lg object-contain" /> : null}
+      </Modal>
+    </div>
   )
 }
 
