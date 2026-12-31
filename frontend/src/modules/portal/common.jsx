@@ -292,8 +292,27 @@ function useNotices() {
   return { list, meta, loading, loadingMore, loadMore, unread, markRead, reload: load }
 }
 
-export function PortalShell({ nav, extraNav = [], user, userId, title, onLogout, children, roleLabel }) {
+function portalNoticeHref(link, base) {
+  if (!link?.kind) return null
+  const id = link.id ? '/' + link.id : ''
+  if (link.kind === 'request') return '/app/requests' + id
+  if (link.kind === 'case') return '/advocate/cases' + id
+  if (link.kind === 'verification') return '/advocate/profile'
+  if (link.kind === 'membership') return '/advocate/membership'
+  if (link.kind === 'wallet') return base + '/wallet'
+  if (link.kind === 'challan') return base + '/challan' + id
+  if (link.kind === 'gst') return base + '/gst' + id
+  if (link.kind === 'itr') return base + '/itr' + id
+  if (link.kind === 'ticket') return base + '/help' + id
+  if (link.kind === 'transfer') return base + '/transfers'
+  if (link.kind === 'offers') return base + '/offers'
+  return null
+}
+
+export function PortalShell({ nav, extraNav = [], user, userId, title: _title, onLogout, children, roleLabel }) {
   const loc = useLocation()
+  const navTo = useNavigate()
+  const base = loc.pathname.startsWith('/advocate') ? '/advocate' : '/app'
   const [menuOpen, setMenuOpen] = useState(false)
   const [bell, setBell] = useState(false)
   const { list: notices, meta: noticeMeta, loading: loadingNotices, loadingMore, loadMore, unread, markRead, reload } = useNotices()
@@ -378,7 +397,6 @@ export function PortalShell({ nav, extraNav = [], user, userId, title, onLogout,
             <Link to="/" className="lg:hidden shrink-0">
               <Wordmark dark={false} className="h-6 sm:h-7" />
             </Link>
-            <span className="hidden lg:block text-[13px] font-semibold text-muted truncate">{roleLabel} · {title}</span>
             <div className="ml-auto flex items-center gap-2 shrink-0">
               <button onClick={() => { setBell(true); markRead() }} aria-label="Notifications" className="relative grid size-10 place-items-center rounded-xl border border-line">
                 <Bell className="size-5" />
@@ -410,18 +428,30 @@ export function PortalShell({ nav, extraNav = [], user, userId, title, onLogout,
           <p className="text-muted text-[14px] py-6 text-center">No notifications yet.</p>
         ) : (
           <>
-            {notices.map((n) => (
-              <div key={n.id} className="flex gap-3">
-                <span className="grid size-9 place-items-center rounded-lg bg-ink shrink-0">
-                  <Bell className="size-4 text-gold" />
-                </span>
-                <div>
-                  <p className="text-[14px] font-bold">{n.title}</p>
-                  <p className="text-[13px] text-text-2">{n.body}</p>
-                  <p className="text-[11px] text-muted mt-0.5">{ago(new Date(n.at).getTime())}</p>
-                </div>
-              </div>
-            ))}
+            {notices.map((n) => {
+              const href = portalNoticeHref(n.link, base)
+              return (
+                <button
+                  key={n.id}
+                  type="button"
+                  onClick={() => {
+                    if (href) {
+                      setBell(false)
+                      navTo(href)
+                    }
+                  }}
+                  className={cx('w-full text-left flex gap-3 rounded-xl p-2 -mx-2 transition-colors', href ? 'hover:bg-page cursor-pointer' : 'cursor-default')}>
+                  <span className="grid size-9 place-items-center rounded-lg bg-ink shrink-0">
+                    <Bell className="size-4 text-gold" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[14px] font-bold">{n.title}</p>
+                    <p className="text-[13px] text-text-2">{n.body}</p>
+                    <p className="text-[11px] text-muted mt-0.5">{ago(new Date(n.at).getTime())}</p>
+                  </div>
+                </button>
+              )
+            })}
             {noticeMeta && noticeMeta.page < noticeMeta.pages ? (
               <Button variant="line" size="sm" loading={loadingMore} onClick={loadMore} className="self-center mt-2">
                 Load more

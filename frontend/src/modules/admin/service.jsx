@@ -115,7 +115,7 @@ export function HelpDesk() {
           ['closed', 'Closed'],
           ['all', 'All'],
         ].map(([k, l]) => (
-          <Chip key={k} active={status === k} onClick={() => (setStatus(k), setPage(1))}>
+          <Chip key={k} active={status === k} onClick={() => setStatus(k)}>
             {l}
           </Chip>
         ))}
@@ -125,13 +125,13 @@ export function HelpDesk() {
           ['client', 'Clients'],
           ['advocate', 'Advocates'],
         ].map(([k, l]) => (
-          <Chip key={k} active={role === k} onClick={() => (setRole(k), setPage(1))}>
+          <Chip key={k} active={role === k} onClick={() => setRole(k)}>
             {l}
           </Chip>
         ))}
         <Select
           value={topic}
-          onChange={(e) => (setTopic(e.target.value), setPage(1))}
+          onChange={(e) => setTopic(e.target.value)}
           aria-label="Filter by topic"
           options={[{ value: '', label: 'All topics' }, ...Object.entries(TOPIC_LABEL).map(([value, label]) => ({ value, label }))]}
         />
@@ -354,7 +354,7 @@ export function Challans() {
           ['refunded', 'Refunded'],
           ['all', 'All'],
         ].map(([k, l]) => (
-          <Chip key={k} active={status === k} onClick={() => (setStatus(k), setPage(1))}>
+          <Chip key={k} active={status === k} onClick={() => setStatus(k)}>
             {l}
           </Chip>
         ))}

@@ -336,7 +336,6 @@ function AdminShell({ children }) {
               {open ? <X className="size-5" /> : <Menu className="size-5" />}
             </button>
             <h1 className="lg:hidden text-[18px] font-bold truncate">{title}</h1>
-            <span className="hidden lg:block text-[13px] font-semibold text-muted truncate">Admin · {title}</span>
             <button
               type="button"
               onClick={() => {

@@ -111,7 +111,7 @@ export function CaseFiles() {
 
       <div className="flex flex-wrap gap-2">
         {TABS.map((t) => (
-          <Chip key={t.key} active={tab === t.key} onClick={() => (setTab(t.key), setPage(1))}>
+          <Chip key={t.key} active={tab === t.key} onClick={() => setTab(t.key)}>
             {t.label}
           </Chip>
         ))}
