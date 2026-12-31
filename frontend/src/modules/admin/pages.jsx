@@ -49,18 +49,36 @@ export function Dashboard() {
   const v = data.verification
   const m = data.money
   const q = data.requests
+  const actions = [
+    v.pending ? { key: 'verify', tone: 'gold', text: `${v.pending} advocate${v.pending === 1 ? ' is' : 's are'} waiting for verification`, cta: 'Review now', to: '/admin/advocates' } : null,
+    q.unassigned ? { key: 'unassigned', tone: 'gold', text: `${q.unassigned} request${q.unassigned === 1 ? '' : 's'} waiting for an advocate`, cta: 'Assign', to: '/admin/requests' } : null,
+    q.disputed ? { key: 'disputed', tone: 'orange', text: `${q.disputed} open dispute${q.disputed === 1 ? '' : 's'}`, cta: 'Review', to: '/admin/requests?tab=disputed' } : null,
+    m.withdrawalsPending.count ? { key: 'wd', tone: 'gold', text: `${m.withdrawalsPending.count} withdrawal${m.withdrawalsPending.count === 1 ? '' : 's'} to pay (${inr(m.withdrawalsPending.amount)})`, cta: 'Open', to: '/admin/withdrawals' } : null,
+    data.gstFilings?.open ? { key: 'gst', tone: 'gold', text: `${data.gstFilings.open} GST filing request${data.gstFilings.open === 1 ? '' : 's'} open`, cta: 'Open', to: '/admin/gst-filings' } : null,
+    data.itrFilings?.open ? { key: 'itr', tone: 'gold', text: `${data.itrFilings.open} ITR filing application${data.itrFilings.open === 1 ? '' : 's'} open`, cta: 'Open', to: '/admin/itr-filings' } : null,
+    data.support?.open ? { key: 'support', tone: 'gold', text: `${data.support.open} help desk ticket${data.support.open === 1 ? '' : 's'} waiting for a reply`, cta: 'Reply', to: '/admin/support' } : null,
+    data.challans?.processing ? { key: 'challan', tone: data.challans.overdue ? 'orange' : 'gold', text: `${data.challans.processing} e-Challan order${data.challans.processing === 1 ? '' : 's'} to pay${data.challans.overdue ? ' (' + data.challans.overdue + ' overdue)' : ''}`, cta: 'Open', to: '/admin/challans' } : null,
+    m.paymentsNeedingAttention ? { key: 'pay', tone: 'orange', text: `${m.paymentsNeedingAttention} payment${m.paymentsNeedingAttention === 1 ? ' needs' : 's need'} attention`, cta: 'Open', to: '/admin/payments' } : null,
+  ].filter(Boolean)
   return (
     <div className="flex flex-col gap-5">
       <PageHead title="Dashboard" sub="Live figures from the database" />
-      {v.pending ? (
-        <Note tone="gold">
-          {v.pending} advocate{v.pending === 1 ? ' is' : 's are'} waiting for verification.{' '}
-          <button onClick={() => nav('/admin/advocates')} className="font-bold underline">
-            Review now
-          </button>
-        </Note>
+      {actions.length ? (
+        <div className="flex flex-col gap-2">
+          <h2 className="text-[14px] font-bold text-muted uppercase tracking-wide">Needs attention</h2>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {actions.map((a) => (
+              <Note key={a.key} tone={a.tone}>
+                {a.text}.{' '}
+                <button onClick={() => nav(a.to)} className="font-bold underline">
+                  {a.cta}
+                </button>
+              </Note>
+            ))}
+          </div>
+        </div>
       ) : null}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
         <Stat label="Clients" value={data.clients.total} sub={data.clients.last30Days + ' joined in the last 30 days'} onClick={() => nav('/admin/clients')} />
         <Stat label="Advocates" value={data.advocates.total} sub={data.advocates.last30Days + ' joined in the last 30 days'} onClick={() => nav('/admin/advocates')} />
         <Stat label="Pending verification" value={v.pending} sub={v.reupload + ' waiting for retakes'} onClick={() => nav('/admin/advocates')} />
@@ -68,87 +86,19 @@ export function Dashboard() {
         <Stat label="Blocked accounts" value={data.clients.blocked + data.advocates.blocked} sub={data.clients.blocked + ' clients · ' + data.advocates.blocked + ' advocates'} />
         <Stat label="Active categories" value={data.activeCategories} onClick={() => nav('/admin/categories')} />
       </div>
-      {q.unassigned || q.disputed || m.paymentsNeedingAttention || m.withdrawalsPending.count || data.support?.open || data.challans?.processing || data.gstFilings?.open || data.itrFilings?.open ? (
-        <div className="flex flex-col gap-2">
-          {q.unassigned ? (
-            <Note tone="gold">
-              {q.unassigned} request{q.unassigned === 1 ? '' : 's'} waiting for an advocate.{' '}
-              <button onClick={() => nav('/admin/requests')} className="font-bold underline">
-                Assign
-              </button>
-            </Note>
-          ) : null}
-          {q.disputed ? (
-            <Note tone="orange">
-              {q.disputed} open dispute{q.disputed === 1 ? '' : 's'}.{' '}
-              <button onClick={() => nav('/admin/requests')} className="font-bold underline">
-                Review
-              </button>
-            </Note>
-          ) : null}
-          {m.withdrawalsPending.count ? (
-            <Note tone="gold">
-              {m.withdrawalsPending.count} withdrawal{m.withdrawalsPending.count === 1 ? '' : 's'} to pay ({inr(m.withdrawalsPending.amount)}).{' '}
-              <button onClick={() => nav('/admin/withdrawals')} className="font-bold underline">
-                Open
-              </button>
-            </Note>
-          ) : null}
-          {data.gstFilings?.open ? (
-            <Note tone="gold">
-              {data.gstFilings.open} GST filing request{data.gstFilings.open === 1 ? '' : 's'} open.{' '}
-              <button onClick={() => nav('/admin/gst-filings')} className="font-bold underline">
-                Open
-              </button>
-            </Note>
-          ) : null}
-          {data.itrFilings?.open ? (
-            <Note tone="gold">
-              {data.itrFilings.open} ITR filing application{data.itrFilings.open === 1 ? '' : 's'} open.{' '}
-              <button onClick={() => nav('/admin/itr-filings')} className="font-bold underline">
-                Open
-              </button>
-            </Note>
-          ) : null}
-          {data.support?.open ? (
-            <Note tone="gold">
-              {data.support.open} help desk ticket{data.support.open === 1 ? '' : 's'} waiting for a reply.{' '}
-              <button onClick={() => nav('/admin/support')} className="font-bold underline">
-                Reply
-              </button>
-            </Note>
-          ) : null}
-          {data.challans?.processing ? (
-            <Note tone={data.challans.overdue ? 'orange' : 'gold'}>
-              {data.challans.processing} e-Challan order{data.challans.processing === 1 ? '' : 's'} to pay to the department{data.challans.overdue ? ' (' + data.challans.overdue + ' overdue)' : ''}.{' '}
-              <button onClick={() => nav('/admin/challans')} className="font-bold underline">
-                Open
-              </button>
-            </Note>
-          ) : null}
-          {m.paymentsNeedingAttention ? (
-            <Note tone="orange">
-              {m.paymentsNeedingAttention} payment{m.paymentsNeedingAttention === 1 ? ' needs' : 's need'} attention.{' '}
-              <button onClick={() => nav('/admin/payments')} className="font-bold underline">
-                Open
-              </button>
-            </Note>
-          ) : null}
-        </div>
-      ) : null}
-      <h2 className="text-[16px] font-bold mt-2">Money</h2>
+      <h2 className="text-[16px] font-bold mt-1">Money</h2>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Stat label="Collected this month" value={inr(m.thisMonth.collected)} sub={inr(m.allTime.collected) + ' all time'} onClick={() => nav('/admin/payments')} />
         <Stat label="Commission this month" value={inr(m.thisMonth.commission)} sub={inr(m.allTime.commission) + ' all time'} />
         <Stat label="GST this month" value={inr(m.thisMonth.gst)} sub="On fees, memberships and commission" />
         <Stat label="Memberships this month" value={inr(m.thisMonth.memberships)} sub={inr(m.allTime.memberships) + ' all time'} />
       </div>
-      <h2 className="text-[16px] font-bold mt-2">Requests</h2>
+      <h2 className="text-[16px] font-bold mt-1">Requests</h2>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Stat label="Waiting for an advocate" value={q.unassigned + q.waiting} sub={q.waiting + ' assigned, not answered'} onClick={() => nav('/admin/requests')} />
-        <Stat label="Active" value={q.active} onClick={() => nav('/admin/requests')} />
-        <Stat label="Disputed" value={q.disputed} />
-        <Stat label="Completed" value={q.completed} />
+        <Stat label="Active" value={q.active} onClick={() => nav('/admin/requests?tab=active')} />
+        <Stat label="Disputed" value={q.disputed} onClick={() => nav('/admin/requests?tab=disputed')} />
+        <Stat label="Completed" value={q.completed} onClick={() => nav('/admin/requests?tab=completed')} />
       </div>
     </div>
   )
