@@ -518,6 +518,7 @@ function CaseDetail({ me, meta, onChanged }) {
   const [confirmDone, setConfirmDone] = useState(false)
   const [busy, setBusy] = useState(false)
   const [preview, setPreview] = useState(null)
+  const [editingCaseDetails, setEditingCaseDetails] = useState(false)
 
   if (error === 'notfound') return <Navigate to="/advocate/cases" replace />
   if (errorCode === 'FEATURE_NOT_INCLUDED' || errorCode === 'NO_MEMBERSHIP') {
@@ -553,7 +554,6 @@ function CaseDetail({ me, meta, onChanged }) {
   const doneTo = { new: 0, accepted: 1, quoted: 2, paid: 3, done: 4, disputed: 3, refunded: 4, completed: 5 }[c.status] ?? 0
   const step = (i) => (i <= doneTo ? 'done' : i === doneTo + 1 && c.status !== 'refunded' ? 'now' : 'todo')
 
-  const [editingCaseDetails, setEditingCaseDetails] = useState(false)
   const act = async (path, body, msg) => {
     setBusy(true)
     try {
