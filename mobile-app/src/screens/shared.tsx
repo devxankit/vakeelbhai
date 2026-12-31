@@ -139,6 +139,7 @@ export function Chat({ navigation, route }: P) {
     }
   }, [base]);
   const firstFocus = useRef(true);
+  const nearBottom = useRef(true);
   useEffect(() => {
     firstFocus.current = true;
     setMsgs(null);
@@ -307,7 +308,14 @@ export function Chat({ navigation, route }: P) {
               </T>
             </View>
           }
-          onContentSizeChange={() => list.current?.scrollToEnd({ animated: false })}
+          onScroll={e => {
+            const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+            nearBottom.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - 80;
+          }}
+          scrollEventThrottle={100}
+          onContentSizeChange={() => {
+            if (nearBottom.current) list.current?.scrollToEnd({ animated: false });
+          }}
         />
       )}
       {open ? (
@@ -616,6 +624,7 @@ export function Ticket({ navigation, route }: P) {
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState(false);
   const list = useRef<FlatList<TicketMsg>>(null);
+  const ticketNearBottom = useRef(true);
   useLive({ 'support:update': p => p.number === id && reload(), reconnect: reload });
   const path = '/support/tickets/' + id;
   const post = async (fn: () => Promise<any>) => {
@@ -652,7 +661,7 @@ export function Ticket({ navigation, route }: P) {
         title={t?.subject ?? id}
         sub={t ? t.id + ' · ' + tr(topicLabel(t.topic)) + (t.ref ? ' · ' + t.ref : '') : undefined}
         onBack={() => navigation.goBack()}
-        right={t && t.status !== 'closed' ? <Tap disabled={closing} onPress={close} hitSlop={8} style={{ paddingHorizontal: 6, opacity: closing ? 0.5 : 1 }}><T w="semibold" size={12.5} color={colors.goldText}>{closing ? 'Closing…' : 'Solved'}</T></Tap> : null}
+        right={t && t.status !== 'closed' ? <Tap disabled={closing} onPress={close} hitSlop={10} style={{ paddingHorizontal: 8, minHeight: 44, justifyContent: 'center', opacity: closing ? 0.5 : 1 }}><T w="semibold" size={12.5} color={colors.goldText}>{closing ? 'Closing…' : 'Solved'}</T></Tap> : null}
       />
       {error ? (
         <LoadError error={error} onRetry={reload} />
@@ -665,7 +674,14 @@ export function Ticket({ navigation, route }: P) {
           refreshControl={<PullRefresh />}
           keyExtractor={m => m.id}
           contentContainerStyle={{ padding: 14, paddingBottom: 18 }}
-          onContentSizeChange={() => list.current?.scrollToEnd({ animated: false })}
+          onScroll={e => {
+            const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+            ticketNearBottom.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - 80;
+          }}
+          scrollEventThrottle={100}
+          onContentSizeChange={() => {
+            if (ticketNearBottom.current) list.current?.scrollToEnd({ animated: false });
+          }}
           ListHeaderComponent={
             <View style={{ alignSelf: 'center', marginBottom: 8 }}>
               <Pill label={(TICKET[t.status] ?? { label: t.status, tone: 'neutral' as const }).label} tone={(TICKET[t.status] ?? { label: t.status, tone: 'neutral' as const }).tone} />

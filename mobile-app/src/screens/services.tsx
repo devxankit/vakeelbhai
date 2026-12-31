@@ -377,44 +377,51 @@ export function Challan({ navigation }: P) {
             </T>
           </Tap>
         ) : null}
+        {tab === 'pending' && due.length && chosen.length ? (
+          <Card style={{ gap: 6 }}>
+            <BillRow label={tr('Challans') + ' (' + chosen.length + ')'} value={inr(bill.challans)} raw />
+            <BillRow label="Legal charges" value={cfg?.fee == null ? '—' : inr(bill.fee)} />
+            {bill.platformFee > 0 ? <BillRow label="Platform charges" value={inr(bill.platformFee)} /> : null}
+            {bill.discount > 0 ? <BillRow label={tr('Offer') + (preview?.offer?.code ? ' ' + preview.offer.code : '')} value={'−' + inr(bill.discount)} color={colors.green} raw /> : null}
+            <BillRow label={tr('GST on charge') + ' (' + r2(gstRate * 100) + '%)'} value={cfg?.fee == null ? '—' : inr(bill.gst)} raw />
+            {cfg?.fee != null ? (
+              <View style={{ paddingTop: 6 }}>
+                <CouponBox
+                  typed={typed}
+                  setTyped={t => {
+                    setTyped(t);
+                    setCodeError('');
+                  }}
+                  code={code}
+                  loading={previewBusy}
+                  onApply={c => {
+                    setCodeError('');
+                    setCode(c);
+                  }}
+                  onRemove={() => {
+                    setCode('');
+                    setTyped('');
+                    setCodeError('');
+                  }}
+                  error={codeError}
+                  offer={preview?.offer}
+                  onSeeOffers={() => navigation.navigate('Offers')}
+                />
+              </View>
+            ) : null}
+            {cfg?.fee == null ? (
+              <Note tone="orange">e-Challan payments open soon.</Note>
+            ) : (
+              <Note tone="gold" icon={Clock}>
+                {tr('You pay Vakeelbhai now. We pay your challan to the traffic department within {h} hours and send you the receipt.', { h: hours })}
+              </Note>
+            )}
+          </Card>
+        ) : null}
       </Body>
 
       {tab === 'pending' && due.length ? (
         <BottomBar>
-          {chosen.length ? (
-            <View style={{ gap: 4 }}>
-              <BillRow label={tr('Challans') + ' (' + chosen.length + ')'} value={inr(bill.challans)} raw />
-              <BillRow label="Legal charges" value={cfg?.fee == null ? '—' : inr(bill.fee)} />
-              {bill.platformFee > 0 ? <BillRow label="Platform charges" value={inr(bill.platformFee)} /> : null}
-              {bill.discount > 0 ? <BillRow label={tr('Offer') + (preview?.offer?.code ? ' ' + preview.offer.code : '')} value={'−' + inr(bill.discount)} color={colors.green} raw /> : null}
-              <BillRow label={tr('GST on charge') + ' (' + r2(gstRate * 100) + '%)'} value={cfg?.fee == null ? '—' : inr(bill.gst)} raw />
-              {cfg?.fee != null ? (
-                <View style={{ paddingTop: 6 }}>
-                  <CouponBox
-                    typed={typed}
-                    setTyped={t => {
-                      setTyped(t);
-                      setCodeError('');
-                    }}
-                    code={code}
-                    loading={previewBusy}
-                    onApply={c => {
-                      setCodeError('');
-                      setCode(c);
-                    }}
-                    onRemove={() => {
-                      setCode('');
-                      setTyped('');
-                      setCodeError('');
-                    }}
-                    error={codeError}
-                    offer={preview?.offer}
-                    onSeeOffers={() => navigation.navigate('Offers')}
-                  />
-                </View>
-              ) : null}
-            </View>
-          ) : null}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             <View>
               <T w="extrabold" size={19} raw>
@@ -426,13 +433,6 @@ export function Challan({ navigation }: P) {
             </View>
             <Button title={paying ? 'Processing…' : 'Pay challans'} loading={paying} disabled={!chosen.length || cfg?.fee == null} onPress={checkout} style={{ flex: 1 }} />
           </View>
-          {cfg?.fee == null ? (
-            <Note tone="orange">e-Challan payments open soon.</Note>
-          ) : (
-            <Note tone="gold" icon={Clock}>
-              {tr('You pay Vakeelbhai now. We pay your challan to the traffic department within {h} hours and send you the receipt.', { h: hours })}
-            </Note>
-          )}
         </BottomBar>
       ) : null}
       {sheet}

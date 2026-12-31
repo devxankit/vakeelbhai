@@ -897,18 +897,56 @@ export function Reports() {
   )
 }
 
-/* ================================================================== content */
+/* ================================================================== content & broadcast */
+
+function BroadcastCard({ ro }) {
+  const toast = useToast()
+  const confirm = useConfirm()
+  const [busy, setBusy] = useState(false)
+  const [b, setB] = useState({ audience: 'clients', title: '', body: '' })
+  const send = async () => {
+    if (!(await confirm({ title: 'Send this notification?', body: '"' + b.title + '" goes to all ' + b.audience + ' as an in-app and push notification. It cannot be taken back.', ok: 'Send' }))) return
+    setBusy(true)
+    try {
+      const r = await adminApi('/admin/notifications/broadcast', { method: 'POST', body: b })
+      toast('Sent to ' + r.data.sent + ' people', 'green')
+      setB({ ...b, title: '', body: '' })
+    } catch (e) {
+      toast(errText(e), 'red')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Card className="p-5 flex flex-col gap-4 max-w-xl">
+      <Select label="Send to" value={b.audience} disabled={ro} onChange={(e) => setB({ ...b, audience: e.target.value })} options={[{ value: 'clients', label: 'All clients' }, { value: 'advocates', label: 'All advocates' }, { value: 'all', label: 'Everyone' }]} />
+      <Field label="Title" value={b.title} disabled={ro} onChange={(e) => setB({ ...b, title: e.target.value })} maxLength={120} />
+      <Field as="textarea" label="Message" value={b.body} disabled={ro} onChange={(e) => setB({ ...b, body: e.target.value })} maxLength={400} />
+      <Button icon={Send} disabled={ro || b.title.trim().length < 3 || b.body.trim().length < 5} loading={busy} onClick={send}>Send</Button>
+    </Card>
+  )
+}
+
+export function BroadcastNotificationPage() {
+  const { isSuper } = useAdmin()
+  const ro = !isSuper
+  return (
+    <div className="flex flex-col gap-5">
+      <PageHead title="Send notification" sub="Send an in-app and push notification to all clients, all advocates, or everyone." />
+      {ro ? <Note tone="neutral">Only a super admin can send broadcast notifications.</Note> : null}
+      <BroadcastCard ro={ro} />
+    </div>
+  )
+}
 
 export function ContentPage() {
   const { isSuper } = useAdmin()
   const toast = useToast()
-  const confirm = useConfirm()
   const { data, error, loading, reload } = useAdminData('/admin/content')
   const [tab, setTab] = useState('faqs')
   const [faqs, setFaqs] = useState([])
   const [doc, setDoc] = useState({ title: '', text: '' })
   const [busy, setBusy] = useState(false)
-  const [b, setB] = useState({ audience: 'clients', title: '', body: '' })
   const syncedData = useRef(null)
   const docCache = useRef({})
   useEffect(() => {
@@ -959,19 +997,6 @@ export function ContentPage() {
       setBusy(false)
     }
   }
-  const send = async () => {
-    if (!(await confirm({ title: 'Send this notification?', body: '"' + b.title + '" goes to all ' + b.audience + ' as an in-app and push notification. It cannot be taken back.', ok: 'Send' }))) return
-    setBusy(true)
-    try {
-      const r = await adminApi('/admin/notifications/broadcast', { method: 'POST', body: b })
-      toast('Sent to ' + r.data.sent + ' people', 'green')
-      setB({ ...b, title: '', body: '' })
-    } catch (e) {
-      toast(errText(e), 'red')
-    } finally {
-      setBusy(false)
-    }
-  }
   return (
     <div className="flex flex-col gap-5">
       <PageHead title="Content" sub="FAQs and legal pages shown in the app and on the website, and notifications to everyone." />
@@ -1010,12 +1035,7 @@ export function ContentPage() {
           ) : null}
         </Card>
       ) : tab === 'broadcast' ? (
-        <Card className="p-5 flex flex-col gap-4 max-w-xl">
-          <Select label="Send to" value={b.audience} onChange={(e) => setB({ ...b, audience: e.target.value })} options={[{ value: 'clients', label: 'All clients' }, { value: 'advocates', label: 'All advocates' }, { value: 'all', label: 'Everyone' }]} />
-          <Field label="Title" value={b.title} onChange={(e) => setB({ ...b, title: e.target.value })} maxLength={120} />
-          <Field as="textarea" label="Message" value={b.body} onChange={(e) => setB({ ...b, body: e.target.value })} maxLength={400} />
-          <Button icon={Send} disabled={ro || b.title.trim().length < 3 || b.body.trim().length < 5} loading={busy} onClick={send}>Send</Button>
-        </Card>
+        <BroadcastCard ro={ro} />
       ) : (
         <Card className="p-5 flex flex-col gap-4">
           {data[tab].draft ? <Note tone="gold">This is draft text. Replace it with the final version from the client's lawyer.</Note> : <p className="text-[12.5px] text-muted">Last saved {when(data[tab].updatedAt)}</p>}

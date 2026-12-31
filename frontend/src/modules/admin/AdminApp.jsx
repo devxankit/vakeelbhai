@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowLeftRight, BadgeCheck, BarChart3, Bell, Briefcase, Car, ClipboardList, Contact, FileCheck2, FileText, Headset, Receipt, Tag, Inbox, IndianRupee, Landmark, CreditCard, FolderTree, History, LayoutDashboard, LogOut, Menu, Settings as SettingsIcon, UserCog, Users, X } from 'lucide-react'
+import { ArrowLeftRight, BadgeCheck, BarChart3, Bell, Briefcase, Car, ClipboardList, Contact, FileCheck2, FileText, Headset, Receipt, Send, Tag, Inbox, IndianRupee, Landmark, CreditCard, FolderTree, History, LayoutDashboard, LogOut, Menu, Settings as SettingsIcon, UserCog, Users, X } from 'lucide-react'
 import { Button, Field, Modal, Note, PasswordField, PageLoader, Wordmark, cx } from '@/components/ui'
 import { IMG } from '@/lib/catalog'
 import { ago, useTitle } from '@/lib/format'
@@ -16,7 +16,7 @@ import { CaseFiles } from './caseFiles'
 import { CaseTransferDetail, CaseTransfers } from './transfers'
 import { Payments, Withdrawals } from './money'
 import { ChallanDetail, Challans, HelpDesk, HelpDeskTicket } from './service'
-import { ContentPage, GstFilingDetail, GstFilings, OffersPage, Reports } from './growth'
+import { BroadcastNotificationPage, ContentPage, GstFilingDetail, GstFilings, OffersPage, Reports } from './growth'
 import { ItrFilingDetail, ItrFilings } from './itr'
 import { DocumentRequirements } from './documents'
 
@@ -40,6 +40,7 @@ const NAV = [
   { to: '/admin/itr-filings', label: 'ITR filing', icon: FileCheck2 },
   { to: '/admin/documents', label: 'Document checklist', icon: ClipboardList },
   { to: '/admin/offers', label: 'Offers & banners', icon: Tag },
+  { to: '/admin/send-notification', label: 'Send notification', icon: Send },
   { to: '/admin/reports', label: 'Reports', icon: BarChart3 },
   { to: '/admin/content', label: 'Content', icon: FileText },
   { to: '/admin/plans', label: 'Membership plans', icon: CreditCard },
@@ -126,6 +127,7 @@ export default function AdminApp() {
           <Route path="itr-filings/:id" element={<ItrFilingDetail />} />
           <Route path="documents" element={<DocumentRequirements />} />
           <Route path="offers" element={<OffersPage />} />
+          <Route path="send-notification" element={<BroadcastNotificationPage />} />
           <Route path="reports" element={<Reports />} />
           <Route path="content" element={<ContentPage />} />
           <Route path="categories" element={<Categories />} />

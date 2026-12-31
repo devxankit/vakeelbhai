@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Car, CircleCheck, Clock, Headset, Paperclip, Plus, Search, Send, ShieldCheck, Trash2, UserRound } from 'lucide-react'
+import { Car, CircleCheck, Clock, Headset, Paperclip, Plus, Search, Send, ShieldCheck, Trash2, UserRound, X } from 'lucide-react'
 import { BillRow, Button, Card, CheckBox, Chip, EmptyState, Field, Modal, Note, PageLoader, Pill, Select, Timeline, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { errText, uploadForm, userApi, userFileUrl } from '@/lib/api'
@@ -110,6 +110,11 @@ export function Explore({ meta }) {
       <label className="flex items-center gap-2 h-12 rounded-xl bg-surface-2 px-3 max-w-xl">
         <Search className="size-[18px] text-muted" />
         <input value={typed} maxLength={40} onChange={(e) => setTyped(e.target.value)} placeholder="Search by name" aria-label="Search advocates by name" className="flex-1 bg-transparent outline-none text-[14.5px]" />
+        {typed ? (
+          <button type="button" onClick={() => setTyped('')} aria-label="Clear search" className="grid size-8 place-items-center rounded-lg text-muted hover:text-ink">
+            <X className="size-4" />
+          </button>
+        ) : null}
       </label>
       <div className="flex gap-2 overflow-x-auto thin-scroll pb-1">
         <Chip active={!cat} onClick={() => (setCat(''), setPage(1))}>
@@ -384,6 +389,17 @@ export function Challan({ meta, apiBase = '/client', base = '/app/challan' }) {
               <EmptyState icon={CircleCheck} title="No challans" sub="This vehicle has no pending challans." />
             ) : (
               <>
+                {due.length > 1 ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[13px] font-semibold text-muted">{due.length} due challans</p>
+                    <button
+                      type="button"
+                      onClick={() => setSel(sel.length === due.length ? [] : due.map((c) => c.id))}
+                      className="text-[13px] font-bold text-gold-text hover:underline">
+                      {sel.length === due.length ? 'Deselect all' : 'Select all (' + due.length + ')'}
+                    </button>
+                  </div>
+                ) : null}
                 {challans.data.challans.map((c) => {
                   const on = sel.includes(c.id)
                   const open = c.state === 'due'
@@ -431,32 +447,46 @@ export function Challan({ meta, apiBase = '/client', base = '/app/challan' }) {
                     </div>
                   )
                 })}
-                {due.length ? (
-                  <div className="card p-4 flex flex-col gap-3 sticky bottom-20 lg:bottom-4">
-                    {chosen.length ? (
-                      <div className="flex flex-col gap-1.5">
-                        <BillRow label={'Challans (' + chosen.length + ')'} value={inr(bill.challans)} />
-                        <BillRow label="Legal charges" value={cfg.fee == null ? '—' : inr(bill.fee ?? bill.charge)} />
-                        {(bill.platformFee ?? bill.platform ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(bill.platformFee ?? bill.platform)} /> : null}
-                        {(bill.discount ?? 0) > 0 ? <BillRow label={'Offer' + (preview?.offer?.code ? ' ' + preview.offer.code : '')} value={'−' + inr(bill.discount)} tone="green" /> : null}
-                        <BillRow label={'GST on charge (' + r2(meta.rates.gst * 100) + '%)'} value={cfg.fee == null ? '—' : inr(bill.gst)} />
-                        {cfg.fee != null ? (
-                          <div className="pt-1.5 mt-1 border-t border-line-soft">
-                            <CouponBox
-                              typed={typed}
-                              setTyped={(v) => (setTyped(v), setCodeError(''))}
-                              code={code}
-                              loading={previewBusy}
-                              onApply={(c) => (setCodeError(''), setCode(c))}
-                              onRemove={() => (setCode(''), setTyped(''), setCodeError(''))}
-                              error={codeError}
-                              offer={preview?.offer}
-                              offersPath={apiBase === '/advocate' ? '/advocate/offers' : '/app/offers'}
-                            />
-                          </div>
-                        ) : null}
+                {due.length && chosen.length ? (
+                  <Card className="p-4 flex flex-col gap-2">
+                    <div className="flex flex-col gap-1.5">
+                      <BillRow label={'Challans (' + chosen.length + ')'} value={inr(bill.challans)} />
+                      <BillRow label="Legal charges" value={cfg.fee == null ? '—' : inr(bill.fee ?? bill.charge)} />
+                      {(bill.platformFee ?? bill.platform ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(bill.platformFee ?? bill.platform)} /> : null}
+                      {(bill.discount ?? 0) > 0 ? <BillRow label={'Offer' + (preview?.offer?.code ? ' ' + preview.offer.code : '')} value={'−' + inr(bill.discount)} tone="green" /> : null}
+                      <BillRow label={'GST on charge (' + r2(meta.rates.gst * 100) + '%)'} value={cfg.fee == null ? '—' : inr(bill.gst)} />
+                    </div>
+                    {cfg.fee != null ? (
+                      <div className="pt-2 mt-1 border-t border-line-soft">
+                        <CouponBox
+                          typed={typed}
+                          setTyped={(v) => (setTyped(v), setCodeError(''))}
+                          code={code}
+                          loading={previewBusy}
+                          onApply={(c) => (setCodeError(''), setCode(c))}
+                          onRemove={() => (setCode(''), setTyped(''), setCodeError(''))}
+                          error={codeError}
+                          offer={preview?.offer}
+                          offersPath={apiBase === '/advocate' ? '/advocate/offers' : '/app/offers'}
+                        />
                       </div>
                     ) : null}
+                    <Note tone="neutral">We pay the department within 24 hours. If it cannot be paid, we refund everything.</Note>
+                  </Card>
+                ) : null}
+                {due.length ? (
+                  <div className="card p-4 flex flex-col gap-3 sticky bottom-20 lg:bottom-4">
+                    <div className="hidden lg:block">
+                      {chosen.length ? (
+                        <div className="flex flex-col gap-1.5 mb-2">
+                          <BillRow label={'Challans (' + chosen.length + ')'} value={inr(bill.challans)} />
+                          <BillRow label="Legal charges" value={cfg.fee == null ? '—' : inr(bill.fee ?? bill.charge)} />
+                          {(bill.platformFee ?? bill.platform ?? 0) > 0 ? <BillRow label="Platform charges" value={inr(bill.platformFee ?? bill.platform)} /> : null}
+                          {(bill.discount ?? 0) > 0 ? <BillRow label={'Offer' + (preview?.offer?.code ? ' ' + preview.offer.code : '')} value={'−' + inr(bill.discount)} tone="green" /> : null}
+                          <BillRow label={'GST on charge (' + r2(meta.rates.gst * 100) + '%)'} value={cfg.fee == null ? '—' : inr(bill.gst)} />
+                        </div>
+                      ) : null}
+                    </div>
                     <div className="flex items-center gap-4">
                       <div>
                         <p className="text-[19px] font-extrabold">{cfg.fee == null ? '—' : inr(bill.total)}</p>

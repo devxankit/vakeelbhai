@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, Bell, ChevronRight, LogOut, Menu, ShieldCheck, X } from 'lucide-react'
 import { Avatar, Button, Field, Modal, Note, Wordmark, cx } from '@/components/ui'
@@ -26,24 +26,35 @@ export function PortalLogin({ role: initialRole, mode: initialMode = 'login', on
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [resendIn, setResendIn] = useState(0)
+  const busyRef = useRef(false)
+  useEffect(() => {
+    if (resendIn <= 0) return
+    const t = setTimeout(() => setResendIn((s) => s - 1), 1000)
+    return () => clearTimeout(t)
+  }, [resendIn])
   const ok = /^[6-9]\d{9}$/.test(phone)
   const isClient = role === 'client'
   const isSignup = mode === 'signup'
   const sendCode = async () => {
-    if (!ok) return
+    if (!ok || busyRef.current) return
+    busyRef.current = true
     setError('')
     setBusy(true)
     try {
-      await publicPost('/auth/otp/send', { phone, role })
+      const r = await publicPost('/auth/otp/send', { phone, role })
       setStep('otp')
+      setResendIn(r?.data?.resendInSeconds ?? 30)
     } catch (e) {
       setError(errText(e))
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
   const verify = async (c = code) => {
-    if (c.length !== 6 || busy) return
+    if (c.length !== 6 || busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError('')
     try {
@@ -55,6 +66,7 @@ export function PortalLogin({ role: initialRole, mode: initialMode = 'login', on
       setError(errText(e))
       setCode('')
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
@@ -63,6 +75,7 @@ export function PortalLogin({ role: initialRole, mode: initialMode = 'login', on
     setStep('phone')
     setCode('')
     setError('')
+    setResendIn(0)
   }
   const modeSwitch = (
     <div className="grid grid-cols-2 rounded-xl bg-surface-2 p-1" role="tablist" aria-label="Account action">
@@ -178,7 +191,15 @@ export function PortalLogin({ role: initialRole, mode: initialMode = 'login', on
             ) : (
               <>
                 <div>
-                  <button onClick={() => setStep('phone')} className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-muted mb-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStep('phone')
+                      setCode('')
+                      setError('')
+                      setResendIn(0)
+                    }}
+                    className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-muted mb-3">
                     <ArrowLeft className="size-4" /> Change number
                   </button>
                   <h1 className="font-serif font-bold text-[30px]">Enter the code</h1>
@@ -186,24 +207,41 @@ export function PortalLogin({ role: initialRole, mode: initialMode = 'login', on
                     {isSignup ? 'Signing up' : 'Logging in'} as {isClient ? 'Client' : 'Advocate'} · Sent to +91 {phonePretty(phone)}
                   </p>
                 </div>
-                <Field
-                  label="6-digit code"
-                  autoFocus
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  value={code}
-                  onChange={(e) => {
-                    const c = e.target.value.replace(/\D/g, '')
-                    setCode(c)
-                    if (c.length === 6) verify(c)
-                  }}
-                  hint={import.meta.env.DEV ? 'Development: OTP is 123456 (also printed in the API server log)' : undefined}
-                />
-                {error ? <Note tone="orange">{error}</Note> : null}
-                <Button size="lg" disabled={code.length !== 6} loading={busy} onClick={() => verify()}>
-                  Verify and continue
-                </Button>
+                <form
+                  className="flex flex-col gap-4"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    verify()
+                  }}>
+                  <Field
+                    label="6-digit code"
+                    autoFocus
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    value={code}
+                    onChange={(e) => {
+                      const c = e.target.value.replace(/\D/g, '')
+                      setCode(c)
+                      if (c.length === 6) verify(c)
+                    }}
+                    hint={import.meta.env.DEV ? 'Development: OTP is 123456 (also printed in the API server log)' : undefined}
+                  />
+                  {error ? <Note tone="orange">{error}</Note> : null}
+                  <Button type="submit" size="lg" disabled={code.length !== 6} loading={busy}>
+                    Verify and continue
+                  </Button>
+                  <div className="flex items-center justify-between text-[13px]">
+                    <span className="text-muted">Didn't receive the code?</span>
+                    <button
+                      type="button"
+                      disabled={busy || resendIn > 0}
+                      onClick={sendCode}
+                      className="font-semibold text-gold-text disabled:text-muted">
+                      {resendIn > 0 ? `Resend in ${resendIn}s` : 'Resend OTP'}
+                    </button>
+                  </div>
+                </form>
               </>
             )}
             <p className="text-[12px] text-muted">By continuing you agree to our <Link className="underline" to="/legal/terms">Terms</Link> and <Link className="underline" to="/legal/privacy">Privacy Policy</Link>.</p>

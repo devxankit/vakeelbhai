@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowDownLeft, ArrowUpRight, Briefcase, Car, Check, ChevronRight, Clock, FileCheck, FileCheck2, FileText, IdCard, Landmark, LayoutDashboard, LogOut, MessageCircle, RefreshCw, ShieldCheck, Tag, User, Wallet, Headset, X } from 'lucide-react'
 import { BillRow, Button, Card, CASE_STATUS, Chip, EmptyState, Field, GlowArt, Modal, Note, PageLoader, Pill, SectionTitle, Stat, Timeline, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
@@ -339,7 +339,10 @@ function Dashboard({ me, meta, cases }) {
 function Cases({ me, meta, cases }) {
   const hasCasePerm = !!me.membership?.active && me.membership?.features?.receiveClientCases !== false
   const canSeeCases = hasCasePerm || !!me.hasCommittedCases
-  const [tab, setTab] = useState('active')
+  const [sp, setSp] = useSearchParams()
+  const rawTab = sp.get('tab')
+  const tab = rawTab === 'new' || rawTab === 'active' || rawTab === 'done' ? rawTab : 'active'
+  const setTab = (next) => setSp(next === 'active' ? {} : { tab: next }, { replace: true })
   const [rows, setRows] = useState(null)
   const [tabMeta, setTabMeta] = useState(null)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -841,7 +844,12 @@ function SendQuote({ me, meta, onChanged }) {
     }
   }
   return (
-    <div className="flex flex-col gap-4 max-w-xl">
+    <form
+      className="flex flex-col gap-4 max-w-xl"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!busy && n >= 100 && scope.trim().length >= 10) send()
+      }}>
       <PageHead title="Send a fee quote" sub={c.id + ' · ' + c.clientName} back />
       <Field label="Your fee (₹)" prefix="₹" inputMode="numeric" value={fee} onChange={(e) => setFee(e.target.value.replace(/\D/g, '').slice(0, 7))} autoFocus />
       <Field label="What this fee covers" as="textarea" value={scope} onChange={(e) => setScope(e.target.value)} maxLength={600} placeholder="e.g. Drafting and filing the petition, 2 court appearances" />
@@ -854,10 +862,10 @@ function SendQuote({ me, meta, onChanged }) {
         <BillRow label="You receive" value={inr(pay.net)} strong />
       </Card>
       <Note tone="neutral">If the client uses an offer, commission and GST are calculated on the discounted amount. The commission rate is set by Vakeel Bhai.</Note>
-      <Button size="lg" loading={busy} disabled={n < 100 || scope.trim().length < 10} onClick={send}>
+      <Button type="submit" size="lg" loading={busy} disabled={n < 100 || scope.trim().length < 10}>
         Send quote in chat
       </Button>
-    </div>
+    </form>
   )
 }
 

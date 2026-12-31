@@ -625,6 +625,11 @@ export function Explore({ navigation }: P) {
         <View style={{ height: 42, borderRadius: 12, backgroundColor: colors.surface2, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 }}>
           <Search size={17} color={colors.muted} />
           <TextInput value={typed} onChangeText={setTyped} maxLength={40} placeholder={tr('Search by name')} placeholderTextColor={colors.faint} style={{ flex: 1, fontSize: 14, color: colors.text, paddingVertical: 0 }} accessibilityLabel={tr('Search by name')} />
+          {typed ? (
+            <Tap onPress={() => setTyped('')} hitSlop={10} accessibilityLabel={tr('Clear search')}>
+              <X size={16} color={colors.muted} />
+            </Tap>
+          ) : null}
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
           <Chip label="All" active={!cat} onPress={() => pick('')} />

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Search } from 'lucide-react'
+import { Search, X } from 'lucide-react'
 import { Button, Card, Chip, Field, Modal, Note, PageLoader, Pill, Select, Table, useToast } from '@/components/ui'
 import { adminApi, errText } from '@/lib/api'
 import { inr } from '@/lib/money'
@@ -123,6 +123,11 @@ function PaymentList({ tab, page, setPage }) {
         <label className="flex items-center gap-2 h-11 px-3 rounded-xl border border-line-strong bg-white w-full sm:w-64 focus-within:border-ink">
           <Search className="size-4 text-muted" />
           <input value={search} maxLength={30} onChange={(e) => setSearch(e.target.value)} placeholder="Payment or invoice no." className="flex-1 bg-transparent outline-none text-[14px]" aria-label="Search payments" />
+          {search ? (
+            <button type="button" onClick={() => (setSearch(''), setQStr(''), setPage(1))} aria-label="Clear search" className="grid size-7 place-items-center rounded-md text-muted hover:text-ink">
+              <X className="size-3.5" />
+            </button>
+          ) : null}
         </label>
       </div>
       {loading && !data ? <PageLoader /> : (

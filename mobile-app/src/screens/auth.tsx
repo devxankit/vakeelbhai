@@ -356,18 +356,22 @@ export function Login({ navigation, route }: P) {
   }, [route?.params?.mode]);
   const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState(false);
+  const sendingRef = useRef(false);
   const ok = validPhone(phone);
   const isClient = prefs.role !== 'advocate';
   const isSignup = mode === 'signup';
   const send = async () => {
+    if (!ok || sendingRef.current) return;
+    sendingRef.current = true;
     const p = phone.replace(/\D/g, '');
     setBusy(true);
     try {
-      await sendOtp(p, prefs.role ?? 'client');
-      navigation.navigate('Otp', { phone: p, mode });
+      const res = await sendOtp(p, prefs.role ?? 'client');
+      navigation.navigate('Otp', { phone: p, mode, resendIn: res?.data?.resendInSeconds ?? 30 });
     } catch (e) {
       toast.error(tr('Could not send the code'), errText(e));
     } finally {
+      sendingRef.current = false;
       setBusy(false);
     }
   };
@@ -444,10 +448,11 @@ export function Otp({ navigation, route }: P) {
   const phone: string = route.params?.phone ?? '';
   const mode: AuthMode = route?.params?.mode === 'signup' ? 'signup' : 'login';
   const [code, setCode] = useState('');
-  const [left, setLeft] = useState(30);
+  const [left, setLeft] = useState<number>(route.params?.resendIn ?? 30);
   const [busy, setBusy] = useState(false);
   const [resending, setResending] = useState(false);
   const [error, setError] = useState('');
+  const verifyingRef = useRef(false);
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   useEffect(() => {
@@ -456,7 +461,8 @@ export function Otp({ navigation, route }: P) {
   }, []);
 
   const verify = async (c = code) => {
-    if (c.length !== 6 || busy) return;
+    if (c.length !== 6 || verifyingRef.current) return;
+    verifyingRef.current = true;
     setBusy(true);
     setError('');
     try {
@@ -464,6 +470,7 @@ export function Otp({ navigation, route }: P) {
       // The store now holds the profile; Splash sends the user to the right first screen.
       resetTo(navigation, { name: 'Splash' });
     } catch (e) {
+      verifyingRef.current = false;
       setError(errText(e));
       setCode('');
       setBusy(false);
@@ -473,8 +480,8 @@ export function Otp({ navigation, route }: P) {
     if (resending || left > 0) return;
     setResending(true);
     try {
-      await sendOtp(phone, prefs.role ?? 'client');
-      setLeft(30);
+      const res = await sendOtp(phone, prefs.role ?? 'client');
+      setLeft(res?.data?.resendInSeconds ?? 30);
       setError('');
     } catch (e) {
       setError(errText(e));

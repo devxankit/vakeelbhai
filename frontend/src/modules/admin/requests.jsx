@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Lock, Search, UserCheck } from 'lucide-react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { ArrowLeft, Lock, Search, UserCheck, X } from 'lucide-react'
 import { ADMIN_REQ_STATUS, BillRow, Button, Card, CategoryArt, Chip, Drawer, Modal, Note, PageLoader, Pill, Select, Table, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { adminApi, adminFileUrl, errText } from '@/lib/api'
@@ -32,20 +32,40 @@ const RESPONSE = { pending: ['blue', 'Waiting'], accepted: ['green', 'Accepted']
 
 export function Requests() {
   const nav = useNavigate()
-  const [tab, setTab] = useState('unassigned')
-  const [category, setCategory] = useState('')
-  const [search, setSearch] = useState('')
-  const [q, setQ] = useState('')
-  const [page, setPage] = useState(1)
+  const [sp, setSp] = useSearchParams()
+  const tab = TABS.some((t) => t.key === sp.get('tab')) ? sp.get('tab') : 'unassigned'
+  const category = sp.get('category') ?? ''
+  const q = sp.get('q') ?? ''
+  const page = Math.max(1, Number(sp.get('page')) || 1)
+  const [search, setSearch] = useState(q)
+  const updateSp = useCallback(
+    (patch) => {
+      setSp(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          for (const [k, v] of Object.entries(patch)) {
+            if (!v || (k === 'tab' && v === 'unassigned') || (k === 'page' && Number(v) <= 1)) next.delete(k)
+            else next.set(k, String(v))
+          }
+          return next
+        },
+        { replace: true },
+      )
+    },
+    [setSp],
+  )
+  const setTab = (v) => updateSp({ tab: v, page: 1 })
+  const setCategory = (v) => updateSp({ category: v, page: 1 })
+  const setPage = (v) => updateSp({ page: v })
+  useEffect(() => {
+    setSearch(q)
+  }, [q])
   useEffect(() => {
     const t = setTimeout(() => {
-      if (search !== q) {
-        setQ(search)
-        setPage(1)
-      }
+      if (search !== q) updateSp({ q: search, page: 1 })
     }, 300)
     return () => clearTimeout(t)
-  }, [search, q])
+  }, [search, q, updateSp])
   const { data: cats } = useAdminData('/admin/categories')
   const catName = (key) => cats?.find((c) => c.key === key)?.name || categoryOf(key).short
   const { data, meta, error, loading, reload } = useAdminData('/admin/requests?limit=25&tab=' + tab + '&page=' + page + (category ? '&category=' + encodeURIComponent(category) : '') + (q ? '&q=' + encodeURIComponent(q) : ''))
@@ -70,7 +90,7 @@ export function Requests() {
             {cats?.length ? (
               <Select
                 value={category}
-                onChange={(e) => (setCategory(e.target.value), setPage(1))}
+                onChange={(e) => setCategory(e.target.value)}
                 aria-label="Filter by category"
                 options={[{ value: '', label: 'All categories' }, ...cats.map((c) => ({ value: c.key, label: c.name }))]}
               />
@@ -78,6 +98,11 @@ export function Requests() {
             <label className="flex items-center gap-2 h-11 px-3 rounded-xl border border-line-strong bg-white w-full sm:w-64 focus-within:border-ink">
               <Search className="size-4 text-muted" />
               <input value={search} maxLength={40} onChange={(e) => setSearch(e.target.value)} placeholder="Request, district, client" className="flex-1 bg-transparent outline-none text-[14px]" aria-label="Search requests" />
+              {search ? (
+                <button type="button" onClick={() => (setSearch(''), updateSp({ q: '', page: 1 }))} aria-label="Clear search" className="grid size-7 place-items-center rounded-md text-muted hover:text-ink">
+                  <X className="size-3.5" />
+                </button>
+              ) : null}
             </label>
           </div>
         }

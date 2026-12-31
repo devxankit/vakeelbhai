@@ -43,8 +43,8 @@ function Header() {
               हिं
             </button>
           </div>
-          <Link to="/login" className="hidden sm:inline-flex h-10 items-center px-4 rounded-[10px] border border-line-strong text-[14px] font-semibold hover:bg-page">
-            {t('Log in / Sign up')}
+          <Link to="/login" className="inline-flex h-9 sm:h-10 items-center px-3 sm:px-4 rounded-[10px] border border-line-strong text-[13px] sm:text-[14px] font-semibold hover:bg-page whitespace-nowrap">
+            {t('Log in')}
           </Link>
           <Link to="/app/new" className="hidden sm:inline-flex h-10 items-center px-4 rounded-[10px] bg-gold text-ink text-[14px] font-bold hover:bg-gold-dark">
             {t('Request an advocate')}

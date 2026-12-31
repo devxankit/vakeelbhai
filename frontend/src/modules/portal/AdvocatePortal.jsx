@@ -33,6 +33,13 @@ export default function AdvocatePortal() {
   const load = useCallback(async () => {
     setError('')
     try {
+      if (!userSession.token()) {
+        const d = await refreshUser()
+        if (d.user?.role !== 'advocate') {
+          setMe(null)
+          return
+        }
+      }
       const [p, m] = await Promise.all([userApi('/advocate/profile'), publicApi('/meta')])
       setMeta(m.data)
       setMe(p.data)
@@ -48,9 +55,7 @@ export default function AdvocatePortal() {
       closeLive('user')
       setMe(null)
     })
-    refreshUser()
-      .then((d) => (d.user?.role === 'advocate' ? load() : setMe(null)))
-      .catch((e) => setMe(e?.code === 'ACCOUNT_BLOCKED' ? 'blocked' : null))
+    load()
   }, [load])
 
   useLive(

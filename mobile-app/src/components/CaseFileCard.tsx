@@ -348,7 +348,7 @@ export function CaseFileCard({
               Add hearing / progress update
             </T>
           </View>
-          <ScrollView contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 40 + insets.bottom }}>
+          <ScrollView contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 40 + insets.bottom }} keyboardShouldPersistTaps="handled">
             <T size={13} w="semibold" color={colors.text2}>
               Stage / update type
             </T>
@@ -511,6 +511,17 @@ export function EditCaseMetaModal({
           <Field label="Court / forum (optional)" value={courtName} onChangeText={setCourtName} placeholder="e.g. Indore District Court" maxLength={120} />
           <Field label="Previous date (YYYY-MM-DD)" value={prevHearingAt} onChangeText={setPrevHearingAt} placeholder="YYYY-MM-DD" maxLength={10} />
           <Field label="Next date (YYYY-MM-DD)" value={nextHearingAt} onChangeText={setNextHearingAt} placeholder="YYYY-MM-DD" maxLength={10} />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: -6 }}>
+            {[
+              { label: 'Today', days: 0 },
+              { label: '+7 days', days: 7 },
+              { label: '+14 days', days: 14 },
+              { label: '+1 month', days: 30 },
+            ].map(opt => {
+              const target = new Date(Date.now() + 19800000 + opt.days * 86400000).toISOString().slice(0, 10);
+              return <Chip key={opt.label} label={opt.label} active={nextHearingAt === target} onPress={() => setNextHearingAt(target)} />;
+            })}
+          </View>
           <T size={13} w="semibold" color={colors.text2}>
             Court status
           </T>

@@ -56,6 +56,13 @@ export default function ClientPortal() {
 
   const load = useCallback(async () => {
     try {
+      if (!userSession.token()) {
+        const d = await refreshUser()
+        if (d.user?.role !== 'client') {
+          setAcct(null)
+          return
+        }
+      }
       const [p, m] = await Promise.all([userApi('/client/profile'), publicApi('/meta')])
       setMeta(m.data)
       setAcct(p.data)
@@ -71,9 +78,7 @@ export default function ClientPortal() {
       closeLive('user')
       setAcct(null)
     })
-    refreshUser()
-      .then((d) => (d.user?.role === 'client' ? load() : setAcct(null)))
-      .catch((e) => setAcct(e.code === 'ACCOUNT_BLOCKED' ? { blocked: true } : null))
+    load()
   }, [load])
 
 
@@ -653,7 +658,9 @@ function RequestSubmitted() {
 
 function Requests({ meta }) {
   const nav = useNavigate()
-  const [tab, setTab] = useState('active')
+  const [sp, setSp] = useSearchParams()
+  const tab = sp.get('tab') === 'completed' ? 'completed' : 'active'
+  const setTab = (next) => setSp(next === 'active' ? {} : { tab: next }, { replace: true })
   const { list, meta: pg, loadingMore, loadMore, error, reload } = useMyRequests(tab)
   return (
     <div className="flex flex-col gap-4">

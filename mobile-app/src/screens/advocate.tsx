@@ -507,58 +507,48 @@ export function AdvPractice({ navigation }: P) {
           </View>
 
           {level === 'high' || level === 'district' || level === 'tehsil' ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingVertical: 2 }}>
-              <View style={{ width: 118 }}>
-                <Select
-                  label="State"
-                  disabled={locked}
-                  value={courtState}
-                  options={withValue(locations.map(l => l.state), courtState)}
-                  onChange={onCourtStateChange}
-                />
-              </View>
+            <View style={{ gap: 10, paddingTop: 2 }}>
+              <Select
+                label="State"
+                disabled={locked}
+                value={courtState}
+                options={withValue(locations.map(l => l.state), courtState)}
+                onChange={onCourtStateChange}
+              />
               {level === 'high' ? (
-                <View style={{ width: 175 }}>
-                  <Select
-                    label="High Court"
-                    disabled={locked}
-                    value={bench}
-                    options={withValue(highCourts, bench)}
-                    onChange={setBench}
-                    placeholder="Select bench"
-                  />
-                </View>
+                <Select
+                  label="High Court"
+                  disabled={locked}
+                  value={bench}
+                  options={withValue(highCourts, bench)}
+                  onChange={setBench}
+                  placeholder="Select bench"
+                />
               ) : null}
               {level === 'district' || level === 'tehsil' ? (
-                <View style={{ width: 118 }}>
-                  <Select
-                    label="District"
-                    disabled={locked}
-                    value={courtDistrict}
-                    options={withValue(stateDistricts.map(d => d.name), courtDistrict)}
-                    onChange={onCourtDistrictChange}
-                  />
-                </View>
+                <Select
+                  label="District"
+                  disabled={locked}
+                  value={courtDistrict}
+                  options={withValue(stateDistricts.map(d => d.name), courtDistrict)}
+                  onChange={onCourtDistrictChange}
+                />
               ) : null}
               {level === 'tehsil' ? (
                 tehsilOptions.length > 0 ? (
-                  <View style={{ width: 124 }}>
-                    <Select
-                      label="Tehsil"
-                      disabled={locked}
-                      value={tehsil}
-                      options={withValue(tehsilOptions, tehsil)}
-                      onChange={setTehsil}
-                      placeholder="Select tehsil"
-                    />
-                  </View>
+                  <Select
+                    label="Tehsil"
+                    disabled={locked}
+                    value={tehsil}
+                    options={withValue(tehsilOptions, tehsil)}
+                    onChange={setTehsil}
+                    placeholder="Select tehsil"
+                  />
                 ) : (
-                  <View style={{ width: 150 }}>
-                    <Field label="Tehsil" editable={!locked} value={tehsil} onChangeText={setTehsil} placeholder="Tehsil name" />
-                  </View>
+                  <Field label="Tehsil" editable={!locked} value={tehsil} onChangeText={setTehsil} placeholder="Tehsil name" />
                 )
               ) : null}
-            </ScrollView>
+            </View>
           ) : null}
 
           {tried && errs.courts ? (
@@ -1902,7 +1892,7 @@ export function AdvWallet({ navigation }: P) {
   const [f, setF] = useState<'all' | 'earn' | 'hold' | 'withdraw' | 'adjustment'>('all');
   const [page, setPage] = useState(1);
   const [txItems, setTxItems] = useState<WalletView['tx']>([]);
-  const qType = f === 'earn' || f === 'hold' || f === 'adjustment' ? f : 'all';
+  const qType = f === 'earn' || f === 'hold' || f === 'withdraw' || f === 'adjustment' ? f : 'all';
   const w = useApi<WalletView>('/advocate/wallet?limit=25&page=' + page + '&type=' + qType, { keepPrevious: true });
   useEffect(() => {
     if (!w.data?.tx) return;
@@ -1926,7 +1916,7 @@ export function AdvWallet({ navigation }: P) {
   const dest = acct ? acct.upi || '••' + acct.accountLast4 : '';
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <AppBar title="Wallet" right={<Tap onPress={() => navigation.navigate('Bank')} hitSlop={8} style={{ paddingHorizontal: 8 }}><T w="semibold" size={13} color={colors.goldText}>Bank & UPI</T></Tap>} />
+      <AppBar title="Wallet" right={<Tap onPress={() => navigation.navigate('Bank')} hitSlop={10} style={{ paddingHorizontal: 8, minHeight: 44, justifyContent: 'center' }}><T w="semibold" size={13} color={colors.goldText}>Bank & UPI</T></Tap>} />
       {w.error && !w.data ? (
         <LoadError error={w.error} onRetry={w.reload} />
       ) : !w.data ? (
@@ -2150,6 +2140,10 @@ export function Bank({ navigation }: P) {
       toast.error(tr('Could not save'), errText(e));
     }
   };
+  const holderErr = holder.trim().length > 0 && holder.trim().length < 2 ? tr('Enter full account holder name') : undefined;
+  const acctErr = account && account.length < 9 ? tr('Enter 9 to 18 digit account number') : undefined;
+  const ifscErr = ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc) ? tr('Enter valid 11-character IFSC (e.g. HDFC0001234)') : undefined;
+  const upiErr = upi && !upiOk ? tr('Enter valid UPI ID (e.g. name@bank)') : undefined;
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Bank and UPI" onBack={() => navigation.goBack()} />
@@ -2161,13 +2155,20 @@ export function Bank({ navigation }: P) {
         <>
           <Body>
             {cur.data?.accountLast4 ? <Note tone="neutral">{tr('Saved account ending {n}. Leave the account number empty to keep it.', { n: cur.data.accountLast4 })}</Note> : null}
-            <Field label="Account holder name" value={holder} onChangeText={setHolder} maxLength={80} />
-            <Field label="Account number" value={account} onChangeText={t => setAccount(t.replace(/\D/g, '').slice(0, 18))} keyboardType="number-pad" />
-            <Field label="IFSC" value={ifsc} onChangeText={t => setIfsc(t.toUpperCase().slice(0, 11))} placeholder="e.g. HDFC0001234" />
+            <Field label="Account holder name" value={holder} onChangeText={setHolder} maxLength={80} error={holderErr} />
+            <Field label="Account number" value={account} onChangeText={t => setAccount(t.replace(/\D/g, '').slice(0, 18))} keyboardType="number-pad" error={acctErr} />
+            <Field label="IFSC" value={ifsc} onChangeText={t => setIfsc(t.toUpperCase().slice(0, 11))} placeholder="e.g. HDFC0001234" error={ifscErr} />
+            {account || ifsc ? (
+              <Tap onPress={() => { setAccount(''); setIfsc(''); }} hitSlop={8} style={{ alignSelf: 'flex-start' }}>
+                <T size={12.5} w="semibold" color={colors.goldText}>
+                  Clear bank fields (use UPI only)
+                </T>
+              </Tap>
+            ) : null}
             <T w="bold" size={13} color={colors.muted} center>
               or
             </T>
-            <Field label="UPI ID" value={upi} onChangeText={t => setUpi(t.trim().toLowerCase())} placeholder="name@bank" autoCapitalize="none" />
+            <Field label="UPI ID" value={upi} onChangeText={t => setUpi(t.trim().toLowerCase())} placeholder="name@bank" autoCapitalize="none" error={upiErr} />
             <Note icon={ShieldCheck}>The account must be in your name. It is stored encrypted; only the last 4 digits are ever shown.</Note>
           </Body>
           <BottomBar>
@@ -2273,7 +2274,7 @@ export function AdvDocuments({ navigation }: P) {
           const pill = ADV_DOC_PILL[doc?.status ?? 'missing'] ?? ADV_DOC_PILL.uploaded;
           return (
             <Card key={d.key} style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
-              <SecureImage path={doc && doc.status !== 'missing' ? docPath(d.key) : null} version={doc?.version} fallback="image" style={{ width: 64, height: 64, borderRadius: 10 }} />
+              <SecureImage path={doc && doc.status !== 'missing' ? docPath(d.key) : null} version={doc?.version} fallback="image" previewable style={{ width: 64, height: 64, borderRadius: 10 }} />
               <View style={{ flex: 1, gap: 6 }}>
                 <T w="semibold" size={14}>
                   {d.title}

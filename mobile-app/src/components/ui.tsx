@@ -543,6 +543,11 @@ export function Select({
                   accessibilityLabel={tr('Search')}
                   style={{ flex: 1, fontFamily: font.medium, fontSize: 14.5, color: colors.text, paddingVertical: 0 }}
                 />
+                {q ? (
+                  <Tap onPress={() => setQ('')} hitSlop={10} accessibilityLabel={tr('Clear search')}>
+                    <X size={16} color={colors.muted} />
+                  </Tap>
+                ) : null}
               </View>
             ) : null}
             <FlatList

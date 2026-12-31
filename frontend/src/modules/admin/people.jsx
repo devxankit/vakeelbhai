@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, CircleCheck, Pencil, Plus, RotateCw, Search, ZoomIn, ZoomOut } from 'lucide-react'
+import { ArrowLeft, CircleCheck, Pencil, Plus, RotateCw, Search, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { Button, Card, Chip, Drawer, Field, Modal, Note, PageLoader, Pill, Select, Table, Toggle, cx, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { adminApi, adminFileUrl, errText } from '@/lib/api'
@@ -70,6 +70,11 @@ function SearchBox({ value, onChange, placeholder, maxLength = 60 }) {
     <label className="flex items-center gap-2 h-11 px-3 rounded-xl border border-line-strong bg-white w-full sm:w-72 focus-within:border-ink">
       <Search className="size-4 text-muted" />
       <input value={v} onChange={(e) => setV(e.target.value)} maxLength={maxLength} placeholder={placeholder} className="flex-1 bg-transparent outline-none text-[14px]" aria-label="Search" />
+      {v ? (
+        <button type="button" onClick={() => (setV(''), onChangeRef.current(''))} aria-label="Clear search" className="grid size-7 place-items-center rounded-md text-muted hover:text-ink">
+          <X className="size-3.5" />
+        </button>
+      ) : null}
     </label>
   )
 }

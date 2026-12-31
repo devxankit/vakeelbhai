@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Calendar, Search } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Calendar, Search, X } from 'lucide-react'
 import { ADMIN_REQ_STATUS, Button, Card, Chip, PageLoader, Pill, Select, Table } from '@/components/ui'
 import { useLive } from '@/lib/live'
 import { categoryOf } from '@/lib/catalog'
@@ -18,21 +18,42 @@ const TABS = [
 
 export function CaseFiles() {
   const nav = useNavigate()
-  const [tab, setTab] = useState('ongoing')
-  const [category, setCategory] = useState('')
-  const [search, setSearch] = useState('')
-  const [q, setQ] = useState('')
-  const [page, setPage] = useState(1)
+  const [sp, setSp] = useSearchParams()
+  const tab = TABS.some((t) => t.key === sp.get('tab')) ? sp.get('tab') : 'ongoing'
+  const category = sp.get('category') ?? ''
+  const q = sp.get('q') ?? ''
+  const page = Math.max(1, Number(sp.get('page')) || 1)
+  const [search, setSearch] = useState(q)
+  const updateSp = useCallback(
+    (patch) => {
+      setSp(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          for (const [k, v] of Object.entries(patch)) {
+            if (!v || (k === 'tab' && v === 'ongoing') || (k === 'page' && Number(v) <= 1)) next.delete(k)
+            else next.set(k, String(v))
+          }
+          return next
+        },
+        { replace: true },
+      )
+    },
+    [setSp],
+  )
+  const setTab = (v) => updateSp({ tab: v, page: 1 })
+  const setCategory = (v) => updateSp({ category: v, page: 1 })
+  const setPage = (v) => updateSp({ page: v })
+
+  useEffect(() => {
+    setSearch(q)
+  }, [q])
 
   useEffect(() => {
     const t = setTimeout(() => {
-      if (search !== q) {
-        setQ(search)
-        setPage(1)
-      }
+      if (search !== q) updateSp({ q: search, page: 1 })
     }, 300)
     return () => clearTimeout(t)
-  }, [search, q])
+  }, [search, q, updateSp])
 
   const { data: cats } = useAdminData('/admin/categories')
   const catName = (key) => cats?.find((c) => c.key === key)?.name || categoryOf(key).short
@@ -63,7 +84,7 @@ export function CaseFiles() {
             {cats?.length ? (
               <Select
                 value={category}
-                onChange={(e) => (setCategory(e.target.value), setPage(1))}
+                onChange={(e) => setCategory(e.target.value)}
                 aria-label="Filter by category"
                 options={[{ value: '', label: 'All categories' }, ...cats.map((c) => ({ value: c.key, label: c.name }))]}
               />
@@ -78,6 +99,11 @@ export function CaseFiles() {
                 className="flex-1 bg-transparent outline-none text-[14px]"
                 aria-label="Search case files"
               />
+              {search ? (
+                <button type="button" onClick={() => (setSearch(''), updateSp({ q: '', page: 1 }))} aria-label="Clear search" className="grid size-7 place-items-center rounded-md text-muted hover:text-ink">
+                  <X className="size-3.5" />
+                </button>
+              ) : null}
             </label>
           </div>
         }

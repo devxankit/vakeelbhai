@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import { AlertTriangle, Search, Send } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { AlertTriangle, Search, Send, X } from 'lucide-react'
 import { BillRow, Button, Card, Chip, Field, Modal, Note, PageLoader, Pill, Select, Table, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
 import { adminApi, adminFileUrl, errText } from '@/lib/api'
@@ -52,21 +52,42 @@ function Pager({ meta, page, setPage }) {
 
 export function HelpDesk() {
   const nav = useNavigate()
-  const [status, setStatus] = useState('open')
-  const [role, setRole] = useState('')
-  const [topic, setTopic] = useState('')
-  const [search, setSearch] = useState('')
-  const [q, setQ] = useState('')
-  const [page, setPage] = useState(1)
+  const [sp, setSp] = useSearchParams()
+  const status = sp.get('status') ?? 'open'
+  const role = sp.get('role') ?? ''
+  const topic = sp.get('topic') ?? ''
+  const q = sp.get('q') ?? ''
+  const page = Math.max(1, Number(sp.get('page')) || 1)
+  const [search, setSearch] = useState(q)
+  const updateSp = useCallback(
+    (patch) => {
+      setSp(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          for (const [k, v] of Object.entries(patch)) {
+            if (!v || (k === 'status' && v === 'open') || (k === 'page' && Number(v) <= 1)) next.delete(k)
+            else next.set(k, String(v))
+          }
+          return next
+        },
+        { replace: true },
+      )
+    },
+    [setSp],
+  )
+  const setStatus = (v) => updateSp({ status: v, page: 1 })
+  const setRole = (v) => updateSp({ role: v, page: 1 })
+  const setTopic = (v) => updateSp({ topic: v, page: 1 })
+  const setPage = (v) => updateSp({ page: v })
+  useEffect(() => {
+    setSearch(q)
+  }, [q])
   useEffect(() => {
     const t = setTimeout(() => {
-      if (search !== q) {
-        setQ(search)
-        setPage(1)
-      }
+      if (search !== q) updateSp({ q: search, page: 1 })
     }, 300)
     return () => clearTimeout(t)
-  }, [search, q])
+  }, [search, q, updateSp])
   const { data, meta, error, loading, reload } = useAdminData('/admin/support?status=' + status + '&page=' + page + (role ? '&role=' + role : '') + (topic ? '&topic=' + topic : '') + (q.trim() ? '&q=' + encodeURIComponent(q.trim()) : ''))
   useLive('admin', { 'support:update': reload, reconnect: reload })
   if (error) return <LoadError error={error} onRetry={reload} />
@@ -79,6 +100,11 @@ export function HelpDesk() {
           <label className="flex items-center gap-2 h-11 px-3 rounded-xl border border-line-strong bg-white w-full sm:w-64 focus-within:border-ink">
             <Search className="size-4 text-muted" />
             <input value={search} maxLength={40} onChange={(e) => setSearch(e.target.value)} placeholder="Ticket, subject or ref" className="flex-1 bg-transparent outline-none text-[14px]" aria-label="Search tickets" />
+            {search ? (
+              <button type="button" onClick={() => (setSearch(''), updateSp({ q: '', page: 1 }))} aria-label="Clear search" className="grid size-7 place-items-center rounded-md text-muted hover:text-ink">
+                <X className="size-3.5" />
+              </button>
+            ) : null}
           </label>
         }
       />
