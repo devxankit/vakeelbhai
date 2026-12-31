@@ -601,7 +601,7 @@ function CaseMetaGrid({ meta }) {
         <p className="text-[13.5px] font-semibold mt-0.5">{meta.courtName || '—'}</p>
       </div>
       <div>
-        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Previous date</p>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Preview date</p>
         <p className="text-[13.5px] font-semibold mt-0.5">{meta.prevHearingAt ? fmtDate(meta.prevHearingAt) : '—'}</p>
       </div>
       <div>
@@ -664,7 +664,7 @@ export function EditMetaDrawer({ caseId, meta, onClose, onSave, title = 'Edit ca
           <Field label="Court / forum" value={courtName} onChange={(e) => setCourtName(e.target.value)} maxLength={120} placeholder="e.g. Indore District Court" />
         </div>
         <div className="grid sm:grid-cols-2 gap-3">
-          <Field label="Previous date" type="date" value={prevHearingAt} onChange={(e) => setPrevHearingAt(e.target.value)} />
+          <Field label="Preview date" type="date" value={prevHearingAt} onChange={(e) => setPrevHearingAt(e.target.value)} />
           <Field label="Next date" type="date" value={nextHearingAt} onChange={(e) => setNextHearingAt(e.target.value)} />
         </div>
         <div>

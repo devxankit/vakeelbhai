@@ -269,7 +269,7 @@ export function CaseFileCard({
           ) : null}
           {cm.prevHearingAt ? (
             <T size={12.5} color={colors.text2} raw>
-              {tr('Previous date') + ': ' + fmtDate(cm.prevHearingAt)}
+              {tr('Preview date') + ': ' + fmtDate(cm.prevHearingAt)}
             </T>
           ) : null}
           {cm.nextHearingAt ? (
@@ -452,7 +452,7 @@ export function EditCaseMetaModal({
     if (busy) return;
     const dateRe = /^\d{4}-\d{2}-\d{2}$/;
     if (prevHearingAt.trim() && !dateRe.test(prevHearingAt.trim())) {
-      toast.error(tr('Invalid date'), tr('Enter previous date as YYYY-MM-DD.'));
+      toast.error(tr('Invalid date'), tr('Enter preview date as YYYY-MM-DD.'));
       return;
     }
     if (nextHearingAt.trim() && !dateRe.test(nextHearingAt.trim())) {
@@ -509,7 +509,7 @@ export function EditCaseMetaModal({
           <Field label="Party name" value={partyName} onChangeText={setPartyName} placeholder="e.g. Rakesh Kumar vs. State" maxLength={140} />
           <Field label="Case / CNR number" value={caseNumber} onChangeText={setCaseNumber} placeholder="e.g. MCRC/1024/2026" maxLength={60} />
           <Field label="Court / forum (optional)" value={courtName} onChangeText={setCourtName} placeholder="e.g. Indore District Court" maxLength={120} />
-          <Field label="Previous date (YYYY-MM-DD)" value={prevHearingAt} onChangeText={setPrevHearingAt} placeholder="YYYY-MM-DD" maxLength={10} />
+          <Field label="Preview date (YYYY-MM-DD)" value={prevHearingAt} onChangeText={setPrevHearingAt} placeholder="YYYY-MM-DD" maxLength={10} />
           <Field label="Next date (YYYY-MM-DD)" value={nextHearingAt} onChangeText={setNextHearingAt} placeholder="YYYY-MM-DD" maxLength={10} />
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: -6 }}>
             {[
