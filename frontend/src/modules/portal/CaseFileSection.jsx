@@ -333,7 +333,7 @@ export function CaseHistoryPage({
   if (loading && !caseFile) return <PageLoader />
   if (error && !caseFile) {
     return (
-      <div className="flex flex-col gap-4 max-w-3xl">
+      <div className="flex flex-col gap-4 max-w-5xl">
         <PageHead title="Full case history" sub={id} back={back} />
         <Card className="p-5 flex flex-col items-start gap-2.5">
           <p className="font-bold text-[15px]">Could not load case history</p>
@@ -370,7 +370,7 @@ export function CaseHistoryPage({
   ].sort((a, b) => b.sortAt - a.sortAt)
 
   return (
-    <div className="flex flex-col gap-4 max-w-3xl">
+    <div className="flex flex-col gap-4 max-w-5xl">
       <PageHead title="Full case history" sub={id} back={back} />
       <CaseMetaGrid meta={meta} />
 

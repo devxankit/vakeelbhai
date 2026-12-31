@@ -164,12 +164,12 @@ export function OffersPage({ meta, apiBase = '/client', back = true }) {
   if (error) return <Failed error={error} onRetry={reload} />
   if (!data) return <PageLoader />
   return (
-    <div className="flex flex-col gap-4 max-w-3xl">
+    <div className="flex flex-col gap-4 max-w-6xl">
       <PageHead title="Offers" sub="Apply a code at checkout. Automatic offers apply by themselves." back={back} backFallback={fallback} />
       {data.length === 0 ? (
         <EmptyState icon={Tag} title="No offers right now" sub="New offers appear here when Vakeel Bhai runs them." />
       ) : (
-        <div className="grid sm:grid-cols-2 gap-4">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {data.map((o) => (
             <Card key={o.id} className="overflow-hidden">
               <div className="bg-ink p-5 text-white flex flex-col gap-1">
@@ -229,38 +229,42 @@ export function ReferPage() {
     }
   }
   return (
-    <div className="flex flex-col gap-4 max-w-xl">
+    <div className="flex flex-col gap-4 max-w-5xl">
       <PageHead title="Refer and earn" />
-      <div className="rounded-2xl bg-ink p-6 text-center flex flex-col items-center gap-3">
-        <Gift className="size-10 text-gold" />
-        <p className="font-serif font-bold text-[24px] text-white">Earn {reward} for every friend</p>
-        <p className="text-[13.5px] text-on-ink">When a friend joins with your code and completes their first paid service, the reward lands in your wallet.{r.monthlyCap ? ' Up to ' + inr(r.monthlyCap) + ' a month.' : ''}</p>
-        <button
-          type="button"
-          onClick={() => navigator.clipboard?.writeText(r.code).then(() => toast('Code copied', 'green')).catch(() => toast('Could not copy', 'red'))}
-          className="flex items-center gap-2 rounded-xl border-[1.5px] border-dashed border-gold px-5 py-2.5 text-[20px] font-extrabold tracking-wider text-gold">
-          {r.code} <Copy className="size-4" />
-        </button>
-        <Button icon={Share2} onClick={() => (navigator.share ? navigator.share({ text: share }).catch(() => {}) : navigator.clipboard?.writeText(share).then(() => toast('Message copied', 'green')).catch(() => toast('Could not copy', 'red')))}>Share my code</Button>
+      <div className="grid lg:grid-cols-[380px_1fr] gap-6 items-start">
+        <div className="rounded-2xl bg-ink p-6 text-center flex flex-col items-center gap-3 lg:sticky lg:top-24">
+          <Gift className="size-10 text-gold" />
+          <p className="font-serif font-bold text-[24px] text-white">Earn {reward} for every friend</p>
+          <p className="text-[13.5px] text-on-ink">When a friend joins with your code and completes their first paid service, the reward lands in your wallet.{r.monthlyCap ? ' Up to ' + inr(r.monthlyCap) + ' a month.' : ''}</p>
+          <button
+            type="button"
+            onClick={() => navigator.clipboard?.writeText(r.code).then(() => toast('Code copied', 'green')).catch(() => toast('Could not copy', 'red'))}
+            className="flex items-center gap-2 rounded-xl border-[1.5px] border-dashed border-gold px-5 py-2.5 text-[20px] font-extrabold tracking-wider text-gold">
+            {r.code} <Copy className="size-4" />
+          </button>
+          <Button icon={Share2} onClick={() => (navigator.share ? navigator.share({ text: share }).catch(() => {}) : navigator.clipboard?.writeText(share).then(() => toast('Message copied', 'green')).catch(() => toast('Could not copy', 'red')))}>Share my code</Button>
+        </div>
+        <div className="flex flex-col gap-4 min-w-0">
+          {!r.enabled ? <Note tone="orange">Refer and earn is paused right now. Your code still works; rewards are paid while it is on.</Note> : null}
+          {r.canApplyCode ? (
+            <Card className="p-4 flex flex-col gap-2">
+              <p className="font-bold text-[14px]">Got a code from a friend?</p>
+              <form onSubmit={apply} className="flex gap-2">
+                <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={20} placeholder="e.g. VBRAHUL123" className="flex-1 min-w-0 h-11 rounded-xl border border-line-strong px-3 font-semibold outline-none focus:border-ink" aria-label="Friend's code" />
+                <Button type="submit" variant="line" loading={busy} disabled={code.trim().length < 5}>Apply</Button>
+              </form>
+              <p className="text-[12px] text-muted">Only before your first paid service.</p>
+            </Card>
+          ) : null}
+          <Card className="p-4 flex flex-col gap-2.5">
+            <p className="font-bold text-[14px]">Your referrals</p>
+            {r.friends.length === 0 ? <p className="text-[13px] text-muted">No friends have joined with your code yet.</p> : null}
+            {r.friends.map((f, i) => (
+              <BillRow key={i} label={f.name + (f.rewarded ? ' · first service done' : ' · joined')} value={f.rewarded ? '+' + inr(f.reward) : 'Waiting'} tone={f.rewarded ? 'green' : undefined} />
+            ))}
+          </Card>
+        </div>
       </div>
-      {!r.enabled ? <Note tone="orange">Refer and earn is paused right now. Your code still works; rewards are paid while it is on.</Note> : null}
-      {r.canApplyCode ? (
-        <Card className="p-4 flex flex-col gap-2">
-          <p className="font-bold text-[14px]">Got a code from a friend?</p>
-          <form onSubmit={apply} className="flex gap-2">
-            <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={20} placeholder="e.g. VBRAHUL123" className="flex-1 min-w-0 h-11 rounded-xl border border-line-strong px-3 font-semibold outline-none focus:border-ink" aria-label="Friend's code" />
-            <Button type="submit" variant="line" loading={busy} disabled={code.trim().length < 5}>Apply</Button>
-          </form>
-          <p className="text-[12px] text-muted">Only before your first paid service.</p>
-        </Card>
-      ) : null}
-      <Card className="p-4 flex flex-col gap-2.5">
-        <p className="font-bold text-[14px]">Your referrals</p>
-        {r.friends.length === 0 ? <p className="text-[13px] text-muted">No friends have joined with your code yet.</p> : null}
-        {r.friends.map((f, i) => (
-          <BillRow key={i} label={f.name + (f.rewarded ? ' · first service done' : ' · joined')} value={f.rewarded ? '+' + inr(f.reward) : 'Waiting'} tone={f.rewarded ? 'green' : undefined} />
-        ))}
-      </Card>
     </div>
   )
 }
@@ -389,7 +393,7 @@ export function GstFilingPage({ meta, acct }) {
     }
   }
   return (
-    <div className="flex flex-col gap-5 max-w-3xl">
+    <div className="flex flex-col gap-5 max-w-5xl">
       <PageHead title="GST filing" sub="Our team files your returns. You see the fee before we start and track every step here." />
       {list.loading && !list.data ? (
         <PageLoader />
@@ -605,7 +609,7 @@ export function GstFilingDetailPage({ meta }) {
   const activeBill = preview?.bill ?? g.fee
   const activeOffer = preview?.offer ?? null
   return (
-    <div className="flex flex-col gap-4 max-w-2xl">
+    <div className="flex flex-col gap-4 max-w-5xl">
       <PageHead back="/app/gst" title={g.id + ' · ' + g.returnType} sub={(g.gstin || g.businessName) + (g.period ? ' · ' + g.period : '')} right={<Pill tone={gstSt[1]}>{gstSt[0]}</Pill>} />
       {isDraft ? (
         <Card className="p-4 flex flex-col gap-3 border-orange/40 bg-orange/5">
@@ -699,19 +703,21 @@ export function Invoices({ back = '/app/profile' }) {
   if (error) return <Failed error={error} onRetry={reload} />
   if (!data) return <PageLoader />
   return (
-    <div className="flex flex-col gap-3 max-w-2xl">
+    <div className="flex flex-col gap-3 max-w-5xl">
       <PageHead back={back} title="My invoices" sub="A GST invoice for every payment." />
       {data.length === 0 ? <EmptyState icon={Receipt} title="No invoices yet" /> : null}
-      {data.map((x) => (
-        <button key={x.payment} onClick={() => openInvoice(x.payment).catch((e) => toast(errText(e), 'red'))} className="card p-4 flex items-center gap-3 text-left hover:border-line-strong">
-          <FileText className="size-5 text-gold-text shrink-0" />
-          <span className="flex-1 min-w-0">
-            <span className="block font-bold text-[14px] truncate">{x.invoiceNo}</span>
-            <span className="block text-[12px] text-muted">{PURPOSE[x.purpose]} · {dateShort(new Date(x.paidAt).getTime())}{x.status === 'refunded' ? ' · refunded' : ''}</span>
-          </span>
-          <span className="font-bold tabular-nums shrink-0">{inr(x.total)}</span>
-        </button>
-      ))}
+      <div className="grid sm:grid-cols-2 gap-3">
+        {data.map((x) => (
+          <button key={x.payment} onClick={() => openInvoice(x.payment).catch((e) => toast(errText(e), 'red'))} className="card p-4 flex items-center gap-3 text-left hover:border-line-strong">
+            <FileText className="size-5 text-gold-text shrink-0" />
+            <span className="flex-1 min-w-0">
+              <span className="block font-bold text-[14px] truncate">{x.invoiceNo}</span>
+              <span className="block text-[12px] text-muted">{PURPOSE[x.purpose]} · {dateShort(new Date(x.paidAt).getTime())}{x.status === 'refunded' ? ' · refunded' : ''}</span>
+            </span>
+            <span className="font-bold tabular-nums shrink-0">{inr(x.total)}</span>
+          </button>
+        ))}
+      </div>
       {meta && meta.page < meta.pages ? (
         <Button variant="line" size="sm" loading={loadingMore} onClick={loadMore} className="self-center">
           Load more

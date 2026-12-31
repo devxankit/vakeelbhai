@@ -1106,7 +1106,7 @@ export function Account() {
     }
   }
   return (
-    <div className="flex flex-col gap-5 max-w-lg">
+    <div className="flex flex-col gap-5 max-w-3xl">
       <PageHead title="My account" sub={admin.email + ' · ' + (admin.role === 'super_admin' ? 'Super admin' : 'Staff')} />
       <Section title="Change password" sub="Changing it logs you out on every other device.">
         <form onSubmit={save} className="flex flex-col gap-4">

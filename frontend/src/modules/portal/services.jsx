@@ -338,7 +338,7 @@ export function Challan({ meta, apiBase = '/client', base = '/app/challan' }) {
   }
 
   return (
-    <div className="flex flex-col gap-4 max-w-3xl">
+    <div className="flex flex-col gap-4 max-w-5xl">
       <PageHead title="e-Challan" sub={'Add your vehicle, see its challans and pay. We pay the traffic department for you within ' + hours + ' hours.'} />
       {!cfg.lookup ? <Note tone="orange">e-Challan lookup is not connected yet. It starts once the e-Challan provider is set up.</Note> : null}
       {list.length === 0 || adding ? (
@@ -580,7 +580,7 @@ export function ChallanOrder({ apiBase = '/client', base = '/app/challan', helpB
       ]
     : [{ title: o.status === 'cancelled' ? 'Payment cancelled' : 'Awaiting payment', sub: o.note || (o.status === 'cancelled' ? 'This order was not completed.' : 'Complete payment to process your challan.'), state: 'now' }]
   return (
-    <div className="flex flex-col gap-4 max-w-2xl">
+    <div className="flex flex-col gap-4 max-w-5xl">
       <PageHead back={base} title={'e-Challan payment ' + o.id} sub={o.vehicle.number} />
       <Card className="p-6 flex flex-col items-center gap-1.5 text-center">
         {o.status === 'cancelled' ? (
@@ -657,7 +657,7 @@ export function HelpDesk({ base, wa }) {
   useLive('user', { 'support:update': reload })
   if (error) return <Failed error={error} onRetry={reload} />
   return (
-    <div className="flex flex-col gap-4 max-w-3xl">
+    <div className="flex flex-col gap-4 max-w-5xl">
       <PageHead title="Help desk" sub="Write to the Vakeel Bhai team. We reply here, usually within a few hours." right={<Button icon={Plus} onClick={() => nav(base + '/new')}>New ticket</Button>} />
       {loading && !data ? (
         <PageLoader />
@@ -714,7 +714,7 @@ export function NewTicket({ base, role }) {
     }
   }
   return (
-    <div className="flex flex-col gap-4 max-w-xl">
+    <div className="flex flex-col gap-4 max-w-3xl">
       <PageHead back={base} title="Contact support" sub="Tell us what happened. Please don't share OTPs or passwords." />
       <form onSubmit={submit} className="card p-5 flex flex-col gap-4">
         <Select label="Topic" value={f.topic} onChange={(e) => setF({ ...f, topic: e.target.value })} options={topics} />
@@ -785,7 +785,7 @@ export function Ticket({ base }) {
     }
   }
   return (
-    <div className="flex flex-col gap-4 max-w-3xl">
+    <div className="flex flex-col gap-4 max-w-5xl">
       <PageHead
         back={base}
         title={t.subject}

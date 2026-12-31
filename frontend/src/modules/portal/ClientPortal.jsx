@@ -636,7 +636,7 @@ function RequestSubmitted() {
   const { id } = useParams()
   const nav = useNavigate()
   return (
-    <div className="rounded-2xl bg-ink p-8 sm:p-12 flex flex-col gap-5 max-w-xl">
+    <div className="rounded-2xl bg-ink p-8 sm:p-12 flex flex-col gap-5 max-w-2xl mx-auto my-4">
       <span className="grid size-[72px] place-items-center rounded-full bg-gold">
         <FileText className="size-[34px] text-ink" />
       </span>
@@ -1004,68 +1004,74 @@ function Checkout({ meta }) {
   }
 
   return (
-    <div className="flex flex-col gap-3.5 max-w-xl">
+    <div className="flex flex-col gap-4 max-w-5xl">
       <PageHead title="Checkout" back />
-      <Card className="p-4 flex items-center gap-3">
-        {r.advocate?.hasPhoto ? <SecureImage load={userFileUrl} path={'/client/requests/' + id + '/advocate/photo'} alt="" className="size-12 rounded-xl object-cover shrink-0" /> : null}
-        <div className="min-w-0 flex-1">
-          <p className="font-bold text-[14px]">{c.name}</p>
-          <p className="text-[12px] font-medium text-muted">
-            {r.advocate?.name} · Request {id}
-          </p>
+      <div className="grid lg:grid-cols-[1fr_380px] gap-6 items-start">
+        <div className="flex flex-col gap-3.5 min-w-0">
+          <Card className="p-4 flex items-center gap-3">
+            {r.advocate?.hasPhoto ? <SecureImage load={userFileUrl} path={'/client/requests/' + id + '/advocate/photo'} alt="" className="size-12 rounded-xl object-cover shrink-0" /> : null}
+            <div className="min-w-0 flex-1">
+              <p className="font-bold text-[14px]">{c.name}</p>
+              <p className="text-[12px] font-medium text-muted">
+                {r.advocate?.name} · Request {id}
+              </p>
+            </div>
+          </Card>
+          <Card className="p-4 flex items-center gap-3">
+            <span className="grid size-10 shrink-0 place-items-center rounded-[10px] bg-ink">
+              <Wallet className="size-5 text-gold" />
+            </span>
+            <div className="flex-1 min-w-0">
+              <p className="font-bold text-[14px]">Use wallet balance</p>
+              <p className="text-[12px] font-medium text-muted">{bill ? inr(bill.walletBalance) + ' available' : '…'}</p>
+            </div>
+            <Toggle checked={useWallet && (bill?.walletBalance ?? 0) > 0} onChange={(v) => (bill?.walletBalance ?? 0) > 0 && setUseWallet(v)} label="Use wallet" />
+          </Card>
+          <Card className="p-4 flex flex-col gap-2">
+            <form className="flex gap-2" onSubmit={(e) => (e.preventDefault(), setCodeError(''), setCode(typed.trim().toUpperCase()))}>
+              <input value={typed} disabled={!!code} onChange={(e) => (setTyped(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')), setCodeError(''))} maxLength={20} placeholder="Coupon code" aria-label="Coupon code" className="flex-1 min-w-0 h-11 rounded-xl border border-line-strong px-3 text-[14px] font-semibold tracking-wide outline-none focus:border-ink disabled:bg-surface-2 disabled:text-muted" />
+              {code ? (
+                <Button type="button" variant="line" onClick={() => (setCode(''), setTyped(''))}>Remove</Button>
+              ) : (
+                <Button type="submit" variant="line" disabled={typed.length < 3}>Apply</Button>
+              )}
+            </form>
+            {codeError ? <p className="text-[12.5px] text-red">{codeError}</p> : null}
+            {bill?.offer ? (
+              <p className="text-[12.5px] font-semibold text-green">
+                {bill.offer.code ? bill.offer.code + ' · ' : 'Applied automatically · '}
+                {bill.offer.title}
+                {bill.offer.cashback ? ' · ' + inr(bill.offer.cashback) + ' cashback to your wallet after you confirm the work' : ''}
+              </p>
+            ) : (
+              <Link to="/app/offers" className="text-[12.5px] font-semibold text-gold-text self-start">See offers ›</Link>
+            )}
+          </Card>
+          {billError ? <Note tone="orange">{billError}</Note> : null}
         </div>
-      </Card>
-      <Card className="p-4 flex items-center gap-3">
-        <span className="grid size-10 shrink-0 place-items-center rounded-[10px] bg-ink">
-          <Wallet className="size-5 text-gold" />
-        </span>
-        <div className="flex-1 min-w-0">
-          <p className="font-bold text-[14px]">Use wallet balance</p>
-          <p className="text-[12px] font-medium text-muted">{bill ? inr(bill.walletBalance) + ' available' : '…'}</p>
+        <div className="flex flex-col gap-3.5 lg:sticky lg:top-24">
+          {bill ? (
+            <Card className="p-4 flex flex-col gap-2.5">
+              <p className="font-bold text-[15px]">Bill details</p>
+              <BillRow label="Advocate's fee" value={inr(bill.fee)} />
+              {bill.discount ? <BillRow label={'Offer' + (bill.offer?.code ? ' ' + bill.offer.code : '')} value={'−' + inr(bill.discount)} tone="green" /> : null}
+              <BillRow label={bill.gstOnService ? 'GST ' + bill.gstPercent + '% on ' + inr(bill.base) : 'GST (not charged on this service)'} value={inr(bill.gst)} />
+              {bill.wallet ? <BillRow label="Wallet" value={'−' + inr(bill.wallet)} tone="green" /> : null}
+              <span className="h-px bg-line" />
+              <BillRow label="To pay" value={inr(bill.total)} strong />
+            </Card>
+          ) : null}
+          <Note icon={ShieldCheck}>Vakeel Bhai holds this payment. It goes to your advocate only after you confirm the work is done.</Note>
+          <div className="flex items-center gap-4 mt-1">
+            <div>
+              <p className="text-[19px] font-extrabold">{bill ? inr(bill.total) : '—'}</p>
+              <p className="text-[11.5px] font-medium text-muted">UPI, cards, netbanking</p>
+            </div>
+            <Button size="lg" className="flex-1" loading={paying} disabled={!bill || !!billError} onClick={go}>
+              {paying ? 'Processing…' : 'Pay securely'}
+            </Button>
+          </div>
         </div>
-        <Toggle checked={useWallet && (bill?.walletBalance ?? 0) > 0} onChange={(v) => (bill?.walletBalance ?? 0) > 0 && setUseWallet(v)} label="Use wallet" />
-      </Card>
-      <Card className="p-4 flex flex-col gap-2">
-        <form className="flex gap-2" onSubmit={(e) => (e.preventDefault(), setCodeError(''), setCode(typed.trim().toUpperCase()))}>
-          <input value={typed} disabled={!!code} onChange={(e) => (setTyped(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')), setCodeError(''))} maxLength={20} placeholder="Coupon code" aria-label="Coupon code" className="flex-1 min-w-0 h-11 rounded-xl border border-line-strong px-3 text-[14px] font-semibold tracking-wide outline-none focus:border-ink disabled:bg-surface-2 disabled:text-muted" />
-          {code ? (
-            <Button type="button" variant="line" onClick={() => (setCode(''), setTyped(''))}>Remove</Button>
-          ) : (
-            <Button type="submit" variant="line" disabled={typed.length < 3}>Apply</Button>
-          )}
-        </form>
-        {codeError ? <p className="text-[12.5px] text-red">{codeError}</p> : null}
-        {bill?.offer ? (
-          <p className="text-[12.5px] font-semibold text-green">
-            {bill.offer.code ? bill.offer.code + ' · ' : 'Applied automatically · '}
-            {bill.offer.title}
-            {bill.offer.cashback ? ' · ' + inr(bill.offer.cashback) + ' cashback to your wallet after you confirm the work' : ''}
-          </p>
-        ) : (
-          <Link to="/app/offers" className="text-[12.5px] font-semibold text-gold-text self-start">See offers ›</Link>
-        )}
-      </Card>
-      {billError ? <Note tone="orange">{billError}</Note> : null}
-      {bill ? (
-        <Card className="p-4 flex flex-col gap-2.5">
-          <p className="font-bold text-[15px]">Bill details</p>
-          <BillRow label="Advocate's fee" value={inr(bill.fee)} />
-          {bill.discount ? <BillRow label={'Offer' + (bill.offer?.code ? ' ' + bill.offer.code : '')} value={'−' + inr(bill.discount)} tone="green" /> : null}
-          <BillRow label={bill.gstOnService ? 'GST ' + bill.gstPercent + '% on ' + inr(bill.base) : 'GST (not charged on this service)'} value={inr(bill.gst)} />
-          {bill.wallet ? <BillRow label="Wallet" value={'−' + inr(bill.wallet)} tone="green" /> : null}
-          <span className="h-px bg-line" />
-          <BillRow label="To pay" value={inr(bill.total)} strong />
-        </Card>
-      ) : null}
-      <Note icon={ShieldCheck}>Vakeel Bhai holds this payment. It goes to your advocate only after you confirm the work is done.</Note>
-      <div className="flex items-center gap-4 mt-1">
-        <div>
-          <p className="text-[19px] font-extrabold">{bill ? inr(bill.total) : '—'}</p>
-          <p className="text-[11.5px] font-medium text-muted">UPI, cards, netbanking</p>
-        </div>
-        <Button size="lg" className="flex-1" loading={paying} disabled={!bill || !!billError} onClick={go}>
-          {paying ? 'Processing…' : 'Pay securely'}
-        </Button>
       </div>
       {dialog}
     </div>
@@ -1078,7 +1084,7 @@ function PaymentDone() {
   const [q] = useSearchParams()
   const nav = useNavigate()
   return (
-    <div className="rounded-2xl bg-ink p-8 sm:p-12 flex flex-col gap-5 max-w-xl">
+    <div className="rounded-2xl bg-ink p-8 sm:p-12 flex flex-col gap-5 max-w-2xl mx-auto my-4">
       <span className="grid size-[72px] place-items-center rounded-full bg-green">
         <ShieldCheck className="size-9 text-white" />
       </span>
@@ -1123,29 +1129,35 @@ function ConfirmPage() {
     }
   }
   return (
-    <div className="flex flex-col gap-4 max-w-xl">
+    <div className="flex flex-col gap-4 max-w-4xl">
       <PageHead title="Confirm and rate" back />
-      {r.advocate ? (
-        <Card className="p-4 flex items-center gap-3">
-          {r.advocate.hasPhoto ? <SecureImage load={userFileUrl} path={'/client/requests/' + id + '/advocate/photo'} alt="" className="size-11 rounded-full object-cover" /> : null}
-          <p className="font-bold">
-            {r.advocate.name} <ShieldCheck className="inline size-4 text-green" />
-          </p>
+      <div className="grid lg:grid-cols-[1fr_340px] gap-6 items-start">
+        <Card className="p-5 flex flex-col gap-4 min-w-0">
+          <p className="text-[17px] font-bold text-center">How was your experience?</p>
+          <div className="flex justify-center gap-2.5">
+            {[1, 2, 3, 4, 5].map((k) => (
+              <button key={k} onClick={() => setStars(k)} aria-label={k + ' stars'}>
+                <Star className={cx('size-[38px] text-gold', k <= stars && 'fill-gold')} />
+              </button>
+            ))}
+          </div>
+          <Field label="Review (optional)" as="textarea" value={review} onChange={(e) => setReview(e.target.value)} maxLength={1000} placeholder="What went well? Your review helps other clients." />
         </Card>
-      ) : null}
-      <p className="text-[17px] font-bold text-center">How was your experience?</p>
-      <div className="flex justify-center gap-2.5">
-        {[1, 2, 3, 4, 5].map((k) => (
-          <button key={k} onClick={() => setStars(k)} aria-label={k + ' stars'}>
-            <Star className={cx('size-[38px] text-gold', k <= stars && 'fill-gold')} />
-          </button>
-        ))}
+        <div className="flex flex-col gap-4 lg:sticky lg:top-24">
+          {r.advocate ? (
+            <Card className="p-4 flex items-center gap-3">
+              {r.advocate.hasPhoto ? <SecureImage load={userFileUrl} path={'/client/requests/' + id + '/advocate/photo'} alt="" className="size-11 rounded-full object-cover" /> : null}
+              <p className="font-bold">
+                {r.advocate.name} <ShieldCheck className="inline size-4 text-green" />
+              </p>
+            </Card>
+          ) : null}
+          <Note icon={ShieldCheck}>Confirming releases the payment to the advocate. Do this only when the work you agreed on is done.</Note>
+          <Button size="lg" loading={busy} onClick={confirm}>
+            Confirm work is done
+          </Button>
+        </div>
       </div>
-      <Field label="Review (optional)" as="textarea" value={review} onChange={(e) => setReview(e.target.value)} maxLength={1000} placeholder="What went well? Your review helps other clients." />
-      <Note icon={ShieldCheck}>Confirming releases the payment to the advocate. Do this only when the work you agreed on is done.</Note>
-      <Button size="lg" loading={busy} onClick={confirm}>
-        Confirm work is done
-      </Button>
     </div>
   )
 }
@@ -1174,20 +1186,26 @@ function DisputePage() {
     }
   }
   return (
-    <div className="flex flex-col gap-4 max-w-xl">
+    <div className="flex flex-col gap-4 max-w-4xl">
       <PageHead title="Raise a dispute" back />
-      <Note tone="orange">The payment stays on hold while our team reviews. We reply in your request chat within 24 hours.</Note>
-      <div className="flex flex-wrap gap-2">
-        {DISPUTE_REASONS.map((x) => (
-          <Chip key={x} active={reason === x} onClick={() => setReason(x)}>
-            {x}
-          </Chip>
-        ))}
+      <div className="grid lg:grid-cols-[1fr_320px] gap-6 items-start">
+        <Card className="p-5 flex flex-col gap-4 min-w-0">
+          <div className="flex flex-wrap gap-2">
+            {DISPUTE_REASONS.map((x) => (
+              <Chip key={x} active={reason === x} onClick={() => setReason(x)}>
+                {x}
+              </Chip>
+            ))}
+          </div>
+          <Field label="Tell us more" as="textarea" value={detail} onChange={(e) => setDetail(e.target.value)} maxLength={900} placeholder="What happened?" />
+        </Card>
+        <div className="flex flex-col gap-4 lg:sticky lg:top-24">
+          <Note tone="orange">The payment stays on hold while our team reviews. We reply in your request chat within 24 hours.</Note>
+          <Button size="lg" variant="ink" loading={busy} disabled={detail.trim().length < 10} onClick={submit}>
+            Submit dispute
+          </Button>
+        </div>
       </div>
-      <Field label="Tell us more" as="textarea" value={detail} onChange={(e) => setDetail(e.target.value)} maxLength={900} placeholder="What happened?" />
-      <Button size="lg" variant="ink" loading={busy} disabled={detail.trim().length < 10} onClick={submit}>
-        Submit dispute
-      </Button>
     </div>
   )
 }

@@ -589,7 +589,7 @@ function CaseDetail({ me, meta, onChanged }) {
     <div className="flex flex-col gap-4">
       <PageHead title={cat.name} sub={c.id} back="/advocate/cases" right={<Pill tone={st.tone}>{st.label}</Pill>} />
       <div className={cx('grid gap-5', chatOpen && 'lg:grid-cols-[380px_1fr]')}>
-        <div className="flex flex-col gap-4 max-w-2xl min-w-0">
+        <div className={cx('flex flex-col gap-4 min-w-0', !chatOpen && 'max-w-5xl')}>
           <Card className="p-4 flex items-center gap-3">
             <ClientAvatar size={44} />
             <div className="flex-1">
@@ -845,26 +845,32 @@ function SendQuote({ me, meta, onChanged }) {
   }
   return (
     <form
-      className="flex flex-col gap-4 max-w-xl"
+      className="flex flex-col gap-4 max-w-5xl"
       onSubmit={(e) => {
         e.preventDefault()
         if (!busy && n >= 100 && scope.trim().length >= 10) send()
       }}>
       <PageHead title="Send a fee quote" sub={c.id + ' · ' + c.clientName} back />
-      <Field label="Your fee (₹)" prefix="₹" inputMode="numeric" value={fee} onChange={(e) => setFee(e.target.value.replace(/\D/g, '').slice(0, 7))} autoFocus />
-      <Field label="What this fee covers" as="textarea" value={scope} onChange={(e) => setScope(e.target.value)} maxLength={600} placeholder="e.g. Drafting and filing the petition, 2 court appearances" />
-      <Card className="p-4 flex flex-col gap-2">
-        <p className="text-[14px] font-bold">What you will receive</p>
-        <BillRow label="Client pays (before GST)" value={inr(pay.base)} />
-        <BillRow label={'Platform commission (' + pct(r.commission) + ')'} value={'−' + inr(pay.commission)} />
-        <BillRow label={'GST on commission (' + pct(r.gst) + ')'} value={'−' + inr(pay.gstOnCommission)} />
-        <span className="h-px bg-line" />
-        <BillRow label="You receive" value={inr(pay.net)} strong />
-      </Card>
-      <Note tone="neutral">If the client uses an offer, commission and GST are calculated on the discounted amount. The commission rate is set by Vakeel Bhai.</Note>
-      <Button type="submit" size="lg" loading={busy} disabled={n < 100 || scope.trim().length < 10}>
-        Send quote in chat
-      </Button>
+      <div className="grid lg:grid-cols-[1fr_360px] gap-6 items-start">
+        <Card className="p-5 flex flex-col gap-4 min-w-0">
+          <Field label="Your fee (₹)" prefix="₹" inputMode="numeric" value={fee} onChange={(e) => setFee(e.target.value.replace(/\D/g, '').slice(0, 7))} autoFocus />
+          <Field label="What this fee covers" as="textarea" value={scope} onChange={(e) => setScope(e.target.value)} maxLength={600} placeholder="e.g. Drafting and filing the petition, 2 court appearances" />
+        </Card>
+        <div className="flex flex-col gap-4 lg:sticky lg:top-24">
+          <Card className="p-4 flex flex-col gap-2">
+            <p className="text-[14px] font-bold">What you will receive</p>
+            <BillRow label="Client pays (before GST)" value={inr(pay.base)} />
+            <BillRow label={'Platform commission (' + pct(r.commission) + ')'} value={'−' + inr(pay.commission)} />
+            <BillRow label={'GST on commission (' + pct(r.gst) + ')'} value={'−' + inr(pay.gstOnCommission)} />
+            <span className="h-px bg-line" />
+            <BillRow label="You receive" value={inr(pay.net)} strong />
+          </Card>
+          <Note tone="neutral">If the client uses an offer, commission and GST are calculated on the discounted amount. The commission rate is set by Vakeel Bhai.</Note>
+          <Button type="submit" size="lg" loading={busy} disabled={n < 100 || scope.trim().length < 10}>
+            Send quote in chat
+          </Button>
+        </div>
+      </div>
     </form>
   )
 }
@@ -875,7 +881,7 @@ function MembershipCardPage({ me }) {
   const m = me.membership
   if (!m) {
     return (
-      <div className="flex flex-col gap-4 max-w-xl">
+      <div className="flex flex-col gap-4 max-w-4xl">
         <PageHead title="Membership card" back />
         <Card className="p-5 flex flex-col items-start gap-3">
           <p className="font-bold text-[15px]">No active membership</p>
@@ -1199,41 +1205,47 @@ function Withdraw({ meta }) {
     }
   }
   return (
-    <div className="flex flex-col gap-4 max-w-xl">
+    <div className="flex flex-col gap-4 max-w-5xl">
       <PageHead title="Withdraw" back />
-      <Field
-        label="Amount (₹)"
-        prefix="₹"
-        inputMode="decimal"
-        value={value}
-        onChange={(e) => {
-          const v = e.target.value
-          if (v === '' || /^\d{0,7}(\.\d{0,2})?$/.test(v)) setAmt(v)
-        }}
-        hint={'Available: ' + inr(w.balance) + (minW ? ' · minimum ' + inr(minW) : '')}
-      />
-      <div className="flex flex-wrap gap-2">
-        {(meta?.withdrawalAmounts ?? [])
-          .filter((v) => v <= w.balance && (!minW || v >= minW))
-          .map((v) => (
-            <Chip key={v} onClick={() => setAmt(String(v))}>
-              {inr(v)}
-            </Chip>
-          ))}
-        <Chip onClick={() => setAmt(String(w.balance))}>All</Chip>
+      <div className="grid lg:grid-cols-[1fr_360px] gap-6 items-start">
+        <Card className="p-5 flex flex-col gap-4 min-w-0">
+          <Field
+            label="Amount (₹)"
+            prefix="₹"
+            inputMode="decimal"
+            value={value}
+            onChange={(e) => {
+              const v = e.target.value
+              if (v === '' || /^\d{0,7}(\.\d{0,2})?$/.test(v)) setAmt(v)
+            }}
+            hint={'Available: ' + inr(w.balance) + (minW ? ' · minimum ' + inr(minW) : '')}
+          />
+          <div className="flex flex-wrap gap-2">
+            {(meta?.withdrawalAmounts ?? [])
+              .filter((v) => v <= w.balance && (!minW || v >= minW))
+              .map((v) => (
+                <Chip key={v} onClick={() => setAmt(String(v))}>
+                  {inr(v)}
+                </Chip>
+              ))}
+            <Chip onClick={() => setAmt(String(w.balance))}>All</Chip>
+          </div>
+          <Note tone="neutral">Our team approves withdrawals and transfers the money, usually within 2 working days.</Note>
+        </Card>
+        <div className="flex flex-col gap-4 lg:sticky lg:top-24">
+          <Link to="/advocate/wallet/bank" className="card flex items-center gap-3 px-4 py-3.5">
+            <Landmark className="size-5 text-muted" />
+            <span className="flex-1">
+              <span className="block text-[14px] font-semibold">{w.account.upi || 'Bank account ••' + w.account.accountLast4}</span>
+              <span className="block text-[12px] text-muted">{w.account.holder}</span>
+            </span>
+            <ChevronRight className="size-4 text-muted" />
+          </Link>
+          <Button size="lg" loading={busy} disabled={!ok} onClick={submit}>
+            Withdraw {inr(n)}
+          </Button>
+        </div>
       </div>
-      <Link to="/advocate/wallet/bank" className="card flex items-center gap-3 px-4 py-3.5">
-        <Landmark className="size-5 text-muted" />
-        <span className="flex-1">
-          <span className="block text-[14px] font-semibold">{w.account.upi || 'Bank account ••' + w.account.accountLast4}</span>
-          <span className="block text-[12px] text-muted">{w.account.holder}</span>
-        </span>
-        <ChevronRight className="size-4 text-muted" />
-      </Link>
-      <Note tone="neutral">Our team approves withdrawals and transfers the money, usually within 2 working days.</Note>
-      <Button size="lg" loading={busy} disabled={!ok} onClick={submit}>
-        Withdraw {inr(n)}
-      </Button>
     </div>
   )
 }
@@ -1287,17 +1299,23 @@ function Bank({ me }) {
     }
   }
   return (
-    <div className="flex flex-col gap-4 max-w-xl">
+    <div className="flex flex-col gap-4 max-w-4xl">
       <PageHead title="Bank and UPI" back />
-      <Field label="Account holder name" value={f.holder} onChange={(e) => setF({ ...f, holder: e.target.value })} maxLength={80} />
-      <Field label="Account number" inputMode="numeric" value={f.account} onChange={(e) => setF({ ...f, account: e.target.value.replace(/\D/g, '').slice(0, 18) })} placeholder={cur?.accountLast4 ? 'Saved ••' + cur.accountLast4 + ' · leave empty to keep it' : ''} />
-      <Field label="IFSC" value={f.ifsc} onChange={(e) => setF({ ...f, ifsc: e.target.value.toUpperCase().slice(0, 11) })} placeholder="e.g. HDFC0001234" />
-      <p className="text-center text-[13px] font-bold text-muted">or</p>
-      <Field label="UPI ID" value={f.upi} onChange={(e) => setF({ ...f, upi: e.target.value.trim().toLowerCase() })} placeholder="name@bank" />
-      <Note icon={ShieldCheck}>The account must be in your name. Our team checks it before the first payout. The account number is stored encrypted.</Note>
-      <Button size="lg" loading={busy} disabled={!ok} onClick={save}>
-        Save
-      </Button>
+      <div className="grid lg:grid-cols-[1fr_320px] gap-6 items-start">
+        <Card className="p-5 flex flex-col gap-4 min-w-0">
+          <Field label="Account holder name" value={f.holder} onChange={(e) => setF({ ...f, holder: e.target.value })} maxLength={80} />
+          <Field label="Account number" inputMode="numeric" value={f.account} onChange={(e) => setF({ ...f, account: e.target.value.replace(/\D/g, '').slice(0, 18) })} placeholder={cur?.accountLast4 ? 'Saved ••' + cur.accountLast4 + ' · leave empty to keep it' : ''} />
+          <Field label="IFSC" value={f.ifsc} onChange={(e) => setF({ ...f, ifsc: e.target.value.toUpperCase().slice(0, 11) })} placeholder="e.g. HDFC0001234" />
+          <p className="text-center text-[13px] font-bold text-muted">or</p>
+          <Field label="UPI ID" value={f.upi} onChange={(e) => setF({ ...f, upi: e.target.value.trim().toLowerCase() })} placeholder="name@bank" />
+        </Card>
+        <div className="flex flex-col gap-4 lg:sticky lg:top-24">
+          <Note icon={ShieldCheck}>The account must be in your name. Our team checks it before the first payout. The account number is stored encrypted.</Note>
+          <Button size="lg" loading={busy} disabled={!ok} onClick={save}>
+            Save
+          </Button>
+        </div>
+      </div>
     </div>
   )
 }

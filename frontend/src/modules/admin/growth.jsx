@@ -918,7 +918,7 @@ function BroadcastCard({ ro }) {
     }
   }
   return (
-    <Card className="p-5 flex flex-col gap-4 max-w-xl">
+    <Card className="p-5 flex flex-col gap-4 max-w-3xl">
       <Select label="Send to" value={b.audience} disabled={ro} onChange={(e) => setB({ ...b, audience: e.target.value })} options={[{ value: 'clients', label: 'All clients' }, { value: 'advocates', label: 'All advocates' }, { value: 'all', label: 'Everyone' }]} />
       <Field label="Title" value={b.title} disabled={ro} onChange={(e) => setB({ ...b, title: e.target.value })} maxLength={120} />
       <Field as="textarea" label="Message" value={b.body} disabled={ro} onChange={(e) => setB({ ...b, body: e.target.value })} maxLength={400} />

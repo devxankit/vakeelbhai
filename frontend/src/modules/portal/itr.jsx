@@ -321,7 +321,7 @@ export function ItrFilingPage({ meta, acct, apiBase = '/client', base = '/app/it
   }
 
   return (
-    <div className="flex flex-col gap-5 max-w-3xl">
+    <div className="flex flex-col gap-5 max-w-5xl">
       <PageHead title="ITR filing" sub="File your Income Tax Return with our CA & tax team. You see the fee before we proceed and track every step here." />
 
       {loadingList && !list ? (
@@ -629,7 +629,7 @@ export function ItrFilingDetailPage({ meta, apiBase = '/client', base = '/app/it
   }
 
   return (
-    <div className="flex flex-col gap-4 max-w-2xl">
+    <div className="flex flex-col gap-4 max-w-5xl">
       <PageHead back={base} title={g.id + ' · AY ' + g.assessmentYear} sub={g.pan + ' · ' + g.filingType} right={<Pill tone={st[1]}>{st[0]}</Pill>} />
 
       {isDraft ? (
