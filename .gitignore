@@ -1,6 +1,4 @@
 # Secrets: never commit
-.env
-.env.*
 !.env.example
 firebase-service-account*.json
 google-services.json
@@ -30,4 +28,4 @@ graphify-out/
 *.log
 .DS_Store
 .idea/
-.vscode/
+config.bat
