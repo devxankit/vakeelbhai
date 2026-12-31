@@ -70,9 +70,12 @@ const serviceRequestSchema = new mongoose.Schema(
     caseMeta: {
       type: new mongoose.Schema(
         {
+          partyName: { type: String, trim: true, maxlength: 140, default: '' },
           courtName: { type: String, trim: true, maxlength: 120, default: '' },
           caseNumber: { type: String, trim: true, maxlength: 60, default: '' },
+          prevHearingAt: { type: Date, default: null },
           nextHearingAt: { type: Date, default: null },
+          caseStatus: { type: String, trim: true, maxlength: 60, default: '' },
           lastUpdateAt: { type: Date, default: null },
           updateCount: { type: Number, default: 0, min: 0 },
         },

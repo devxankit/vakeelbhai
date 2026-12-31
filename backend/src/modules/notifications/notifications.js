@@ -1,11 +1,11 @@
 import mongoose from 'mongoose'
 import { Router } from 'express'
 import { z } from 'zod'
-import { requireUser } from '../../middleware/auth.js'
+import { requireAdmin, requireUser } from '../../middleware/auth.js'
 import { validate } from '../../middleware/validate.js'
 import { ok, pageArgs, pageMeta } from '../../utils/http.js'
 import { logger } from '../../utils/logger.js'
-import { toUser } from '../../realtime/io.js'
+import { toAdmins, toUser } from '../../realtime/io.js'
 import { sendPushToUser } from '../../providers/push/firebase.js'
 
 /**
@@ -67,6 +67,64 @@ export function notificationRoutes() {
     if (req.valid.body.ids) f._id = { $in: req.valid.body.ids }
     await Notification.updateMany(f, { $set: { readAt: new Date() } })
     ok(res, { unread: await Notification.countDocuments({ user: req.auth.id, readAt: null }) })
+  })
+
+  return r
+}
+
+/* ================================================================== admin notifications */
+
+const adminNotificationSchema = new mongoose.Schema(
+  {
+    title: { type: String, required: true, maxlength: 120 },
+    body: { type: String, required: true, maxlength: 400 },
+    link: { kind: String, id: String },
+    readBy: [{ type: mongoose.Schema.Types.ObjectId, ref: 'AdminUser' }],
+  },
+  { timestamps: { createdAt: true, updatedAt: false } },
+)
+adminNotificationSchema.index({ createdAt: -1 })
+adminNotificationSchema.index({ createdAt: 1 }, { expireAfterSeconds: 180 * 24 * 3600 })
+export const AdminNotification = mongoose.model('AdminNotification', adminNotificationSchema)
+
+const adminView = (n, adminId) => ({
+  id: String(n._id),
+  title: n.title,
+  body: n.body,
+  link: n.link?.kind ? { kind: n.link.kind, id: n.link.id ?? null } : null,
+  read: adminId ? (n.readBy ?? []).some((id) => String(id) === String(adminId)) : false,
+  at: n.createdAt,
+})
+
+/** Record an in-app notification for the admin panel and emit it live. Never throws. */
+export async function notifyAdmins(title, body, link) {
+  try {
+    const n = await AdminNotification.create({ title, body, link })
+    toAdmins('admin:notification', adminView(n, null))
+  } catch (err) {
+    logger.error({ err }, 'Admin notification failed')
+  }
+}
+
+export function adminNotificationRoutes() {
+  const r = Router()
+  r.use(requireAdmin())
+
+  r.get('/', validate({ query: z.object({ page: z.coerce.number().int().min(1).optional(), limit: z.coerce.number().int().min(1).max(100).optional() }) }), async (req, res) => {
+    const pg = pageArgs({ limit: 50, ...req.valid.query })
+    const [list, total, unread] = await Promise.all([
+      AdminNotification.find({}).sort({ createdAt: -1 }).skip(pg.skip).limit(pg.limit).lean(),
+      AdminNotification.countDocuments({}),
+      AdminNotification.countDocuments({ readBy: { $ne: req.auth.id } }),
+    ])
+    ok(res, list.map((n) => adminView(n, req.auth.id)), { unread, ...pageMeta(pg, total) })
+  })
+
+  r.post('/read', validate({ body: z.object({ ids: z.array(z.string().regex(/^[a-f0-9]{24}$/)).max(100).optional() }) }), async (req, res) => {
+    const f = { readBy: { $ne: req.auth.id } }
+    if (req.valid.body.ids) f._id = { $in: req.valid.body.ids }
+    await AdminNotification.updateMany(f, { $addToSet: { readBy: req.auth.id } })
+    ok(res, { unread: await AdminNotification.countDocuments({ readBy: { $ne: req.auth.id } }) })
   })
 
   return r

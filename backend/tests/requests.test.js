@@ -397,6 +397,28 @@ describe('case file & hearing history', () => {
     assert.equal(updatedMeta.caseNumber, 'CR/142/2026-A')
     assert.ok(await AuditLog.exists({ action: 'request.case_meta_updated', entityId: r.id }))
 
+    // Advocate updates partyName, caseStatus, prevHearingAt, and nextHearingAt; another advocate is refused
+    await t.api().patch('/api/advocate/cases/' + r.id + '/case-meta').set(bearer(otherA.tok)).send({ partyName: 'Hack' }).expect(404)
+    const advMeta1 = (
+      await t
+        .api()
+        .patch('/api/advocate/cases/' + r.id + '/case-meta')
+        .set(bearer(a.tok))
+        .send({ partyName: 'Rakesh vs. State', caseStatus: 'Arguments', prevHearingAt: '2026-11-10', nextHearingAt: '2026-12-01' })
+        .expect(200)
+    ).body.data
+    assert.equal(advMeta1.partyName, 'Rakesh vs. State')
+    assert.equal(advMeta1.caseStatus, 'Arguments')
+    assert.ok(advMeta1.prevHearingAt.startsWith('2026-11-10'))
+    assert.ok(advMeta1.nextHearingAt.startsWith('2026-12-01'))
+
+    // Updating nextHearingAt without prevHearingAt auto-carries old nextHearingAt into prevHearingAt
+    const advMeta2 = (
+      await t.api().patch('/api/advocate/cases/' + r.id + '/case-meta').set(bearer(a.tok)).send({ nextHearingAt: '2026-12-20' }).expect(200)
+    ).body.data
+    assert.ok(advMeta2.prevHearingAt.startsWith('2026-12-01'))
+    assert.ok(advMeta2.nextHearingAt.startsWith('2026-12-20'))
+
     await t
       .api()
       .post('/api/admin/requests/' + r.id + '/case-file/' + eid + '/visibility')

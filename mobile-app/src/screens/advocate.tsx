@@ -37,7 +37,7 @@ import { AppBar, BillRow, Body, BottomBar, Button, Card, Chip, Select, Divider, 
 import { CASE_STATUS, Emblem, MembershipCard } from '../components/brand';
 import { CategoryArt, GlowArt } from '../components/art';
 import { CouponBox, CouponPreviewOffer, LoadError, Loading, SecureImage, usePay } from '../components/data';
-import { CaseFileCard, CaseFilePayload } from '../components/CaseFileCard';
+import { CaseFileCard, CaseFilePayload, EditCaseMetaModal } from '../components/CaseFileCard';
 import { colors, categoryTone } from '../theme';
 import { CATEGORIES, categoryOf, districtsForState, DOC_STEPS, resolveDistrictForState, STATES, withValue } from '../data/catalog';
 import { AdvocateMe, CaseStatus, CourtEntry, CourtLevel, CourtLocationState, useAdvocateMe, useApp } from '../store/AppStore';
@@ -1571,6 +1571,7 @@ export function CaseDetail({ navigation, route }: P) {
     },
   });
   const [declining, setDeclining] = useState(false);
+  const [metaModal, setMetaModal] = useState(false);
   const [busy, setBusy] = useState(false);
   const act = async (path: string, body?: any) => {
     setBusy(true);
@@ -1578,6 +1579,7 @@ export function CaseDetail({ navigation, route }: P) {
       await api('/advocate/cases/' + id + path, { method: 'POST', body: body ?? {} });
       setDeclining(false);
       reload();
+      if (path === '/accept') setMetaModal(true);
     } catch (e) {
       toast.error(tr('Could not update'), errText(e));
     } finally {
@@ -1687,6 +1689,7 @@ export function CaseDetail({ navigation, route }: P) {
             onRetry={caseFile.reload}
             fileBasePath={'/advocate/cases/' + c.id + '/case-file'}
             postPath={'/advocate/cases/' + c.id + '/case-file'}
+            metaPath={'/advocate/cases/' + c.id + '/case-meta'}
             canAdd={['accepted', 'quoted', 'paid', 'done', 'disputed'].includes(c.status)}
             stageOptions={meta?.caseStages}
             onUpdated={() => {
@@ -1695,6 +1698,19 @@ export function CaseDetail({ navigation, route }: P) {
             }}
           />
         ) : null}
+        <EditCaseMetaModal
+          visible={metaModal}
+          caseId={c.id}
+          meta={caseFile.data?.caseMeta}
+          metaPath={'/advocate/cases/' + c.id + '/case-meta'}
+          title="Enter case details"
+          onClose={() => setMetaModal(false)}
+          onSaved={() => {
+            setMetaModal(false);
+            caseFile.reload();
+            reload();
+          }}
+        />
 
         {c.payout || est ? (
           <Card style={{ gap: 9 }}>

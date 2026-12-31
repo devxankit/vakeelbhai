@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { KeyboardAvoidingView, Modal, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Calendar, Camera, Image as ImageIcon, Plus, Scale, Upload, X } from 'lucide-react-native';
+import { Calendar, Camera, Image as ImageIcon, Pencil, Plus, Scale, Upload, X } from 'lucide-react-native';
 import T from './T';
 import { Button, Card, Chip, Divider, Field, IconBtn, Note, Pill, Tap } from './ui';
 import { SecureImage } from './data';
@@ -13,9 +13,12 @@ import { dateShort, time } from '../utils/format';
 import { tr } from '../i18n';
 
 export type CaseMeta = {
+  partyName?: string;
   courtName: string;
   caseNumber: string;
+  prevHearingAt?: string | null;
   nextHearingAt: string | null;
+  caseStatus?: string;
   lastUpdateAt: string | null;
   updateCount: number;
 };
@@ -68,10 +71,25 @@ const STAGE_TONE: Record<string, any> = {
   'Other update': 'neutral',
 };
 
+const CASE_DIARY_STATUSES = [
+  'Notice',
+  'Appearance',
+  'Filing / Drafting',
+  'Evidence',
+  'Arguments',
+  'Order / Judgment',
+  'Disposed',
+];
+
 const ts = (d?: string | null) => (d ? new Date(d).getTime() : 0);
 const fmtDate = (d?: string | null) => (d ? dateShort(ts(d)) : '—');
 const fmtDateTime = (d?: string | null) => (d ? dateShort(ts(d)) + ', ' + time(ts(d)) : '—');
 const todayYmd = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+const toYmd = (d?: string | null) => {
+  if (!d) return '';
+  const x = new Date(new Date(d).getTime() + 19800000);
+  return Number.isNaN(x.getTime()) ? '' : x.toISOString().slice(0, 10);
+};
 
 export function CaseFileCard({
   caseFile,
@@ -80,6 +98,7 @@ export function CaseFileCard({
   onRetry,
   fileBasePath,
   postPath,
+  metaPath,
   canAdd = false,
   stageOptions,
   onUpdated,
@@ -90,6 +109,7 @@ export function CaseFileCard({
   onRetry?: () => void;
   fileBasePath: string;
   postPath?: string;
+  metaPath?: string;
   canAdd?: boolean;
   stageOptions?: string[];
   onUpdated?: () => void;
@@ -97,6 +117,7 @@ export function CaseFileCard({
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<'updates' | 'full'>('updates');
   const [open, setOpen] = useState(false);
+  const [metaOpen, setMetaOpen] = useState(false);
 
   const stages = (stageOptions?.length ? stageOptions : DEFAULT_STAGES).filter(s => s !== 'Admin note');
   const [stage, setStage] = useState(stages[0]);
@@ -208,6 +229,7 @@ export function CaseFileCard({
   const milestones = caseFile?.milestones ?? [];
   const isClosed = ['completed', 'refunded', 'cancelled'].includes(caseFile?.status ?? '');
   const allowAdd = !isClosed && canAdd && !!postPath;
+  const allowEditMeta = !isClosed && !!metaPath;
   const merged = [
     ...milestones.map((m, idx) => ({ id: 'm-' + idx + '-' + m.key, kind: 'milestone' as const, sortAt: ts(m.at), m })),
     ...entries.map(e => ({ id: 'e-' + e.id, kind: 'entry' as const, sortAt: ts(e.eventDate || e.createdAt), e })),
@@ -222,14 +244,17 @@ export function CaseFileCard({
             Case file & hearing history
           </T>
         </View>
-        {allowAdd ? <Button title="Add update" icon={Plus} small onPress={openModal} /> : null}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          {allowEditMeta ? <Button title="Edit" icon={Pencil} small variant="line" onPress={() => setMetaOpen(true)} /> : null}
+          {allowAdd ? <Button title="Add update" icon={Plus} small onPress={openModal} /> : null}
+        </View>
       </View>
 
-      {cm && (cm.courtName || cm.caseNumber || cm.nextHearingAt) ? (
+      {cm && (cm.partyName || cm.courtName || cm.caseNumber || cm.prevHearingAt || cm.nextHearingAt || cm.caseStatus) ? (
         <View style={{ backgroundColor: colors.bg, borderRadius: 10, padding: 10, gap: 6, borderWidth: 1, borderColor: colors.lineSoft }}>
-          {cm.courtName ? (
-            <T size={12.5} color={colors.text2} raw>
-              {tr('Court') + ': ' + cm.courtName}
+          {cm.partyName ? (
+            <T size={12.5} w="semibold" raw>
+              {tr('Party') + ': ' + cm.partyName}
             </T>
           ) : null}
           {cm.caseNumber ? (
@@ -237,13 +262,28 @@ export function CaseFileCard({
               {tr('Case no.') + ': ' + cm.caseNumber}
             </T>
           ) : null}
+          {cm.courtName ? (
+            <T size={12.5} color={colors.text2} raw>
+              {tr('Court') + ': ' + cm.courtName}
+            </T>
+          ) : null}
+          {cm.prevHearingAt ? (
+            <T size={12.5} color={colors.text2} raw>
+              {tr('Previous date') + ': ' + fmtDate(cm.prevHearingAt)}
+            </T>
+          ) : null}
           {cm.nextHearingAt ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
               <Calendar size={14} color={colors.goldText} />
               <T size={13} w="bold" color={colors.goldText} raw>
-                {tr('Next hearing') + ': ' + fmtDate(cm.nextHearingAt)}
+                {tr('Next date') + ': ' + fmtDate(cm.nextHearingAt)}
               </T>
             </View>
+          ) : null}
+          {cm.caseStatus ? (
+            <T size={12.5} w="semibold" color={colors.text2} raw>
+              {tr('Status') + ': ' + cm.caseStatus}
+            </T>
           ) : null}
         </View>
       ) : null}
@@ -352,7 +392,138 @@ export function CaseFileCard({
           </ScrollView>
         </KeyboardAvoidingView>
       </Modal>
+      {metaPath ? (
+        <EditCaseMetaModal
+          visible={metaOpen}
+          caseId={caseFile?.id}
+          meta={cm}
+          metaPath={metaPath}
+          onClose={() => setMetaOpen(false)}
+          onSaved={() => {
+            setMetaOpen(false);
+            onUpdated?.();
+          }}
+        />
+      ) : null}
     </Card>
+  );
+}
+
+export function EditCaseMetaModal({
+  visible,
+  caseId,
+  meta,
+  metaPath,
+  title = 'Case details',
+  onClose,
+  onSaved,
+}: {
+  visible: boolean;
+  caseId?: string;
+  meta?: CaseMeta | null;
+  metaPath: string;
+  title?: string;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const [partyName, setPartyName] = useState(meta?.partyName ?? '');
+  const [caseNumber, setCaseNumber] = useState(meta?.caseNumber ?? '');
+  const [courtName, setCourtName] = useState(meta?.courtName ?? '');
+  const [prevHearingAt, setPrevHearingAt] = useState(() => toYmd(meta?.prevHearingAt));
+  const [nextHearingAt, setNextHearingAt] = useState(() => toYmd(meta?.nextHearingAt));
+  const [caseStatus, setCaseStatus] = useState(meta?.caseStatus ?? '');
+  const [busy, setBusy] = useState(false);
+
+  const wasOpen = React.useRef(false);
+  React.useEffect(() => {
+    if (visible && !wasOpen.current) {
+      setPartyName(meta?.partyName ?? '');
+      setCaseNumber(meta?.caseNumber ?? '');
+      setCourtName(meta?.courtName ?? '');
+      setPrevHearingAt(toYmd(meta?.prevHearingAt));
+      setNextHearingAt(toYmd(meta?.nextHearingAt));
+      setCaseStatus(meta?.caseStatus ?? '');
+    }
+    wasOpen.current = visible;
+  }, [visible, meta]);
+
+  const save = async () => {
+    if (busy) return;
+    const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+    if (prevHearingAt.trim() && !dateRe.test(prevHearingAt.trim())) {
+      toast.error(tr('Invalid date'), tr('Enter previous date as YYYY-MM-DD.'));
+      return;
+    }
+    if (nextHearingAt.trim() && !dateRe.test(nextHearingAt.trim())) {
+      toast.error(tr('Invalid date'), tr('Enter next date as YYYY-MM-DD.'));
+      return;
+    }
+    setBusy(true);
+    try {
+      await api(metaPath, {
+        method: 'PATCH',
+        body: {
+          partyName: partyName.trim(),
+          caseNumber: caseNumber.trim(),
+          courtName: courtName.trim(),
+          prevHearingAt: prevHearingAt.trim() || null,
+          nextHearingAt: nextHearingAt.trim() || null,
+          caseStatus: caseStatus.trim(),
+        },
+      });
+      toast.success(tr('Case details saved'));
+      onSaved();
+    } catch (e) {
+      toast.error(tr('Could not save'), errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      visible={visible}
+      animationType="slide"
+      onRequestClose={() => {
+        if (!busy) onClose();
+      }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+          <IconBtn icon={X} label="Close" onPress={() => !busy && onClose()} />
+          <T w="bold" size={16} style={{ flex: 1, marginLeft: 4 }}>
+            {title}
+          </T>
+        </View>
+        <ScrollView contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 40 + insets.bottom }} keyboardShouldPersistTaps="handled">
+          {caseId ? (
+            <View style={{ backgroundColor: colors.surface, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderColor: colors.lineSoft, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <T size={12.5} w="semibold" color={colors.muted}>
+                Unique Case ID
+              </T>
+              <T size={14} w="extrabold" raw>
+                {caseId}
+              </T>
+            </View>
+          ) : null}
+          <Field label="Party name" value={partyName} onChangeText={setPartyName} placeholder="e.g. Rakesh Kumar vs. State" maxLength={140} />
+          <Field label="Case / CNR number" value={caseNumber} onChangeText={setCaseNumber} placeholder="e.g. MCRC/1024/2026" maxLength={60} />
+          <Field label="Court / forum (optional)" value={courtName} onChangeText={setCourtName} placeholder="e.g. Indore District Court" maxLength={120} />
+          <Field label="Previous date (YYYY-MM-DD)" value={prevHearingAt} onChangeText={setPrevHearingAt} placeholder="YYYY-MM-DD" maxLength={10} />
+          <Field label="Next date (YYYY-MM-DD)" value={nextHearingAt} onChangeText={setNextHearingAt} placeholder="YYYY-MM-DD" maxLength={10} />
+          <T size={13} w="semibold" color={colors.text2}>
+            Court status
+          </T>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {CASE_DIARY_STATUSES.map(s => (
+              <Chip key={s} label={s} active={caseStatus === s} onPress={() => setCaseStatus(caseStatus === s ? '' : s)} />
+            ))}
+          </View>
+          <Field label="Or custom status" value={caseStatus} onChangeText={setCaseStatus} placeholder="e.g. Bail hearing" maxLength={60} />
+          <Button title="Save case details" loading={busy} onPress={save} />
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </Modal>
   );
 }
 

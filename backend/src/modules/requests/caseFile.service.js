@@ -242,3 +242,44 @@ export async function addCaseEntry({ req, r, authorRole, authorId, authorName, b
 
   return { entry: caseEntryView(createdEntry, authorRole), caseMeta: caseMetaView(updatedReq) }
 }
+
+/** Update case diary / court metadata for an active case (advocate or admin). */
+export async function updateCaseMeta({ req, doc, actorRole, actorId, body }) {
+  if (CLOSED_CASE_STATUSES.includes(doc.status)) {
+    throw conflict('This case is closed and case details cannot be edited', 'CASE_CLOSED')
+  }
+  if (actorRole === 'advocate') {
+    if (String(doc.advocate) !== String(actorId) || !ADVOCATE_CASE_FILE_STATUSES.includes(doc.status)) {
+      throw conflict('Case details can only be updated on your active accepted cases', 'CANNOT_UPDATE_CASE_FILE')
+    }
+  }
+  const set = {}
+  if (body.partyName !== undefined) set['caseMeta.partyName'] = body.partyName
+  if (body.courtName !== undefined) set['caseMeta.courtName'] = body.courtName
+  if (body.caseNumber !== undefined) set['caseMeta.caseNumber'] = body.caseNumber
+  if (body.caseStatus !== undefined) set['caseMeta.caseStatus'] = body.caseStatus
+  if (body.prevHearingAt !== undefined) set['caseMeta.prevHearingAt'] = parseDateField(body.prevHearingAt, { allowNull: true })
+  if (body.nextHearingAt !== undefined) {
+    const nextD = parseDateField(body.nextHearingAt, { allowNull: true })
+    set['caseMeta.nextHearingAt'] = nextD
+    // If previous date wasn't explicitly set and the next date changed, carry the old next date into previous date.
+    if (body.prevHearingAt === undefined && doc.caseMeta?.nextHearingAt && (!nextD || new Date(doc.caseMeta.nextHearingAt).getTime() !== nextD.getTime())) {
+      set['caseMeta.prevHearingAt'] = doc.caseMeta.nextHearingAt
+    }
+  }
+  if (!Object.keys(set).length) return caseMetaView(doc)
+  const filter =
+    actorRole === 'advocate'
+      ? { _id: doc._id, advocate: actorId, status: { $in: ADVOCATE_CASE_FILE_STATUSES } }
+      : { _id: doc._id, status: { $nin: CLOSED_CASE_STATUSES } }
+  const upd = await withTransaction(async (session) => {
+    const u = await ServiceRequest.findOneAndUpdate(filter, { $set: set }, { new: true, session })
+    if (!u) throw conflict('This case is closed and case details cannot be edited', 'CASE_CLOSED')
+    if (actorRole === 'admin') {
+      await audit(req, { action: 'request.case_meta_updated', entityType: 'ServiceRequest', entityId: doc.number, before: caseMetaView(doc), after: caseMetaView(u) }, session)
+    }
+    return u
+  })
+  notifyChange(upd)
+  return caseMetaView(upd)
+}

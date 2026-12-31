@@ -45,6 +45,16 @@ export const CASE_STAGES = [
   'Other update',
 ]
 
+export const CASE_DIARY_STATUSES = [
+  'Notice',
+  'Appearance',
+  'Filing / Drafting',
+  'Evidence',
+  'Arguments',
+  'Order / Judgment',
+  'Disposed',
+]
+
 const todayYmd = () => {
   const d = new Date(Date.now() + 19800000)
   return d.toISOString().slice(0, 10)
@@ -78,6 +88,7 @@ const STAGE_TONE = {
  */
 export function CaseFileSection({
   caseFile,
+  caseId,
   loading,
   error,
   onRetry,
@@ -130,7 +141,7 @@ export function CaseFileSection({
   const milestones = caseFile?.milestones ?? []
   const isClosed = CLOSED_CASE_STATUSES.includes(caseFile?.status)
   const allowAdd = !isClosed && canAdd && !!onAddEntry
-  const allowEditMeta = !isClosed && isAdmin && !!onUpdateMeta
+  const allowEditMeta = !isClosed && !!onUpdateMeta
 
   // Merge lifecycle milestones + visible hearing updates into one chronological Full History
   const merged = [
@@ -176,25 +187,7 @@ export function CaseFileSection({
         </div>
       </div>
 
-      {meta.courtName || meta.caseNumber || meta.nextHearingAt ? (
-        <div className="grid sm:grid-cols-3 gap-2.5 rounded-xl bg-surface p-3 border border-line-soft">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Court / Forum</p>
-            <p className="text-[13.5px] font-semibold mt-0.5">{meta.courtName || '—'}</p>
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Case / CNR no.</p>
-            <p className="text-[13.5px] font-semibold font-mono mt-0.5">{meta.caseNumber || '—'}</p>
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Next hearing</p>
-            <p className={cx('text-[13.5px] font-bold mt-0.5 flex items-center gap-1', meta.nextHearingAt ? 'text-gold-text' : '')}>
-              {meta.nextHearingAt ? <Calendar className="size-3.5" /> : null}
-              {meta.nextHearingAt ? fmtDate(meta.nextHearingAt) : 'Not scheduled'}
-            </p>
-          </div>
-        </div>
-      ) : null}
+      <CaseMetaGrid meta={meta} />
 
       <div className="flex flex-wrap gap-2">
         <Chip active={view === 'updates'} onClick={() => setView('updates')}>
@@ -271,6 +264,7 @@ export function CaseFileSection({
 
       {editingMeta ? (
         <EditMetaDrawer
+          caseId={caseId || caseFile?.id}
           meta={meta}
           onClose={() => setEditingMeta(false)}
           onSave={async (payload) => {
@@ -378,25 +372,7 @@ export function CaseHistoryPage({
   return (
     <div className="flex flex-col gap-4 max-w-3xl">
       <PageHead title="Full case history" sub={id} back={back} />
-      {meta.courtName || meta.caseNumber || meta.nextHearingAt ? (
-        <div className="grid sm:grid-cols-3 gap-2.5 rounded-xl bg-surface p-3.5 border border-line-soft">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Court / Forum</p>
-            <p className="text-[13.5px] font-semibold mt-0.5">{meta.courtName || '—'}</p>
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Case / CNR no.</p>
-            <p className="text-[13.5px] font-semibold font-mono mt-0.5">{meta.caseNumber || '—'}</p>
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Next hearing</p>
-            <p className={cx('text-[13.5px] font-bold mt-0.5 flex items-center gap-1', meta.nextHearingAt ? 'text-gold-text' : '')}>
-              {meta.nextHearingAt ? <Calendar className="size-3.5" /> : null}
-              {meta.nextHearingAt ? fmtDate(meta.nextHearingAt) : 'Not scheduled'}
-            </p>
-          </div>
-        </div>
-      ) : null}
+      <CaseMetaGrid meta={meta} />
 
       <Card className="p-5 flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
@@ -606,10 +582,50 @@ function AddCaseEntryDrawer({ stages, initialMeta, defaultStage, onClose, onSubm
   )
 }
 
-function EditMetaDrawer({ meta, onClose, onSave }) {
+function CaseMetaGrid({ meta }) {
+  if (!meta.partyName && !meta.courtName && !meta.caseNumber && !meta.prevHearingAt && !meta.nextHearingAt && !meta.caseStatus) return null
+  return (
+    <div className="grid sm:grid-cols-3 gap-2.5 rounded-xl bg-surface p-3.5 border border-line-soft">
+      {meta.partyName ? (
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Party name</p>
+          <p className="text-[13.5px] font-semibold mt-0.5">{meta.partyName}</p>
+        </div>
+      ) : null}
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Case / CNR no.</p>
+        <p className="text-[13.5px] font-semibold font-mono mt-0.5">{meta.caseNumber || '—'}</p>
+      </div>
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Court / Forum</p>
+        <p className="text-[13.5px] font-semibold mt-0.5">{meta.courtName || '—'}</p>
+      </div>
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Previous date</p>
+        <p className="text-[13.5px] font-semibold mt-0.5">{meta.prevHearingAt ? fmtDate(meta.prevHearingAt) : '—'}</p>
+      </div>
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Next date</p>
+        <p className={cx('text-[13.5px] font-bold mt-0.5 flex items-center gap-1', meta.nextHearingAt ? 'text-gold-text' : '')}>
+          {meta.nextHearingAt ? <Calendar className="size-3.5" /> : null}
+          {meta.nextHearingAt ? fmtDate(meta.nextHearingAt) : 'Not scheduled'}
+        </p>
+      </div>
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">Court status</p>
+        <p className="text-[13.5px] font-semibold mt-0.5">{meta.caseStatus || '—'}</p>
+      </div>
+    </div>
+  )
+}
+
+export function EditMetaDrawer({ caseId, meta, onClose, onSave, title = 'Edit case details' }) {
+  const [partyName, setPartyName] = useState(meta?.partyName ?? '')
   const [courtName, setCourtName] = useState(meta?.courtName ?? '')
   const [caseNumber, setCaseNumber] = useState(meta?.caseNumber ?? '')
+  const [prevHearingAt, setPrevHearingAt] = useState(toYmd(meta?.prevHearingAt))
   const [nextHearingAt, setNextHearingAt] = useState(toYmd(meta?.nextHearingAt))
+  const [caseStatus, setCaseStatus] = useState(meta?.caseStatus ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -620,9 +636,12 @@ function EditMetaDrawer({ meta, onClose, onSave }) {
     setError('')
     try {
       await onSave({
+        partyName: partyName.trim(),
         courtName: courtName.trim(),
         caseNumber: caseNumber.trim(),
+        prevHearingAt: prevHearingAt ? prevHearingAt : null,
         nextHearingAt: nextHearingAt ? nextHearingAt : null,
+        caseStatus: caseStatus.trim(),
       })
     } catch (err) {
       setError(errText(err))
@@ -631,11 +650,34 @@ function EditMetaDrawer({ meta, onClose, onSave }) {
   }
 
   return (
-    <Drawer open onClose={() => !busy && onClose()} title="Edit case file details">
+    <Drawer open onClose={() => !busy && onClose()} title={title}>
       <form className="flex flex-col gap-4" onSubmit={save}>
-        <Field label="Court / forum" value={courtName} onChange={(e) => setCourtName(e.target.value)} maxLength={120} placeholder="e.g. MP High Court, Indore Bench" />
-        <Field label="Case / CNR number" value={caseNumber} onChange={(e) => setCaseNumber(e.target.value)} maxLength={60} placeholder="e.g. MCRC/1024/2026" />
-        <Field label="Next hearing date" type="date" value={nextHearingAt} onChange={(e) => setNextHearingAt(e.target.value)} hint="Leave blank to clear next hearing date" />
+        {caseId ? (
+          <div className="rounded-xl bg-surface px-3.5 py-2.5 border border-line-soft flex items-center justify-between">
+            <span className="text-[12px] font-semibold text-muted">Unique Case ID</span>
+            <span className="text-[14px] font-extrabold font-mono">{caseId}</span>
+          </div>
+        ) : null}
+        <Field label="Party name" value={partyName} onChange={(e) => setPartyName(e.target.value)} maxLength={140} placeholder="e.g. Rakesh Kumar vs. State of MP" />
+        <div className="grid sm:grid-cols-2 gap-3">
+          <Field label="Case / CNR number" value={caseNumber} onChange={(e) => setCaseNumber(e.target.value)} maxLength={60} placeholder="e.g. MCRC/1024/2026" />
+          <Field label="Court / forum" value={courtName} onChange={(e) => setCourtName(e.target.value)} maxLength={120} placeholder="e.g. Indore District Court" />
+        </div>
+        <div className="grid sm:grid-cols-2 gap-3">
+          <Field label="Previous date" type="date" value={prevHearingAt} onChange={(e) => setPrevHearingAt(e.target.value)} />
+          <Field label="Next date" type="date" value={nextHearingAt} onChange={(e) => setNextHearingAt(e.target.value)} />
+        </div>
+        <div>
+          <p className="text-[12.5px] font-semibold text-text-2 mb-2">Court status</p>
+          <div className="flex flex-wrap gap-1.5 mb-2">
+            {CASE_DIARY_STATUSES.map((s) => (
+              <Chip key={s} active={caseStatus === s} onClick={() => setCaseStatus(caseStatus === s ? '' : s)}>
+                {s}
+              </Chip>
+            ))}
+          </div>
+          <Field value={caseStatus} onChange={(e) => setCaseStatus(e.target.value)} maxLength={60} placeholder="Or type custom status" />
+        </div>
         {error ? <Note tone="orange">{error}</Note> : null}
         <Button type="submit" size="lg" loading={busy}>
           Save case details

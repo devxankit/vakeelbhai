@@ -20,7 +20,7 @@ import { User } from '../users/user.model.js'
 import { Payment } from '../payments/payment.models.js'
 import { cancelOpenForItr, paymentView, refundPayment } from '../payments/payment.service.js'
 import { SupportMessage, SupportTicket } from '../support/support.models.js'
-import { notifyUser } from '../notifications/notifications.js'
+import { notifyAdmins, notifyUser } from '../notifications/notifications.js'
 import { snapshotChecklistFor } from '../documents/documentRequirement.service.js'
 import { FILING_MAX_DOCS, deleteFilingDoc, hasDocOverride, missingRequiredDocs, replaceOrAddFilingDoc, startLockedFilingCheckout } from '../documents/filingHelpers.js'
 import { ITR_CAPITAL_GAINS_TYPES, ITR_FILING_TYPES, ITR_INCOME_RANGES, ITR_INCOME_SOURCES, ITR_STATUS, ITR_TAX_REGIMES, ItrFiling } from './itrfiling.models.js'
@@ -213,7 +213,10 @@ function itrRoutesFor(role) {
         )
         return doc
       })
-      if (!needsDocs) notify(g)
+      if (!needsDocs) {
+        notify(g)
+        notifyAdmins('New ITR application ' + g.number, 'AY ' + b.assessmentYear + ' · ' + b.filingType, { kind: 'itr', id: g.number })
+      }
       created(res, itrView(await withTicket(g), settings))
     },
   )
@@ -310,6 +313,7 @@ function itrRoutesFor(role) {
       )
     })
     notify(upd)
+    notifyAdmins('New ITR application ' + upd.number, 'AY ' + upd.assessmentYear + ' · ' + upd.filingType, { kind: 'itr', id: upd.number })
     ok(res, itrView(await withTicket(upd), await getSettings()))
   })
 
@@ -350,6 +354,7 @@ function itrRoutesFor(role) {
       entityLabel: 'ITR application',
     })
     notify(upd)
+    notifyAdmins('New ITR application ' + upd.number, 'AY ' + upd.assessmentYear + ' · ' + upd.filingType, { kind: 'itr', id: upd.number })
     ok(res, itrView(await withTicket(upd), await getSettings()))
   })
 

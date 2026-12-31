@@ -21,7 +21,7 @@ import { CASE_ENTRY_STAGES, CaseEntry, Message, ServiceRequest } from './request
 import { Payment } from '../payments/payment.models.js'
 import { cancelOpenForRequest } from '../payments/payment.service.js'
 import { post } from '../wallet/wallet.service.js'
-import { CLOSED_CASE_STATUSES, addCaseEntry, getCaseFilePayload, parseDateField } from './caseFile.service.js'
+import { CLOSED_CASE_STATUSES, addCaseEntry, getCaseFilePayload, updateCaseMeta } from './caseFile.service.js'
 import {
   CHAT_OPEN,
   advocateCard,
@@ -39,7 +39,7 @@ import {
   systemMessage,
   toClientStatus,
 } from './request.service.js'
-import { notifyUser } from '../notifications/notifications.js'
+import { notifyAdmins, notifyUser } from '../notifications/notifications.js'
 
 const numberParam = z.object({ number: z.string().regex(/^VB-\d{4,9}$/, 'Invalid request number') })
 const entryParam = numberParam.extend({ eid: z.string().regex(/^[a-f0-9]{24}$/, 'Invalid entry id') })
@@ -62,6 +62,14 @@ const adminCaseEntryBody = z.object({
   nextHearingAt: dateInputSchema,
   courtName: z.string().trim().max(120).optional(),
   caseNumber: z.string().trim().max(60).optional(),
+})
+const caseMetaBody = z.object({
+  partyName: z.string().trim().max(140).optional(),
+  courtName: z.string().trim().max(120).optional(),
+  caseNumber: z.string().trim().max(60).optional(),
+  prevHearingAt: z.union([z.null(), z.string().trim().max(40)]).optional(),
+  nextHearingAt: z.union([z.null(), z.string().trim().max(40)]).optional(),
+  caseStatus: z.string().trim().max(60).optional(),
 })
 
 /* ================================================================== client */
@@ -90,6 +98,7 @@ export function clientRequestRoutes() {
         return d
       })
       notifyChange(reqDoc)
+      notifyAdmins('New service request ' + reqDoc.number, b.district + ' · ' + b.category, { kind: 'request', id: reqDoc.number })
       created(res, await clientView(reqDoc))
     },
   )
@@ -144,6 +153,11 @@ export function clientRequestRoutes() {
   r.get('/:number/case-file', validate({ params: numberParam }), async (req, res) => {
     const doc = await requestFor(req.valid.params.number, req.auth)
     ok(res, await getCaseFilePayload(doc, 'client', req.auth.id))
+  })
+
+  r.patch('/:number/case-meta', validate({ params: numberParam, body: caseMetaBody }), async (req, res) => {
+    const doc = await requestFor(req.valid.params.number, req.auth)
+    ok(res, await updateCaseMeta({ req, doc, actorRole: 'advocate', actorId: req.auth.id, body: req.valid.body }))
   })
 
   r.get('/:number/case-file/:eid/file', validate({ params: entryParam }), async (req, res) => {
@@ -341,6 +355,11 @@ export function advocateCaseRoutes() {
       created(res, out)
     },
   )
+
+  r.patch('/:number/case-meta', validate({ params: numberParam, body: caseMetaBody }), async (req, res) => {
+    const doc = await requestFor(req.valid.params.number, req.auth)
+    ok(res, await updateCaseMeta({ req, doc, actorRole: 'advocate', actorId: req.auth.id, body: req.valid.body }))
+  })
 
   r.get('/:number/case-file/:eid/file', validate({ params: entryParam }), async (req, res) => {
     const doc = await requestFor(req.valid.params.number, req.auth)
@@ -604,41 +623,10 @@ export function adminRequestRoutes() {
     },
   )
 
-  r.patch(
-    '/:number/case-meta',
-    validate({
-      params: numberParam,
-      body: z.object({
-        courtName: z.string().trim().max(120).optional(),
-        caseNumber: z.string().trim().max(60).optional(),
-        nextHearingAt: z.union([z.null(), z.string().trim().max(40)]).optional(),
-      }),
-    }),
-    async (req, res) => {
-      const doc = await requestFor(req.valid.params.number, req.auth)
-      if (CLOSED_CASE_STATUSES.includes(doc.status)) {
-        throw conflict('This case is closed and case details cannot be edited', 'CASE_CLOSED')
-      }
-      const b = req.valid.body
-      const set = {}
-      if (b.courtName !== undefined) set['caseMeta.courtName'] = b.courtName
-      if (b.caseNumber !== undefined) set['caseMeta.caseNumber'] = b.caseNumber
-      if (b.nextHearingAt !== undefined) set['caseMeta.nextHearingAt'] = parseDateField(b.nextHearingAt, { allowNull: true })
-      if (!Object.keys(set).length) return ok(res, caseMetaView(doc))
-      const upd = await withTransaction(async (session) => {
-        const u = await ServiceRequest.findOneAndUpdate(
-          { _id: doc._id, status: { $nin: CLOSED_CASE_STATUSES } },
-          { $set: set },
-          { new: true, session },
-        )
-        if (!u) throw conflict('This case is closed and case details cannot be edited', 'CASE_CLOSED')
-        await audit(req, { action: 'request.case_meta_updated', entityType: 'ServiceRequest', entityId: doc.number, before: caseMetaView(doc), after: caseMetaView(u) }, session)
-        return u
-      })
-      notifyChange(upd)
-      ok(res, caseMetaView(upd))
-    },
-  )
+  r.patch('/:number/case-meta', validate({ params: numberParam, body: caseMetaBody }), async (req, res) => {
+    const doc = await requestFor(req.valid.params.number, req.auth)
+    ok(res, await updateCaseMeta({ req, doc, actorRole: 'admin', actorId: req.auth.id, body: req.valid.body }))
+  })
 
   r.post(
     '/:number/case-file/:eid/visibility',
@@ -673,6 +661,11 @@ export function adminRequestRoutes() {
       ok(res, await getCaseFilePayload(await ServiceRequest.findById(doc._id), 'admin', req.auth.id))
     },
   )
+
+  r.patch('/:number/case-meta', validate({ params: numberParam, body: caseMetaBody }), async (req, res) => {
+    const doc = await requestFor(req.valid.params.number, req.auth)
+    ok(res, await updateCaseMeta({ req, doc, actorRole: 'advocate', actorId: req.auth.id, body: req.valid.body }))
+  })
 
   r.get('/:number/case-file/:eid/file', validate({ params: entryParam }), async (req, res) => {
     const doc = await requestFor(req.valid.params.number, req.auth)
@@ -719,6 +712,7 @@ export function adminCaseFileRoutes() {
         filter.$or = [
           { number: re },
           { district: re },
+          { 'caseMeta.partyName': re },
           { 'caseMeta.caseNumber': re },
           { 'caseMeta.courtName': re },
           ...(matchedUsers.length ? [{ client: { $in: matchedUsers } }, { advocate: { $in: matchedUsers } }] : []),

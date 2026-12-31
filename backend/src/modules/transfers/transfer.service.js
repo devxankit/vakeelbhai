@@ -6,7 +6,7 @@ import { audit } from '../audit/audit.service.js'
 import { Category } from '../categories/category.model.js'
 import { ClientProfile } from '../clients/clientProfile.model.js'
 import { nextSeq } from '../common/counter.model.js'
-import { notifyUser } from '../notifications/notifications.js'
+import { notifyAdmins, notifyUser } from '../notifications/notifications.js'
 import { Payment } from '../payments/payment.models.js'
 import { cancelOpenForRequest } from '../payments/payment.service.js'
 import { CaseEntry, ServiceRequest } from '../requests/request.models.js'
@@ -132,6 +132,7 @@ export async function createTransfer({ req, role, body }) {
       return doc
     })
     toAdmins('transfer:update', { number: createdDoc.number })
+    notifyAdmins('New case transfer ' + createdDoc.number, (role === 'advocate' ? 'Advocate' : 'Client') + ' requested a case transfer', { kind: 'transfer', id: createdDoc.number })
     return createdDoc
   }
 
@@ -179,6 +180,7 @@ export async function createTransfer({ req, role, body }) {
     return doc
   })
   toAdmins('transfer:update', { number: createdDoc.number })
+  notifyAdmins('New case transfer ' + createdDoc.number, (role === 'advocate' ? 'Advocate' : 'Client') + ' requested an external case transfer', { kind: 'transfer', id: createdDoc.number })
   return createdDoc
 }
 

@@ -9,6 +9,7 @@ import { ok } from '../../utils/http.js'
 import { removePrivate, savePrivate, sendPrivate } from '../../providers/storage/privateFiles.js'
 import { AdvocateDocument, AdvocateProfile, DOC_KEYS, VerificationEvent } from './advocate.models.js'
 import { sendPushToAdmins } from '../../providers/push/firebase.js'
+import { notifyAdmins } from '../notifications/notifications.js'
 import { checkPractice, formatCourts, getOrCreateProfile, missingForSubmit, normalizeCourtList, ownView } from './advocate.service.js'
 
 const docKey = z.object({ key: z.enum(DOC_KEYS) })
@@ -169,9 +170,12 @@ export function advocateRoutes() {
 /** Push to the admin panel: an advocate is waiting for verification. Fire and forget. */
 function notifyAdminsOfReview(user, resubmitted) {
   const who = user.name || '+91 ' + (user.phone ?? '')
+  const title = resubmitted ? 'Documents re-uploaded' : 'New advocate to verify'
+  const body = who + (resubmitted ? ' uploaded the documents you asked for.' : ' submitted their profile for verification.')
+  notifyAdmins(title, body, { kind: 'advocate', id: String(user._id) })
   sendPushToAdmins({
-    title: resubmitted ? 'Documents re-uploaded' : 'New advocate to verify',
-    body: who + (resubmitted ? ' uploaded the documents you asked for.' : ' submitted their profile for verification.'),
+    title,
+    body,
     link: '/admin/advocates/' + String(user._id),
     data: { type: 'advocate_verification' },
   })

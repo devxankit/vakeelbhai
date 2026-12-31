@@ -33,9 +33,12 @@ const quoteView = (q) => (q ? { fee: toRupees(q.feePaise), scope: q.scope, valid
 export function caseMetaView(r) {
   const m = r?.caseMeta ?? {}
   return {
+    partyName: m.partyName || '',
     courtName: m.courtName || '',
     caseNumber: m.caseNumber || '',
+    prevHearingAt: iso(m.prevHearingAt),
     nextHearingAt: iso(m.nextHearingAt),
+    caseStatus: m.caseStatus || '',
     lastUpdateAt: iso(m.lastUpdateAt),
     updateCount: m.updateCount ?? 0,
   }

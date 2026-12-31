@@ -14,7 +14,7 @@ import { Challan, ChallanOrder, HelpDesk, NewTicket, Ticket } from './services'
 import { ItrFilingDetailPage, ItrFilingPage } from './itr'
 import { Invoices, OffersPage } from './growth'
 import { Plans } from './AdvocatePortal'
-import { CASE_STAGES, CaseFileSection, CaseHistoryPage, useCaseFileData } from './CaseFileSection'
+import { CASE_STAGES, CaseFileSection, CaseHistoryPage, EditMetaDrawer, useCaseFileData } from './CaseFileSection'
 import { CaseTransfersPage } from './CaseTransfersPage'
 
 /**
@@ -550,6 +550,7 @@ function CaseDetail({ me, meta, onChanged }) {
   const doneTo = { new: 0, accepted: 1, quoted: 2, paid: 3, done: 4, disputed: 3, refunded: 4, completed: 5 }[c.status] ?? 0
   const step = (i) => (i <= doneTo ? 'done' : i === doneTo + 1 && c.status !== 'refunded' ? 'now' : 'todo')
 
+  const [editingCaseDetails, setEditingCaseDetails] = useState(false)
   const act = async (path, body, msg) => {
     setBusy(true)
     try {
@@ -557,6 +558,7 @@ function CaseDetail({ me, meta, onChanged }) {
       setDeclining(false)
       onChanged()
       if (msg) toast(msg, 'green')
+      if (path === '/accept') setEditingCaseDetails(true)
     } catch (e) {
       toast(errText(e), 'red')
       load()
@@ -636,6 +638,7 @@ function CaseDetail({ me, meta, onChanged }) {
 
           {c.status !== 'new' && c.status !== 'declined' ? (
             <CaseFileSection
+              caseId={c.id}
               caseFile={caseFile.data}
               loading={caseFile.loading}
               error={caseFile.error}
@@ -650,6 +653,32 @@ function CaseDetail({ me, meta, onChanged }) {
                 caseFile.reload()
                 load()
                 onChanged()
+              }}
+              onUpdateMeta={
+                ACTIVE.includes(c.status)
+                  ? async (payload) => {
+                      await userApi('/advocate/cases/' + c.id + '/case-meta', { method: 'PATCH', body: payload })
+                      caseFile.reload()
+                      load()
+                      onChanged()
+                    }
+                  : undefined
+              }
+            />
+          ) : null}
+          {editingCaseDetails ? (
+            <EditMetaDrawer
+              caseId={c.id}
+              meta={c.caseMeta ?? caseFile.data?.caseMeta}
+              title="Enter case details"
+              onClose={() => setEditingCaseDetails(false)}
+              onSave={async (payload) => {
+                await userApi('/advocate/cases/' + c.id + '/case-meta', { method: 'PATCH', body: payload })
+                setEditingCaseDetails(false)
+                caseFile.reload()
+                load()
+                onChanged()
+                toast('Case details saved', 'green')
               }}
             />
           ) : null}

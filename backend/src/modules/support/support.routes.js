@@ -11,7 +11,7 @@ import { toAdmins, toUser } from '../../realtime/io.js'
 import { audit } from '../audit/audit.service.js'
 import { nextSeq } from '../common/counter.model.js'
 import { User } from '../users/user.model.js'
-import { notifyUser } from '../notifications/notifications.js'
+import { notifyAdmins, notifyUser } from '../notifications/notifications.js'
 import { sendPushToAdmins } from '../../providers/push/firebase.js'
 import { SUPPORT_TOPICS, SupportMessage, SupportTicket, TICKET_STATUS } from './support.models.js'
 
@@ -33,9 +33,12 @@ function notify(t, m) {
 /** Push to the admin panel when a client or advocate opens a ticket or writes in one. Fire and forget. */
 function pushToSupport(t, text, isNew) {
   const who = t.role === 'advocate' ? 'Advocate' : 'Client'
+  const title = isNew ? 'New help desk ticket ' + t.number : 'New message on ' + t.number
+  const body = who + ': ' + (isNew ? t.subject + ' · ' : '') + (text ? text.slice(0, 120) : 'sent a photo')
+  if (isNew) notifyAdmins(title, body, { kind: 'ticket', id: t.number })
   sendPushToAdmins({
-    title: isNew ? 'New help desk ticket ' + t.number : 'New message on ' + t.number,
-    body: who + ': ' + (isNew ? t.subject + ' · ' : '') + (text ? text.slice(0, 120) : 'sent a photo'),
+    title,
+    body,
     link: '/admin/support/' + t.number,
     data: { type: 'support_ticket', id: t.number },
   })

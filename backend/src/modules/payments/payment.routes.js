@@ -22,7 +22,7 @@ import { notifyChange, notifyMessage, requestFor } from '../requests/request.ser
 import { TX_TYPES, Wallet, WalletTransaction } from '../wallet/wallet.models.js'
 import { getWallet, post, txView, walletView } from '../wallet/wallet.service.js'
 import { Payment, PayoutAccount, PendingWebhookEvent, WebhookEvent, Withdrawal } from './payment.models.js'
-import { notifyUser } from '../notifications/notifications.js'
+import { notifyAdmins, notifyUser } from '../notifications/notifications.js'
 import { toAdmins } from '../../realtime/io.js'
 import { completeRequest, executeGatewayRefund, finalizePaid, markFailed, nextInvoiceNo, paymentView, previewMembershipBill, previewServiceBill, refundPayment, startMembershipCheckout, startServiceCheckout, verifyFromClient } from './payment.service.js'
 
@@ -192,6 +192,7 @@ export function advocatePaymentRoutes() {
       return doc
     })
     created(res, { id: w.number, amount: toRupees(w.amountPaise), to: w.to, status: w.status })
+    notifyAdmins('Withdrawal requested ' + w.number, '₹' + toRupees(w.amountPaise).toLocaleString('en-IN') + ' to ' + w.to, { kind: 'withdrawal', id: w.number })
   })
 
   r.get('/membership/checkout', validate({ query: z.object({ planId: z.string().regex(/^[a-f0-9]{24}$/, 'Choose a plan'), code: z.string().trim().max(20).optional() }) }), async (req, res) => {

@@ -20,7 +20,7 @@ import { User } from '../users/user.model.js'
 import { Payment } from '../payments/payment.models.js'
 import { cancelOpenForGst, paymentView, refundPayment } from '../payments/payment.service.js'
 import { SupportMessage, SupportTicket } from '../support/support.models.js'
-import { notifyUser } from '../notifications/notifications.js'
+import { notifyAdmins, notifyUser } from '../notifications/notifications.js'
 import { snapshotChecklistFor } from '../documents/documentRequirement.service.js'
 import { FILING_MAX_DOCS, deleteFilingDoc, hasDocOverride, missingRequiredDocs, replaceOrAddFilingDoc, startLockedFilingCheckout } from '../documents/filingHelpers.js'
 import { GST_RETURN_TYPES, GST_STATUS, GstFiling } from './gstfiling.models.js'
@@ -173,7 +173,10 @@ export function clientGstRoutes() {
         )
         return doc
       })
-      if (!needsDocs) notify(g)
+      if (!needsDocs) {
+        notify(g)
+        notifyAdmins('New GST request ' + g.number, b.returnType + (b.period ? ' · ' + b.period : ''), { kind: 'gst', id: g.number })
+      }
       created(res, gstView(await withTicket(g), settings))
     },
   )
@@ -202,6 +205,7 @@ export function clientGstRoutes() {
       )
     })
     notify(upd)
+    notifyAdmins('New GST request ' + upd.number, upd.returnType + (upd.period ? ' · ' + upd.period : ''), { kind: 'gst', id: upd.number })
     ok(res, gstView(await withTicket(upd), await getSettings()))
   })
 
@@ -242,6 +246,7 @@ export function clientGstRoutes() {
       entityLabel: 'GST request',
     })
     notify(upd)
+    notifyAdmins('New GST request ' + upd.number, upd.returnType + (upd.period ? ' · ' + upd.period : ''), { kind: 'gst', id: upd.number })
     ok(res, gstView(await withTicket(upd), await getSettings()))
   })
 

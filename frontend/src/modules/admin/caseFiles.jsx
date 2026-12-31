@@ -105,9 +105,12 @@ export function CaseFiles() {
             return {
               cells: [
                 <div key="n">
-                  <p className="font-bold">{r.id}</p>
-                  <p className="text-[12px] text-muted truncate max-w-[200px]">
-                    {[cm.caseNumber, cm.courtName || r.district].filter(Boolean).join(' · ')}
+                  <p className="font-bold">
+                    {r.id}
+                    {cm.partyName ? <span className="font-semibold text-text-2"> · {cm.partyName}</span> : null}
+                  </p>
+                  <p className="text-[12px] text-muted truncate max-w-[220px]">
+                    {[cm.caseNumber, cm.courtName || r.district, cm.caseStatus].filter(Boolean).join(' · ')}
                   </p>
                 </div>,
                 catName(r.category),

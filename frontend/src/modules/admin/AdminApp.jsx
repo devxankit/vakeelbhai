@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
-import { ArrowLeftRight, BadgeCheck, BarChart3, Briefcase, Car, ClipboardList, Contact, FileCheck2, FileText, Headset, Receipt, Tag, Inbox, IndianRupee, Landmark, CreditCard, FolderTree, History, LayoutDashboard, LogOut, Menu, Settings as SettingsIcon, UserCog, Users, X } from 'lucide-react'
-import { Button, Field, Note, PasswordField, PageLoader, Wordmark, cx } from '@/components/ui'
+import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { ArrowLeftRight, BadgeCheck, BarChart3, Bell, Briefcase, Car, ClipboardList, Contact, FileCheck2, FileText, Headset, Receipt, Tag, Inbox, IndianRupee, Landmark, CreditCard, FolderTree, History, LayoutDashboard, LogOut, Menu, Settings as SettingsIcon, UserCog, Users, X } from 'lucide-react'
+import { Button, Field, Modal, Note, PasswordField, PageLoader, Wordmark, cx } from '@/components/ui'
 import { IMG } from '@/lib/catalog'
-import { useTitle } from '@/lib/format'
+import { ago, useTitle } from '@/lib/format'
 import { adminApi, adminFileUrl, adminSession, ApiError, refreshAdmin } from '@/lib/api'
-import { closeLive } from '@/lib/live'
+import { closeLive, useLive } from '@/lib/live'
 import { registerAdminFCMToken, setupForegroundNotificationHandler, unregisterAdminFCMToken } from '@/services/pushNotificationService'
 import { AdminCtx, useAdmin } from './context'
 import { Account, AuditLogPage, Categories, Dashboard, SettingsPage, Team } from './pages'
@@ -199,10 +199,87 @@ function AdminLogin({ onIn }) {
 
 /* ---------------- shell ---------------- */
 
+function adminNoticeHref(link) {
+  if (!link?.kind) return null
+  const id = link.id ? '/' + link.id : ''
+  if (link.kind === 'request') return '/admin/requests' + id
+  if (link.kind === 'advocate') return '/admin/advocates' + id
+  if (link.kind === 'ticket') return '/admin/support' + id
+  if (link.kind === 'gst') return '/admin/gst-filings' + id
+  if (link.kind === 'itr') return '/admin/itr-filings' + id
+  if (link.kind === 'transfer') return '/admin/transfers' + id
+  if (link.kind === 'withdrawal') return '/admin/withdrawals'
+  if (link.kind === 'challan') return '/admin/challans' + id
+  return null
+}
+
 function AdminShell({ children }) {
   const { admin, isSuper, logout } = useAdmin()
   const loc = useLocation()
+  const navTo = useNavigate()
   const [open, setOpen] = useState(false)
+  const [bell, setBell] = useState(false)
+  const [notices, setNotices] = useState([])
+  const [noticeMeta, setNoticeMeta] = useState(null)
+  const [unread, setUnread] = useState(0)
+  const [loadingNotices, setLoadingNotices] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+
+  const loadNotices = useCallback(async () => {
+    setLoadingNotices(true)
+    try {
+      const r = await adminApi('/admin/notifications?limit=25&page=1')
+      setNotices(r.data)
+      setNoticeMeta(r.meta ?? null)
+      setUnread(r.meta?.unread ?? 0)
+    } catch {
+      /* ignore transient notification errors */
+    } finally {
+      setLoadingNotices(false)
+    }
+  }, [])
+
+  const loadMoreNotices = useCallback(async () => {
+    if (!noticeMeta || noticeMeta.page >= noticeMeta.pages || loadingMore) return
+    setLoadingMore(true)
+    try {
+      const r = await adminApi('/admin/notifications?limit=25&page=' + (noticeMeta.page + 1))
+      setNotices((prev) => {
+        const seen = new Set(prev.map((x) => x.id))
+        return [...prev, ...r.data.filter((x) => !seen.has(x.id))]
+      })
+      setNoticeMeta(r.meta ?? null)
+    } catch {
+      /* ignore */
+    } finally {
+      setLoadingMore(false)
+    }
+  }, [noticeMeta, loadingMore])
+
+  const markRead = useCallback(async () => {
+    if (!unread) return
+    setUnread(0)
+    setNotices((prev) => prev.map((n) => ({ ...n, read: true })))
+    try {
+      const r = await adminApi('/admin/notifications/read', { method: 'POST', body: {} })
+      setUnread(r.data?.unread ?? 0)
+    } catch {
+      /* ignore */
+    }
+  }, [unread])
+
+  useEffect(() => {
+    loadNotices()
+  }, [loadNotices])
+
+  useLive('admin', {
+    'admin:notification': (n) => {
+      setUnread((c) => c + 1)
+      setNotices((prev) => (prev.some((x) => x.id === n.id) ? prev : [n, ...prev]))
+    },
+    reconnect: loadNotices,
+  })
+
   const nav = NAV.filter((n) => !n.superOnly || isSuper)
   const path = loc.pathname.replace(/\/+$/, '') || '/admin'
   const title = nav.find((n) => (n.end ? path === n.to : path.startsWith(n.to)))?.label ?? 'Admin'
@@ -255,10 +332,61 @@ function AdminShell({ children }) {
               {open ? <X className="size-5" /> : <Menu className="size-5" />}
             </button>
             <h1 className="text-[18px] font-bold">{title}</h1>
+            <button
+              type="button"
+              onClick={() => {
+                setBell(true)
+                loadNotices()
+                markRead()
+              }}
+              aria-label="Notifications"
+              className="relative ml-auto grid size-10 place-items-center rounded-xl border border-line hover:bg-page">
+              <Bell className="size-5" />
+              {unread > 0 ? <span className="absolute top-2 right-2.5 size-2.5 rounded-full bg-gold ring-2 ring-white" /> : null}
+            </button>
           </div>
         </header>
         <main className="flex-1 w-full max-w-[1120px] mx-auto p-4 sm:p-6">{children}</main>
       </div>
+      <Modal open={bell} onClose={() => setBell(false)} title="Notifications">
+        {loadingNotices && notices.length === 0 ? (
+          <p className="text-muted text-[14px] py-6 text-center">Loading…</p>
+        ) : notices.length === 0 ? (
+          <p className="text-muted text-[14px] py-6 text-center">No notifications yet.</p>
+        ) : (
+          <>
+            {notices.map((n) => {
+              const href = adminNoticeHref(n.link)
+              return (
+                <button
+                  key={n.id}
+                  type="button"
+                  onClick={() => {
+                    if (href) {
+                      setBell(false)
+                      navTo(href)
+                    }
+                  }}
+                  className={cx('w-full text-left flex gap-3 rounded-xl p-2 -mx-2 transition-colors', href ? 'hover:bg-page cursor-pointer' : 'cursor-default')}>
+                  <span className="grid size-9 place-items-center rounded-lg bg-ink shrink-0">
+                    <Bell className="size-4 text-gold" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[14px] font-bold">{n.title}</p>
+                    <p className="text-[13px] text-text-2">{n.body}</p>
+                    <p className="text-[11px] text-muted mt-0.5">{ago(new Date(n.at).getTime())}</p>
+                  </div>
+                </button>
+              )
+            })}
+            {noticeMeta && noticeMeta.page < noticeMeta.pages ? (
+              <Button variant="line" size="sm" loading={loadingMore} onClick={loadMoreNotices} className="self-center mt-2">
+                Load more
+              </Button>
+            ) : null}
+          </>
+        )}
+      </Modal>
     </div>
   )
 }
