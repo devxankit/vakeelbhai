@@ -110,7 +110,7 @@ export default function AdvocatePortal() {
     )
   if (me === undefined || !meta) return <PageLoader />
   // Verified with an active membership, or holding committed in-progress cases that must be completed.
-  if (me.verification.status === 'approved' && (me.membership || me.hasCommittedCases)) {
+  if (me.verification.status === 'approved' && (me.membership?.active || me.hasCommittedCases)) {
     return <AdvocateArea me={me} meta={meta} onLogout={logout} onDeleteAccount={deleteAccount} onRefresh={load} />
   }
 
@@ -928,11 +928,13 @@ export function Plans({ me, meta, onBack, renew = false, onPaid }) {
       return
     }
     let live = true
+    setPreview(null)
     setPreviewBusy(true)
     userApi('/advocate/membership/checkout?planId=' + planId + (code ? '&code=' + encodeURIComponent(code) : ''))
       .then((j) => live && setPreview(j.data))
       .catch((e) => {
         if (!live) return
+        setPreview(null)
         if (code) {
           setCodeError(errText(e))
           setCode('')

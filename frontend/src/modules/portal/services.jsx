@@ -21,12 +21,18 @@ function usePagedApi(path, pageSize = 25) {
   const [s, setS] = useState({ data: null, meta: null, error: '', loading: true })
   const [loadingMore, setLoadingMore] = useState(false)
   const [n, setN] = useState(0)
+  const pagesRef = useRef(1)
+  useEffect(() => {
+    pagesRef.current = 1
+  }, [path])
   useEffect(() => {
     if (!path) return
     let live = true
     setS((x) => ({ ...x, loading: true, error: '' }))
     const sep = path.includes('?') ? '&' : '?'
-    userApi(path + sep + 'limit=' + pageSize + '&page=1')
+    const fetchLimit = Math.min(100, pagesRef.current * pageSize)
+    pagesRef.current = Math.max(1, Math.ceil(fetchLimit / pageSize))
+    userApi(path + sep + 'limit=' + fetchLimit + '&page=1')
       .then((j) => live && setS({ data: j.data, meta: j.meta ?? null, error: '', loading: false }))
       .catch((e) => live && setS({ data: null, meta: null, error: errText(e), loading: false }))
     return () => {
@@ -37,8 +43,10 @@ function usePagedApi(path, pageSize = 25) {
     if (!path || !s.meta || s.meta.page >= s.meta.pages || loadingMore) return
     setLoadingMore(true)
     const sep = path.includes('?') ? '&' : '?'
-    userApi(path + sep + 'limit=' + pageSize + '&page=' + (s.meta.page + 1))
+    const nextPage = pagesRef.current + 1
+    userApi(path + sep + 'limit=' + pageSize + '&page=' + nextPage)
       .then((j) => {
+        pagesRef.current = Math.max(pagesRef.current, nextPage)
         setS((x) => {
           const cur = x.data ?? []
           const seen = new Set(cur.map((r) => r.id))

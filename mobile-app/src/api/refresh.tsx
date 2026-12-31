@@ -34,17 +34,17 @@ export function useRefreshTarget(fn: Fn) {
 }
 
 /** Pass as refreshControl={<PullRefresh />} to a vertical ScrollView or FlatList. */
-export function PullRefresh(props: Partial<RefreshControlProps>) {
+export function PullRefresh({ onRefresh: customRefresh, ...props }: Partial<RefreshControlProps> & { onRefresh?: () => void | Promise<void> }) {
   const key = useContext(NavigationRouteContext)?.key;
   const [refreshing, setRefreshing] = useState(false);
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    const fns = [...(key ? byScreen.get(key) ?? [] : []), ...(always ? [always] : [])];
+    const fns = [...(customRefresh ? [customRefresh] : key ? byScreen.get(key) ?? [] : []), ...(always ? [always] : [])];
     try {
       await Promise.allSettled(fns.map(f => Promise.resolve().then(f)));
     } finally {
       setRefreshing(false);
     }
-  }, [key]);
+  }, [key, customRefresh]);
   return <RefreshControl {...props} refreshing={refreshing} onRefresh={onRefresh} colors={[colors.ink]} tintColor={colors.ink} progressBackgroundColor={colors.white} />;
 }

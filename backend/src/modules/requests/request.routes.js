@@ -345,6 +345,7 @@ export function advocateCaseRoutes() {
   r.get('/:number/case-file/:eid/file', validate({ params: entryParam }), async (req, res) => {
     const doc = await requestFor(req.valid.params.number, req.auth)
     if (doc.status === 'assigned') await requireCaseFeature(req)
+    if (String(doc.advocate) !== req.auth.id) throw notFound('File')
     const entry = await CaseEntry.findOne({ _id: req.valid.params.eid, request: doc._id, hiddenAt: null }).lean()
     if (!entry?.file) throw notFound('File')
     await sendPrivate(res, entry.file)

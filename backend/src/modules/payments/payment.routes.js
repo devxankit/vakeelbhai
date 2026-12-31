@@ -274,7 +274,13 @@ export function webhookRoutes() {
     }
     const raw = req.body instanceof Buffer ? req.body.toString('utf8') : ''
     if (provider.name !== 'razorpay' || !provider.verifyWebhook(raw, req.get('x-razorpay-signature'))) return res.status(400).json({ success: false, error: { code: 'BAD_SIGNATURE', message: 'Invalid webhook signature' } })
-    const ev = provider.parseWebhook(JSON.parse(raw), req.headers)
+    let payload
+    try {
+      payload = JSON.parse(raw)
+    } catch {
+      return res.status(400).json({ success: false, error: { code: 'BAD_JSON', message: 'Invalid JSON payload' } })
+    }
+    const ev = provider.parseWebhook(payload, req.headers)
     if (await WebhookEvent.exists({ _id: ev.eventId })) return res.json({ success: true, data: { duplicate: true } })
     let confirmed = true
     let pending = false

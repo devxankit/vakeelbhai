@@ -38,7 +38,9 @@ export const LAUNCH_DISTRICTS = [
   'Chennai',
 ]
 
-export const INDIA_STATE_CITIES = {
+const sortAlpha = (list) => [...list].sort((a, b) => a.localeCompare(b))
+
+const RAW_INDIA_STATE_CITIES = {
   'Madhya Pradesh': [
     'Indore', 'Bhopal', 'Ujjain', 'Gwalior', 'Jabalpur', 'Dewas', 'Sagar', 'Ratlam',
     'Rewa', 'Satna', 'Agar Malwa', 'Alirajpur', 'Anuppur', 'Ashoknagar', 'Balaghat',
@@ -253,5 +255,11 @@ export const INDIA_STATE_CITIES = {
   ],
 }
 
-export const ALL_INDIA_STATES = [...new Set([...LAUNCH_STATES, ...Object.keys(INDIA_STATE_CITIES)])]
-export const ALL_INDIA_DISTRICTS = [...new Set([...LAUNCH_DISTRICTS, ...Object.values(INDIA_STATE_CITIES).flat()])]
+export const INDIA_STATE_CITIES = Object.fromEntries(
+  Object.entries(RAW_INDIA_STATE_CITIES)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([state, cities]) => [state, sortAlpha(new Set(cities))]),
+)
+
+export const ALL_INDIA_STATES = sortAlpha(new Set([...LAUNCH_STATES, ...Object.keys(INDIA_STATE_CITIES)]))
+export const ALL_INDIA_DISTRICTS = sortAlpha(new Set([...LAUNCH_DISTRICTS, ...Object.values(INDIA_STATE_CITIES).flat()]))

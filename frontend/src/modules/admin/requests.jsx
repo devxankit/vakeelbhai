@@ -226,7 +226,7 @@ export function RequestDetail({ backTo = '/admin/requests', backLabel = 'Request
               <p className="text-[12px] text-muted">Sent {when(r.quote.at)} · valid till {dateShort(new Date(r.quote.validTill).getTime())}</p>
             </Card>
           ) : null}
-          {r.status === 'disputed' ? <DisputeBox r={r} onDone={reload} /> : null}
+          {r.status === 'disputed' ? <DisputeBox r={r} onDone={reloadAll} /> : null}
           {r.payment ? (
             <Card className="p-5 flex flex-col gap-1.5">
               <div className="flex items-center justify-between">

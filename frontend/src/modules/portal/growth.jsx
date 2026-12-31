@@ -32,6 +32,7 @@ function usePagedApi(path, pageSize = 25) {
     setLoading(true)
     const sep = path.includes('?') ? '&' : '?'
     const fetchLimit = Math.min(100, pagesRef.current * pageSize)
+    pagesRef.current = Math.max(1, Math.ceil(fetchLimit / pageSize))
     userApi(path + sep + 'limit=' + fetchLimit + '&page=1')
       .then((j) => live && (setData(j.data), setMeta(j.meta ?? null), setError(''), setLoading(false)))
       .catch((e) => live && (setError(errText(e)), setLoading(false)))
@@ -43,7 +44,7 @@ function usePagedApi(path, pageSize = 25) {
     if (!path || !meta || meta.page >= meta.pages || loadingMore) return
     setLoadingMore(true)
     const sep = path.includes('?') ? '&' : '?'
-    const nextPage = meta.page + 1
+    const nextPage = pagesRef.current + 1
     userApi(path + sep + 'limit=' + pageSize + '&page=' + nextPage)
       .then((j) => {
         pagesRef.current = Math.max(pagesRef.current, nextPage)
@@ -435,10 +436,10 @@ export function GstFilingPage({ meta, acct }) {
         />
         {isReg ? (
           <>
-            <Field label="Business name" value={f.businessName} onChange={(e) => setF({ ...f, businessName: e.target.value })} maxLength={120} />
+            <Field label="Business name" value={f.businessName} disabled={!!draftIdRef.current} onChange={(e) => setF({ ...f, businessName: e.target.value })} maxLength={120} />
             <div className="grid sm:grid-cols-2 gap-3">
-              <Field label="Contact mobile number" value={f.contactPhone} onChange={(e) => setF({ ...f, contactPhone: e.target.value.replace(/\D/g, '') })} maxLength={10} placeholder="10-digit mobile" />
-              <Field label="Contact email ID" type="email" value={f.contactEmail} onChange={(e) => setF({ ...f, contactEmail: e.target.value })} maxLength={120} placeholder="Optional email" />
+              <Field label="Contact mobile number" value={f.contactPhone} disabled={!!draftIdRef.current} onChange={(e) => setF({ ...f, contactPhone: e.target.value.replace(/\D/g, '') })} maxLength={10} placeholder="10-digit mobile" />
+              <Field label="Contact email ID" type="email" value={f.contactEmail} disabled={!!draftIdRef.current} onChange={(e) => setF({ ...f, contactEmail: e.target.value })} maxLength={120} placeholder="Optional email" />
             </div>
           </>
         ) : (
@@ -447,7 +448,7 @@ export function GstFilingPage({ meta, acct }) {
             <Field label="Return period" value={f.period} onChange={(e) => setF({ ...f, period: e.target.value })} maxLength={40} placeholder="e.g. October 2026" />
           </>
         )}
-        <Field label="Anything we should know? (optional)" as="textarea" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} maxLength={1000} />
+        <Field label="Anything we should know? (optional)" as="textarea" value={f.note} disabled={!!draftIdRef.current} onChange={(e) => setF({ ...f, note: e.target.value })} maxLength={1000} />
         {(() => {
           const base = meta.gstPricing?.fees?.[f.returnType]
           const pf = meta.gstPricing?.platformFee ?? 0
@@ -507,6 +508,34 @@ export function GstFilingDetailPage({ meta }) {
   const [submitting, setSubmitting] = useState(false)
   const [paying, setPaying] = useState(false)
   const [previewDoc, setPreviewDoc] = useState(null)
+  const [typed, setTyped] = useState('')
+  const [code, setCode] = useState('')
+  const [codeError, setCodeError] = useState('')
+  const [preview, setPreview] = useState(null)
+  const [previewBusy, setPreviewBusy] = useState(false)
+  const canPreviewFee = !!(g && g.fee && g.fee.total > 0 && !g.paid && g.status !== 'closed' && g.status !== 'draft' && ((g.missingRequiredDocs?.length ?? 0) === 0 || !!g.docOverride))
+  const feeTotalKey = g?.fee?.total ?? null
+  useEffect(() => {
+    if (!canPreviewFee) {
+      setPreview(null)
+      return
+    }
+    let live = true
+    setPreviewBusy(true)
+    userApi('/client/gst-filings/' + id + '/checkout' + (code ? '?code=' + encodeURIComponent(code) : ''))
+      .then((j) => live && setPreview(j.data))
+      .catch((e) => {
+        if (!live) return
+        if (code) {
+          setCodeError(errText(e))
+          setCode('')
+        }
+      })
+      .finally(() => live && setPreviewBusy(false))
+    return () => {
+      live = false
+    }
+  }, [id, canPreviewFee, feeTotalKey, code])
   useLive('user', { 'gst:update': (p) => p.number === id && reload(), reconnect: reload })
   if (error) return <Failed error={error} onRetry={reload} />
   if (!g) return <PageLoader />
@@ -565,34 +594,6 @@ export function GstFilingDetailPage({ meta }) {
       setPaying(false)
     }
   }
-  const [typed, setTyped] = useState('')
-  const [code, setCode] = useState('')
-  const [codeError, setCodeError] = useState('')
-  const [preview, setPreview] = useState(null)
-  const [previewBusy, setPreviewBusy] = useState(false)
-  const canPreviewFee = !!(g && g.fee && g.fee.total > 0 && !g.paid && g.status !== 'closed' && g.status !== 'draft' && ((g.missingRequiredDocs?.length ?? 0) === 0 || !!g.docOverride))
-  const feeTotalKey = g?.fee?.total ?? null
-  useEffect(() => {
-    if (!canPreviewFee) {
-      setPreview(null)
-      return
-    }
-    let live = true
-    setPreviewBusy(true)
-    userApi('/client/gst-filings/' + id + '/checkout' + (code ? '?code=' + encodeURIComponent(code) : ''))
-      .then((j) => live && setPreview(j.data))
-      .catch((e) => {
-        if (!live) return
-        if (code) {
-          setCodeError(errText(e))
-          setCode('')
-        }
-      })
-      .finally(() => live && setPreviewBusy(false))
-    return () => {
-      live = false
-    }
-  }, [id, canPreviewFee, feeTotalKey, code])
   const isDraft = g.status === 'draft'
   const closed = g.status === 'closed'
   const reviewed = !!(g.fee || g.paid || g.filedRef || ['in_review', 'documents_needed', 'filed'].includes(g.status))

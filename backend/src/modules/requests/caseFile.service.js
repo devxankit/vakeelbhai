@@ -111,6 +111,16 @@ export async function buildMilestones(r, viewerRole, viewerUserId) {
 }
 
 export async function getCaseFilePayload(r, viewerRole, viewerUserId) {
+  const isDeclinedViewer = viewerRole === 'advocate' && (!r.advocate || String(r.advocate) !== String(viewerUserId))
+  if (isDeclinedViewer) {
+    return {
+      id: r.number,
+      status: r.status,
+      caseMeta: null,
+      entries: [],
+      milestones: await buildMilestones(r, viewerRole, viewerUserId),
+    }
+  }
   const filter = { request: r._id, ...(viewerRole === 'admin' ? {} : { hiddenAt: null }) }
   const [entries, milestones] = await Promise.all([
     CaseEntry.find(filter).sort({ eventDate: -1, createdAt: -1 }).lean(),

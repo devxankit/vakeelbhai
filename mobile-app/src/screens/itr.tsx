@@ -638,6 +638,7 @@ export function ItrFiling({ navigation }: P) {
   const [extraUris, setExtraUris] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const draftIdRef = useRef('');
+  const createdStatusRef = useRef('');
   const uploadedRef = useRef<Set<string>>(new Set());
   const sourcesTouchedRef = useRef(false);
 
@@ -719,8 +720,10 @@ export function ItrFiling({ navigation }: P) {
       if (!draftIdRef.current) {
         created = (await api(apiBase + '/itr-filings', { method: 'POST', body })).data;
         draftIdRef.current = created!.id;
-      } else {
+        createdStatusRef.current = created?.status ?? 'draft';
+      } else if (createdStatusRef.current === 'draft') {
         created = (await api(apiBase + '/itr-filings/' + draftIdRef.current, { method: 'PATCH', body })).data;
+        createdStatusRef.current = created?.status ?? 'draft';
       }
       const appId = draftIdRef.current;
 
@@ -767,6 +770,7 @@ export function ItrFiling({ navigation }: P) {
         }
       }
       draftIdRef.current = '';
+      createdStatusRef.current = '';
       uploadedRef.current.clear();
       setPan('');
       setNote('');

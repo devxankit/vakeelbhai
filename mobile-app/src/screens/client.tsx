@@ -402,9 +402,10 @@ export function ClientHome({ navigation }: P) {
             ))}
           </ScrollView>
           <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 5 }}>
-            {banners.map((b, i) => (
-              <View key={b.key} style={{ height: 5, width: i === slide ? 16 : 5, borderRadius: 3, backgroundColor: i === slide ? colors.ink : colors.lineStrong }} />
-            ))}
+            {banners.map((b, i) => {
+              const isCurrent = i === slide % count;
+              return <View key={b.key} style={{ height: 5, width: isCurrent ? 16 : 5, borderRadius: 3, backgroundColor: isCurrent ? colors.ink : colors.lineStrong }} />;
+            })}
           </View>
         </View> : null}
 
@@ -1731,7 +1732,7 @@ export function ClientWallet() {
   useLang();
   const [page, setPage] = useState(1);
   const [txItems, setTxItems] = useState<Tx[]>([]);
-  const w = useApi<{ balance: number; tx: Tx[] }>('/client/wallet?limit=25&page=' + page);
+  const w = useApi<{ balance: number; tx: Tx[] }>('/client/wallet?limit=25&page=' + page, { keepPrevious: true });
   useEffect(() => {
     if (!w.data?.tx) return;
     setTxItems(prev => (page === 1 ? w.data!.tx : [...prev, ...w.data!.tx.filter(x => !prev.some(p => p.id === x.id))]));

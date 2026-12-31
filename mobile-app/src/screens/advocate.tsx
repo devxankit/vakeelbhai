@@ -1529,7 +1529,7 @@ export function AdvCases({ navigation }: P) {
       ) : !list.data && items.length === 0 ? (
         <Loading />
       ) : (
-        <Body gap={10}>
+        <Body gap={10} onRefresh={reloadAll}>
           {items.length === 0 ? (
             <EmptyState icon={Briefcase} title="Nothing here yet" sub="Requests assigned by our team appear under New." />
           ) : (
@@ -1887,7 +1887,7 @@ export function AdvWallet({ navigation }: P) {
   const [page, setPage] = useState(1);
   const [txItems, setTxItems] = useState<WalletView['tx']>([]);
   const qType = f === 'earn' || f === 'hold' || f === 'adjustment' ? f : 'all';
-  const w = useApi<WalletView>('/advocate/wallet?limit=25&page=' + page + '&type=' + qType);
+  const w = useApi<WalletView>('/advocate/wallet?limit=25&page=' + page + '&type=' + qType, { keepPrevious: true });
   useEffect(() => {
     if (!w.data?.tx) return;
     setTxItems(prev => (page === 1 ? w.data!.tx : [...prev, ...w.data!.tx.filter(x => !prev.some(p => p.id === x.id))]));
@@ -1916,7 +1916,7 @@ export function AdvWallet({ navigation }: P) {
       ) : !w.data ? (
         <Loading />
       ) : (
-        <Body>
+        <Body onRefresh={reloadAll}>
           <View style={{ backgroundColor: colors.ink, borderRadius: 18, padding: 18, gap: 14 }}>
             <View>
               <T size={12} w="medium" color={colors.onInkMuted}>
@@ -2137,9 +2137,9 @@ export function Bank({ navigation }: P) {
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Bank and UPI" onBack={() => navigation.goBack()} />
-      {cur.error && cur.data === undefined ? (
+      {cur.error && !cur.data ? (
         <LoadError error={cur.error} onRetry={cur.reload} />
-      ) : cur.loading && cur.data === undefined ? (
+      ) : cur.loading && !cur.data ? (
         <Loading />
       ) : (
         <>

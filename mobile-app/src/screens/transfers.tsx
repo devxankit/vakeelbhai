@@ -123,7 +123,13 @@ export function CaseTransfers({ navigation, route }: P) {
     transferReason.trim().length >= 5 &&
     (kind === 'existing'
       ? /^VB-\d{4,9}$/.test(sourceNumber)
-      : (!isAdv || (clientName.trim().length >= 2 && /^[6-9]\d{9}$/.test(clientPhone))) && summary.trim().length >= 15 && !!category && !!district);
+      : (!isAdv ||
+          (clientName.trim().length >= 2 &&
+            /^[6-9]\d{9}$/.test(clientPhone) &&
+            (!clientEmail.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clientEmail.trim())))) &&
+        summary.trim().length >= 15 &&
+        !!category &&
+        !!district);
 
   const submit = async () => {
     if (busy || !valid) return;

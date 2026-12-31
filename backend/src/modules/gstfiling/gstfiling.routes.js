@@ -466,10 +466,21 @@ export function adminGstRoutes() {
   r.post('/:number/refund', requireAdmin('super_admin'), validate({ params: numberParam, body: z.object({ reason: z.string().trim().min(5).max(300) }) }), async (req, res) => {
     const g = await GstFiling.findOne({ number: req.valid.params.number })
     if (!g?.payment) throw conflict('Nothing was paid on this request', 'NOT_PAID')
+    if (g.status === 'closed') throw conflict('This request is already closed', 'BAD_STATE')
     const p = await Payment.findById(g.payment)
     if (!p) throw notFound('Payment')
-    await refundPayment(p, { adminId: req.auth.id, reason: req.valid.body.reason })
-    const upd = await GstFiling.findByIdAndUpdate(g._id, { $set: { status: 'closed' }, $push: { events: { status: 'closed', at: new Date(), note: 'Fee refunded: ' + req.valid.body.reason } } }, { new: true })
+    await refundPayment(p, {
+      adminId: req.auth.id,
+      reason: req.valid.body.reason,
+      onBeforeGateway: async (session) => {
+        await GstFiling.updateOne(
+          { _id: g._id, status: { $ne: 'closed' } },
+          { $set: { status: 'closed' }, $push: { events: { status: 'closed', at: new Date(), note: 'Fee refunded: ' + req.valid.body.reason } } },
+          { session },
+        )
+      },
+    })
+    const upd = await GstFiling.findById(g._id)
     await audit(req, { action: 'gst.refunded', entityType: 'GstFiling', entityId: g.number, after: { reason: req.valid.body.reason } })
     notify(upd)
     notifyUser(g.user, 'GST fee refunded', 'The fee for ' + g.number + ' is being refunded: ' + req.valid.body.reason, { kind: 'gst', id: g.number })

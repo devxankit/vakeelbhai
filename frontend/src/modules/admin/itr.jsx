@@ -172,10 +172,14 @@ export function ItrFilingDetail() {
   if (loading && !g) return <PageLoader />
 
   const save = async () => {
+    const feeChanged = !g.paid && f.fee !== '' && Number(f.fee) !== g.fee?.fee
+    const pfChanged = !g.paid && f.platformFee !== '' && Number(f.platformFee) !== (g.fee?.platformFee ?? 0)
+    if (!g.fee && f.fee === '' && pfChanged) {
+      toast('Set a service charge (can be 0) before setting a platform charge', 'red')
+      return
+    }
     setBusy(true)
     try {
-      const feeChanged = !g.paid && f.fee !== '' && Number(f.fee) !== g.fee?.fee
-      const pfChanged = !g.paid && f.platformFee !== '' && Number(f.platformFee) !== (g.fee?.platformFee ?? 0)
       const body = {
         status: f.status,
         ...(f.note.trim() ? { note: f.note.trim() } : {}),

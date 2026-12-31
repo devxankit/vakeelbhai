@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowLeftRight, Upload, XCircle } from 'lucide-react'
 import { Button, Card, Chip, Field, Modal, Note, PageLoader, Pill, Select, useToast } from '@/components/ui'
 import SecureImage from '@/components/SecureImage'
-import { allDistricts, categoryOf, REQ_LANGS, STATES } from '@/lib/catalog'
+import { allDistricts, categoryOf, REQ_LANGS, STATES, withValue } from '@/lib/catalog'
 import { errText, uploadForm, userApi, userFileUrl } from '@/lib/api'
 import { useLive } from '@/lib/live'
 import { dateShort, phonePretty, time } from '@/lib/format'
@@ -327,7 +327,7 @@ export function CaseTransfersPage({ role, meta, me }) {
 
             <div className="grid sm:grid-cols-3 gap-3">
               <Select label="Legal category" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} options={categories.map((c) => ({ value: c.key, label: c.name }))} />
-              <Select label="Court district" value={f.district} onChange={(e) => setF({ ...f, district: e.target.value })} options={districts} />
+              <Select label="Court district" value={f.district} onChange={(e) => setF({ ...f, district: e.target.value })} options={withValue(districts, f.district)} />
               <Select label="Preferred language" value={f.language} onChange={(e) => setF({ ...f, language: e.target.value })} options={REQ_LANGS} />
             </div>
 

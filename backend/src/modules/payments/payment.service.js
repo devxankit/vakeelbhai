@@ -129,11 +129,12 @@ export async function startServiceCheckout(r, client, { useWallet, code }) {
   const provider = paymentsEnabled() ? gateway() : null
   let bill
   let payment = await withTransaction(async (session) => {
+    // Acquire a document write lock on the request so concurrent checkouts serialize cleanly.
+    const fresh = await ServiceRequest.findOneAndUpdate({ _id: r._id, status: 'quoted' }, { $set: { updatedAt: new Date() } }, { new: true, session })
+    if (!fresh) throw conflict('There is no quote to pay', 'NOTHING_TO_PAY')
     // Close an earlier checkout first (returning its wallet amount), THEN price this one,
     // so the wallet balance used here is the real one.
     await cancelOpen(session, { request: r._id }, 'A new checkout was started')
-    const fresh = await ServiceRequest.findById(r._id).session(session)
-    if (!fresh) throw notFound('Service request')
     const priced = await previewServiceBill(fresh, client.id, { useWallet, code }, session)
     bill = priced.bill
     const { rates, payout, offer } = priced
@@ -200,6 +201,9 @@ export async function startMembershipCheckout(advocate, planId, code) {
   const features = normalizeFeatures(plan.features)
   let totalBill = null
   let payment = await withTransaction(async (session) => {
+    // Acquire a document write lock on the advocate profile so concurrent checkouts serialize cleanly.
+    const lockedProfile = await AdvocateProfile.findOneAndUpdate({ user: advocate.id, 'verification.status': 'approved' }, { $set: { updatedAt: new Date() } }, { new: true, session })
+    if (!lockedProfile) throw conflict('Your documents must be approved first', 'NOT_VERIFIED')
     // Cancel any open checkout FIRST so any previously reserved coupon is released cleanly.
     await cancelOpen(session, { user: advocate.id, purpose: 'membership' }, 'A new checkout was started')
     const offer = await pickOffer({ code, userId: advocate.id, role: 'advocate', scope: 'membership', category: String(plan._id), feePaise: plan.pricePaise }, session)

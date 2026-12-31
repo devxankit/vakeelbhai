@@ -279,7 +279,14 @@ export function Challan({ navigation }: P) {
         </View>
       </View>
 
-      <Body gap={10}>
+      <Body
+        gap={10}
+        onRefresh={() => {
+          vehicles.reload();
+          if (tab === 'pending') challans.reload();
+          else if (orderPage === 1) orders.reload();
+          else setOrderPage(1);
+        }}>
         {tab === 'pending' ? (
           challans.error ? (
             <LoadError error={challans.error} onRetry={challans.reload} />

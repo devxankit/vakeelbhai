@@ -136,6 +136,7 @@ export function ItrFilingPage({ meta, acct, apiBase = '/client', base = '/app/it
     let alive = true
     setLoadingList(true)
     const count = Math.min(100, pagesLoaded.current * 20)
+    pagesLoaded.current = Math.max(1, Math.ceil(count / 20))
     userApi(apiBase + '/itr-filings?limit=' + count + '&page=1')
       .then((r) => {
         if (!alive) return
@@ -153,7 +154,7 @@ export function ItrFilingPage({ meta, acct, apiBase = '/client', base = '/app/it
   const loadMore = async () => {
     if (!listMeta || listMeta.page >= listMeta.pages || loadingMore) return
     setLoadingMore(true)
-    const nextPage = listMeta.page + 1
+    const nextPage = pagesLoaded.current + 1
     try {
       const r = await userApi(apiBase + '/itr-filings?limit=20&page=' + nextPage)
       pagesLoaded.current = Math.max(pagesLoaded.current, nextPage)

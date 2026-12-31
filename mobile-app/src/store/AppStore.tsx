@@ -3,7 +3,7 @@ import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, clearTokens, loadTokens, onSignedOut, refresh, verifyOtp } from '../api/client';
 import { loadApiUrl } from '../api/config';
-import { closeLive, useLive } from '../api/live';
+import { closeLive, resetLive, useLive } from '../api/live';
 import { setAlwaysRefresh } from '../api/refresh';
 import { showNotice } from '../components/NoticeBanner';
 import { clearLocalMobileFcmToken, getSavedMobileFcmToken, registerMobileFcmToken, subscribeMobilePush, unregisterMobileFcmToken } from '../services/pushNotificationService';
@@ -196,13 +196,13 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const pendingNoticeRef = useRef<{ data: Record<string, string | undefined>; role?: string | null } | null>(null);
+  const pendingNoticeRef = useRef<{ data: Record<string, string | undefined>; role?: string | null; me?: Me | null } | null>(null);
 
   const flushPendingNotice = useCallback(() => {
     const p = pendingNoticeRef.current;
     if (!p) return;
     pendingNoticeRef.current = null;
-    setTimeout(() => navigateToNoticeLink(p.data, p.role), 50);
+    setTimeout(() => navigateToNoticeLink(p.data, p.role, p.me), 50);
   }, []);
 
   const signOutLocal = useCallback(() => {
@@ -327,12 +327,12 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       },
       onNotificationOpen: data => {
         reloadMe()
-          .catch(() => {})
-          .finally(() => {
+          .catch(() => null)
+          .then(m => {
             if (navigationRef.isReady() && navigationRef.getCurrentRoute()?.name === 'Splash') {
-              pendingNoticeRef.current = { data, role: userRole };
+              pendingNoticeRef.current = { data, role: userRole, me: m };
             } else {
-              setTimeout(() => navigateToNoticeLink(data, userRole), 150);
+              setTimeout(() => navigateToNoticeLink(data, userRole, m), 150);
             }
           });
       },
@@ -369,6 +369,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         const role = prefs.role ?? 'client';
         const d = await verifyOtp(phone, role, otp);
         const m = await fetchMe(role);
+        resetLive();
         setUser(m.user);
         setMe(m);
         loadUnread();

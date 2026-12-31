@@ -236,6 +236,7 @@ export function Body({
   style,
   bg = colors.bg,
   refresh = true,
+  onRefresh,
 }: {
   children: React.ReactNode;
   padded?: boolean;
@@ -244,10 +245,11 @@ export function Body({
   bg?: string;
   /** Pull down to reload everything on the screen (on by default). */
   refresh?: boolean;
+  onRefresh?: () => void | Promise<void>;
 }) {
   return (
     <ScrollView
-      refreshControl={refresh ? <PullRefresh /> : undefined}
+      refreshControl={refresh ? <PullRefresh onRefresh={onRefresh} /> : undefined}
       style={{ flex: 1, backgroundColor: bg }}
       contentContainerStyle={[{ paddingHorizontal: padded ? 14 : 0, paddingTop: padded ? 12 : 0, gap, paddingBottom: 24 }, style]}
       keyboardShouldPersistTaps="handled">

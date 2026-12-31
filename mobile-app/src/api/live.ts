@@ -19,7 +19,7 @@ function get() {
     transports: ['websocket'],
     auth: cb => {
       token()
-        .then(t => cb({ token: t }))
+        .then(t => cb({ token: t || '' }))
         .catch(() => cb({ token: '' }));
     },
   });

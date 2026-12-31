@@ -5,10 +5,10 @@ import { tr } from '../i18n';
 
 const OPTS = { mediaType: 'photo' as const, quality: 0.7 as const, maxWidth: 1600, maxHeight: 1600, saveToPhotos: false };
 
-function pick(res: ImagePickerResponse): string | null {
+function pick(res: ImagePickerResponse, errorTitle: string): string | null {
   if (res.didCancel) return null;
   if (res.errorCode) {
-    toast.error(tr('Could not open the camera'), res.errorMessage ?? res.errorCode);
+    toast.error(errorTitle, res.errorMessage ?? res.errorCode);
     return null;
   }
   return res.assets?.[0]?.uri ?? null;
@@ -16,11 +16,11 @@ function pick(res: ImagePickerResponse): string | null {
 
 /** Opens the camera; returns a local file uri, or null if cancelled. */
 export async function takePhoto(front = false) {
-  return pick(await launchCamera({ ...OPTS, cameraType: front ? 'front' : 'back' }));
+  return pick(await launchCamera({ ...OPTS, cameraType: front ? 'front' : 'back' }), tr('Could not open the camera'));
 }
 
 export async function choosePhoto() {
-  return pick(await launchImageLibrary({ ...OPTS, selectionLimit: 1 }));
+  return pick(await launchImageLibrary({ ...OPTS, selectionLimit: 1 }), tr('Could not open photos'));
 }
 
 /** WhatsApp support with a prefilled topic. The number is set by the admin (meta.supportWhatsApp). */

@@ -368,7 +368,6 @@ export function CaseTransferDetail() {
         onSubmit={async (reason) => {
           await adminApi('/admin/transfers/' + t.id + '/reject', { method: 'POST', body: { reason } })
           setRejecting(false)
-          toast('Transfer rejected', 'green')
           reload()
         }}
       />

@@ -131,6 +131,14 @@ export function usePay() {
   const [busy, setBusy] = useState(false);
   const pending = useRef<{ resolve: (v: any) => void; reject: (e: any) => void } | null>(null);
 
+  useEffect(
+    () => () => {
+      pending.current?.reject(Object.assign(new Error('Payment cancelled'), { code: 'CANCELLED' }));
+      pending.current = null;
+    },
+    [],
+  );
+
   const pay = useCallback(async (co: Checkout) => {
     if (!co.gateway) return co.payment; // fully paid from the wallet
     if (co.gateway.provider === 'sandbox') {
@@ -164,6 +172,9 @@ export function usePay() {
             throw Object.assign(new Error('Payment cancelled'), { code: 'CANCELLED' });
           }
           throw new ApiError(502, { error: { code: 'PAYMENT_FAILED', message: desc || tr('Payment could not be completed.') } });
+        }
+        if (!r?.razorpay_order_id || !r?.razorpay_payment_id || !r?.razorpay_signature) {
+          throw new ApiError(502, { error: { code: 'PAYMENT_FAILED', message: tr('Payment could not be completed.') } });
         }
         return (
           await api('/payments/' + co.payment.id + '/verify', {

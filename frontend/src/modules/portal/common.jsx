@@ -396,11 +396,13 @@ export function PortalShell({ nav, extraNav = [], user, userId, title, onLogout,
 
 export function PageHead({ title, sub, back, backFallback, right }) {
   const nav = useNavigate()
+  const loc = useLocation()
+  const fallback = backFallback || (loc.pathname.startsWith('/advocate') ? '/advocate' : loc.pathname.startsWith('/app') ? '/app' : '/')
   const goBack = () => {
     if (typeof back === 'function') back()
     else if (back === true) {
       if (window.history.length > 1) nav(-1)
-      else nav(backFallback || '/')
+      else nav(fallback)
     } else nav(back)
   }
   return (

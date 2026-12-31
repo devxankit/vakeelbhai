@@ -91,6 +91,8 @@ export function FeedbackHost() {
   const insets = useSafeAreaInsets();
   const [toasts, setToasts] = useState<ToastMsg[]>([]);
   const [sheet, setSheet] = useState<Sheet | null>(null);
+  const sheetRef = useRef<Sheet | null>(null);
+  sheetRef.current = sheet;
   const seq = useRef(0);
 
   useEffect(() => {
@@ -109,6 +111,8 @@ export function FeedbackHost() {
     return () => {
       pushToast = null;
       openSheet = null;
+      const cur = sheetRef.current;
+      if (cur) cur.kind === 'confirm' ? cur.resolve(false) : cur.resolve(null);
     };
   }, []);
 

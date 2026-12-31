@@ -237,21 +237,32 @@ function useMyRequests(tab) {
   const [meta, setMeta] = useState(null)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
+  const pagesRef = useRef(1)
+  const seqRef = useRef(0)
   const load = useCallback(async () => {
+    const seq = ++seqRef.current
+    const fetchLimit = Math.min(100, pagesRef.current * 25)
+    pagesRef.current = Math.max(1, Math.ceil(fetchLimit / 25))
     try {
-      const res = await userApi('/client/requests?tab=' + tab + '&limit=25&page=1')
+      const res = await userApi('/client/requests?tab=' + tab + '&limit=' + fetchLimit + '&page=1')
+      if (seq !== seqRef.current) return
       setList(res.data)
       setMeta(res.meta ?? null)
       setError('')
     } catch (e) {
+      if (seq !== seqRef.current) return
       setError(errText(e))
     }
   }, [tab])
   const loadMore = useCallback(async () => {
     if (!meta || meta.page >= meta.pages || loadingMore) return
+    const seq = seqRef.current
     setLoadingMore(true)
+    const nextPage = pagesRef.current + 1
     try {
-      const res = await userApi('/client/requests?tab=' + tab + '&limit=25&page=' + (meta.page + 1))
+      const res = await userApi('/client/requests?tab=' + tab + '&limit=25&page=' + nextPage)
+      if (seq !== seqRef.current) return
+      pagesRef.current = Math.max(pagesRef.current, nextPage)
       setList((prev) => {
         const cur = prev ?? []
         const seen = new Set(cur.map((x) => x.id))
@@ -261,10 +272,14 @@ function useMyRequests(tab) {
     } catch {
       /* handled cleanly on retry */
     } finally {
-      setLoadingMore(false)
+      if (seq === seqRef.current) setLoadingMore(false)
     }
   }, [tab, meta, loadingMore])
   useEffect(() => {
+    pagesRef.current = 1
+    setList(null)
+    setMeta(null)
+    setLoadingMore(false)
     load()
   }, [load])
   useLive('user', { 'request:update': load, reconnect: load })
@@ -455,7 +470,7 @@ function MiniCard({ to, icon: Icon, title, sub }) {
 /** The app's request card: category, number, time, status, issue, and the advocate once accepted. */
 function RequestRow({ r, meta }) {
   const c = catOf(meta, r.category)
-  const st = REQ_STATUS[r.status]
+  const st = REQ_STATUS[r.status] ?? { label: r.status, tone: 'neutral' }
   return (
     <Link to={'/app/requests/' + r.id} className="card p-4 flex flex-col gap-2.5 hover:border-line-strong">
       <span className="flex items-center gap-3">
@@ -1003,7 +1018,7 @@ function Checkout({ meta }) {
       </Card>
       <Card className="p-4 flex flex-col gap-2">
         <form className="flex gap-2" onSubmit={(e) => (e.preventDefault(), setCodeError(''), setCode(typed.trim().toUpperCase()))}>
-          <input value={typed} onChange={(e) => (setTyped(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')), setCodeError(''))} maxLength={20} placeholder="Coupon code" aria-label="Coupon code" className="flex-1 min-w-0 h-11 rounded-xl border border-line-strong px-3 text-[14px] font-semibold tracking-wide outline-none focus:border-ink" />
+          <input value={typed} disabled={!!code} onChange={(e) => (setTyped(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')), setCodeError(''))} maxLength={20} placeholder="Coupon code" aria-label="Coupon code" className="flex-1 min-w-0 h-11 rounded-xl border border-line-strong px-3 text-[14px] font-semibold tracking-wide outline-none focus:border-ink disabled:bg-surface-2 disabled:text-muted" />
           {code ? (
             <Button type="button" variant="line" onClick={() => (setCode(''), setTyped(''))}>Remove</Button>
           ) : (

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, ScrollView, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Calendar, Camera, Image as ImageIcon, Plus, Scale, Upload, X } from 'lucide-react-native';
 import T from './T';
@@ -301,7 +301,7 @@ export function CaseFileCard({
         onRequestClose={() => {
           if (!busy) setOpen(false);
         }}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top }}>
+        <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}>
             <IconBtn icon={X} label="Close" onPress={() => !busy && setOpen(false)} />
             <T w="bold" size={16} style={{ flex: 1, marginLeft: 4 }}>

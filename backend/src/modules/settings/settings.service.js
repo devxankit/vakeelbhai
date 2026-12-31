@@ -23,12 +23,18 @@ export function defaultServiceFeePaise(list, key) {
   return hit?.feePaise == null ? null : hit.feePaise
 }
 
+const sortAlpha = (list) => [...(list ?? [])].sort((a, b) => a.localeCompare(b))
+
 const cloneLocations = (list) =>
-  (list ?? []).map((st) => ({
-    state: st.state,
-    highCourts: [...(st.highCourts ?? [])],
-    districts: (st.districts ?? []).map((d) => ({ name: d.name, tehsils: [...(d.tehsils ?? [])] })),
-  }))
+  (list ?? [])
+    .map((st) => ({
+      state: st.state,
+      highCourts: [...(st.highCourts ?? [])],
+      districts: (st.districts ?? [])
+        .map((d) => ({ name: d.name, tehsils: [...(d.tehsils ?? [])] }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    }))
+    .sort((a, b) => a.state.localeCompare(b.state))
 
 /** The one settings document, created with the scope defaults the first time it is read. */
 export async function getSettings(session) {
@@ -52,7 +58,8 @@ export async function getSettings(session) {
 }
 
 const LISTS = ['districts', 'states', 'declineReasons', 'withdrawalAmounts']
-const listsOf = (s) => Object.fromEntries(LISTS.map((k) => [k, [...(s[k] ?? [])]]))
+const ALPHA_LISTS = new Set(['districts', 'states'])
+const listsOf = (s) => Object.fromEntries(LISTS.map((k) => [k, ALPHA_LISTS.has(k) ? sortAlpha(s[k]) : [...(s[k] ?? [])]]))
 
 /** Admin view: percentages and rupees, as typed in the admin panel. */
 export function toAdminView(s) {

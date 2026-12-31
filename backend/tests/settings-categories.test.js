@@ -148,8 +148,10 @@ describe('categories', () => {
       },
     )
     const migrated = (await t.api().get('/api/admin/settings').set(bearer(token)).expect(200)).body.data
-    assert.equal(migrated.states[0], 'Madhya Pradesh')
-    assert.equal(migrated.districts[0], 'Indore')
+    assert.equal(migrated.states[0], 'Andaman and Nicobar Islands')
+    assert.equal(migrated.districts[0], ALL_INDIA_DISTRICTS[0])
+    assert.deepEqual(migrated.states, [...migrated.states].sort((a, b) => a.localeCompare(b)))
+    assert.deepEqual(migrated.districts, [...migrated.districts].sort((a, b) => a.localeCompare(b)))
     assert.equal(migrated.states.length, 36)
     assert.ok(migrated.districts.includes('Patna'))
 

@@ -131,7 +131,7 @@ function useCases(enabled = true) {
     } finally {
       setLoadingMore(false)
     }
-  }, [stats, loadingMore])
+  }, [enabled, stats, loadingMore])
   useEffect(() => {
     reload()
   }, [reload])
@@ -344,29 +344,40 @@ function Cases({ me, meta, cases }) {
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
   const apiTab = tab === 'done' ? 'completed' : tab
+  const pagesRef = useRef(1)
+  const seqRef = useRef(0)
 
   const reload = useCallback(async () => {
+    const seq = ++seqRef.current
     if (!canSeeCases || (tab === 'new' && !hasCasePerm)) {
       setRows([])
       setTabMeta(null)
       setError('')
       return
     }
+    const fetchLimit = Math.min(100, pagesRef.current * 25)
+    pagesRef.current = Math.max(1, Math.ceil(fetchLimit / 25))
     try {
-      const r = await userApi('/advocate/cases?tab=' + apiTab + '&limit=25&page=1')
+      const r = await userApi('/advocate/cases?tab=' + apiTab + '&limit=' + fetchLimit + '&page=1')
+      if (seq !== seqRef.current) return
       setRows(r.data)
       setTabMeta(r.meta ?? null)
       setError('')
     } catch (e) {
+      if (seq !== seqRef.current) return
       setError(errText(e))
     }
   }, [apiTab, canSeeCases, hasCasePerm, tab])
 
   const loadMore = useCallback(async () => {
     if (!tabMeta || tabMeta.page >= tabMeta.pages || loadingMore) return
+    const seq = seqRef.current
     setLoadingMore(true)
+    const nextPage = pagesRef.current + 1
     try {
-      const r = await userApi('/advocate/cases?tab=' + apiTab + '&limit=25&page=' + (tabMeta.page + 1))
+      const r = await userApi('/advocate/cases?tab=' + apiTab + '&limit=25&page=' + nextPage)
+      if (seq !== seqRef.current) return
+      pagesRef.current = Math.max(pagesRef.current, nextPage)
       setRows((prev) => {
         const cur = prev ?? []
         const seen = new Set(cur.map((x) => x.id))
@@ -376,13 +387,15 @@ function Cases({ me, meta, cases }) {
     } catch {
       /* keep loaded items */
     } finally {
-      setLoadingMore(false)
+      if (seq === seqRef.current) setLoadingMore(false)
     }
   }, [apiTab, tabMeta, loadingMore])
 
   useEffect(() => {
+    pagesRef.current = 1
     setRows(null)
     setTabMeta(null)
+    setLoadingMore(false)
     reload()
   }, [reload])
 
@@ -931,22 +944,28 @@ function useAdvWallet(type = 'all') {
   const [meta, setMeta] = useState(null)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
+  const seqRef = useRef(0)
   const qType = ['earn', 'hold', 'adjustment'].includes(type) ? type : 'all'
   const load = useCallback(async () => {
+    const seq = ++seqRef.current
     try {
       const res = await userApi('/advocate/wallet?limit=25&page=1&type=' + qType)
+      if (seq !== seqRef.current) return
       setW(res.data)
       setMeta(res.meta ?? null)
       setError('')
     } catch (e) {
+      if (seq !== seqRef.current) return
       setError(errText(e))
     }
   }, [qType])
   const loadMore = useCallback(async () => {
     if (!meta || meta.page >= meta.pages || loadingMore) return
+    const seq = seqRef.current
     setLoadingMore(true)
     try {
       const res = await userApi('/advocate/wallet?limit=25&page=' + (meta.page + 1) + '&type=' + qType)
+      if (seq !== seqRef.current) return
       setW((prev) => {
         if (!prev) return res.data
         const seen = new Set(prev.tx.map((t) => t.id))
@@ -956,7 +975,7 @@ function useAdvWallet(type = 'all') {
     } catch {
       /* keep current */
     } finally {
-      setLoadingMore(false)
+      if (seq === seqRef.current) setLoadingMore(false)
     }
   }, [meta, loadingMore, qType])
   useEffect(() => {
@@ -1041,58 +1060,56 @@ function WalletPage() {
       {rows.length === 0 ? (
         <EmptyState title="Nothing here yet" />
       ) : (
-        <>
-          {rows.map((t) => {
-            const inc = t.amount > 0 && ['earn', 'withdraw_reversal', 'adjustment'].includes(t.type)
-            const shown = t.amount || t.hold
-            return (
-              <Card
-                key={t.id}
-                role={t.lines.length ? 'button' : undefined}
-                tabIndex={t.lines.length ? 0 : undefined}
-                aria-expanded={t.lines.length ? open === t.id : undefined}
-                className={cx('p-4 flex flex-col gap-2', t.lines.length && 'cursor-pointer')}
-                onClick={t.lines.length ? () => setOpen(open === t.id ? null : t.id) : undefined}
-                onKeyDown={
-                  t.lines.length
-                    ? (e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault()
-                          setOpen(open === t.id ? null : t.id)
-                        }
+        rows.map((t) => {
+          const inc = t.amount > 0 && ['earn', 'withdraw_reversal', 'adjustment'].includes(t.type)
+          const shown = t.amount || t.hold
+          return (
+            <Card
+              key={t.id}
+              role={t.lines.length ? 'button' : undefined}
+              tabIndex={t.lines.length ? 0 : undefined}
+              aria-expanded={t.lines.length ? open === t.id : undefined}
+              className={cx('p-4 flex flex-col gap-2', t.lines.length && 'cursor-pointer')}
+              onClick={t.lines.length ? () => setOpen(open === t.id ? null : t.id) : undefined}
+              onKeyDown={
+                t.lines.length
+                  ? (e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        setOpen(open === t.id ? null : t.id)
                       }
-                    : undefined
-                }>
-                <div className="flex items-center gap-3">
-                  <span className={cx('grid size-10 place-items-center rounded-[10px]', inc ? 'bg-green-soft' : 'bg-surface-2')}>
-                    {inc ? <ArrowDownLeft className="size-[19px] text-green" /> : t.type === 'hold' ? <Clock className="size-[19px] text-text-2" /> : <ArrowUpRight className="size-[19px] text-text-2" />}
-                  </span>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-[14px] font-bold">{t.title}</p>
-                    <p className="text-[12px] text-muted truncate">{(t.sub ? t.sub + ' · ' : '') + dateShort(new Date(t.at).getTime())}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className={cx('text-[15px] font-extrabold', inc && 'text-green')}>{(inc ? '+' : '') + inr(shown)}</p>
-                    {t.status ? <p className="text-[11px] font-semibold text-muted">{t.status}</p> : null}
-                  </div>
+                    }
+                  : undefined
+              }>
+              <div className="flex items-center gap-3">
+                <span className={cx('grid size-10 place-items-center rounded-[10px]', inc ? 'bg-green-soft' : 'bg-surface-2')}>
+                  {inc ? <ArrowDownLeft className="size-[19px] text-green" /> : t.type === 'hold' ? <Clock className="size-[19px] text-text-2" /> : <ArrowUpRight className="size-[19px] text-text-2" />}
+                </span>
+                <div className="flex-1 min-w-0">
+                  <p className="text-[14px] font-bold">{t.title}</p>
+                  <p className="text-[12px] text-muted truncate">{(t.sub ? t.sub + ' · ' : '') + dateShort(new Date(t.at).getTime())}</p>
                 </div>
-                {t.lines.length && open === t.id ? (
-                  <div className="rounded-[10px] bg-page p-3 flex flex-col gap-1.5">
-                    {t.lines.map((l) => (
-                      <BillRow key={l.k} label={l.k} value={(l.v < 0 ? '−' : '') + inr(Math.abs(l.v))} />
-                    ))}
-                  </div>
-                ) : null}
-              </Card>
-            )
-          })}
-          {meta && meta.page < meta.pages ? (
-            <Button variant="line" loading={loadingMore} onClick={loadMore} className="self-center">
-              Load more
-            </Button>
-          ) : null}
-        </>
+                <div className="text-right">
+                  <p className={cx('text-[15px] font-extrabold', inc && 'text-green')}>{(inc ? '+' : '') + inr(shown)}</p>
+                  {t.status ? <p className="text-[11px] font-semibold text-muted">{t.status}</p> : null}
+                </div>
+              </div>
+              {t.lines.length && open === t.id ? (
+                <div className="rounded-[10px] bg-page p-3 flex flex-col gap-1.5">
+                  {t.lines.map((l) => (
+                    <BillRow key={l.k} label={l.k} value={(l.v < 0 ? '−' : '') + inr(Math.abs(l.v))} />
+                  ))}
+                </div>
+              ) : null}
+            </Card>
+          )
+        })
       )}
+      {meta && meta.page < meta.pages ? (
+        <Button variant="line" loading={loadingMore} onClick={loadMore} className="self-center">
+          Load more
+        </Button>
+      ) : null}
     </div>
   )
 }
@@ -1325,7 +1342,7 @@ function Profile({ me, meta, onLogout, onDeleteAccount }) {
   )
 }
 
-const DOC_TONE = { approved: ['Approved', 'green'], rejected: ['Needs re-upload', 'red'], uploaded: ['Under review', 'blue'], missing: ['Missing', 'neutral'] }
+const DOC_TONE = { approved: ['Approved', 'green'], rejected: ['Needs re-upload', 'red'], reupload: ['Needs re-upload', 'red'], uploaded: ['Under review', 'blue'], missing: ['Missing', 'neutral'] }
 
 function DocsList({ me }) {
   return (

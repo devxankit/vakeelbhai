@@ -641,10 +641,14 @@ export function GstFilingDetail() {
   if (error) return <LoadError error={error} onRetry={reload} />
   if (loading && !g) return <PageLoader />
   const save = async () => {
+    const feeChanged = !g.paid && f.fee !== '' && Number(f.fee) !== g.fee?.fee
+    const pfChanged = !g.paid && f.platformFee !== '' && Number(f.platformFee) !== (g.fee?.platformFee ?? 0)
+    if (!g.fee && f.fee === '' && pfChanged) {
+      toast('Set a service charge (can be 0) before setting a platform charge', 'red')
+      return
+    }
     setBusy(true)
     try {
-      const feeChanged = !g.paid && f.fee !== '' && Number(f.fee) !== g.fee?.fee
-      const pfChanged = !g.paid && f.platformFee !== '' && Number(f.platformFee) !== (g.fee?.platformFee ?? 0)
       const body = {
         status: f.status,
         ...(f.note.trim() ? { note: f.note.trim() } : {}),
@@ -1010,7 +1014,6 @@ export function ContentPage() {
           <Select label="Send to" value={b.audience} onChange={(e) => setB({ ...b, audience: e.target.value })} options={[{ value: 'clients', label: 'All clients' }, { value: 'advocates', label: 'All advocates' }, { value: 'all', label: 'Everyone' }]} />
           <Field label="Title" value={b.title} onChange={(e) => setB({ ...b, title: e.target.value })} maxLength={120} />
           <Field as="textarea" label="Message" value={b.body} onChange={(e) => setB({ ...b, body: e.target.value })} maxLength={400} />
-          <Note tone="neutral">Appears in the app's and website's notifications right away. Phone push notifications come once Firebase is set up.</Note>
           <Button icon={Send} disabled={ro || b.title.trim().length < 3 || b.body.trim().length < 5} loading={busy} onClick={send}>Send</Button>
         </Card>
       ) : (

@@ -305,25 +305,27 @@ export const STATE_DISTRICTS: Record<string, string[]> = {
   ],
 };
 
-export const STATES = Array.from(new Set([...LAUNCH_STATES, ...Object.keys(STATE_DISTRICTS)]));
-export const DISTRICTS = Array.from(new Set([...LAUNCH_DISTRICTS, ...Object.values(STATE_DISTRICTS).flat()]));
+const sortAlpha = (list: Iterable<string>) => Array.from(list).sort((a, b) => a.localeCompare(b));
+
+export const STATES = sortAlpha(new Set([...LAUNCH_STATES, ...Object.keys(STATE_DISTRICTS)]));
+export const DISTRICTS = sortAlpha(new Set([...LAUNCH_DISTRICTS, ...Object.values(STATE_DISTRICTS).flat()]));
 
 const ALL_MAPPED_DISTRICTS = new Set(Object.values(STATE_DISTRICTS).flat());
 const unique = (list: string[]) => Array.from(new Set(list.filter(Boolean)));
 
-/** All known districts (admin settings + per-state defaults), deduplicated. */
+/** All known districts (admin settings + per-state defaults), deduplicated and sorted alphabetically. */
 export const allDistricts = (metaDistricts?: string[]) =>
-  unique([...(metaDistricts?.length ? metaDistricts : DISTRICTS), ...Object.values(STATE_DISTRICTS).flat()]);
+  sortAlpha(unique([...(metaDistricts?.length ? metaDistricts : DISTRICTS), ...Object.values(STATE_DISTRICTS).flat()]));
 
-/** Districts/cities belonging to the selected state. */
+/** Districts/cities belonging to the selected state, sorted alphabetically. */
 export function districtsForState(state: string, metaDistricts?: string[], currentValue?: string): string[] {
   const mapped = STATE_DISTRICTS[state];
   const base = metaDistricts?.length ? metaDistricts : DISTRICTS;
-  if (!mapped) return currentValue ? withValue(base, currentValue) : base;
+  if (!mapped) return sortAlpha(currentValue ? withValue(base, currentValue) : base);
   const fromMeta = base.filter(d => mapped.includes(d));
-  const list = unique([...fromMeta, ...mapped]);
+  const list = sortAlpha(unique([...fromMeta, ...mapped]));
   if (currentValue && !list.includes(currentValue) && !ALL_MAPPED_DISTRICTS.has(currentValue)) {
-    return [currentValue, ...list];
+    return sortAlpha([currentValue, ...list]);
   }
   return list;
 }

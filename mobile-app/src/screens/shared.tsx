@@ -138,14 +138,15 @@ export function Chat({ navigation, route }: P) {
       setError(errText(e));
     }
   }, [base]);
+  const firstFocus = useRef(true);
   useEffect(() => {
+    firstFocus.current = true;
     setMsgs(null);
     setStatus('');
     setError('');
     setBusy(false);
     load();
   }, [load]);
-  const firstFocus = useRef(true);
   useFocusEffect(
     useCallback(() => {
       if (firstFocus.current) {
@@ -459,7 +460,11 @@ export function Help({ navigation }: P) {
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <AppBar title="Help desk" onBack={() => navigation.goBack()} />
-      <Body>
+      <Body
+        onRefresh={() => {
+          content.reload();
+          reloadTickets();
+        }}>
         <View style={{ backgroundColor: colors.ink, borderRadius: 16, padding: 16, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <Headset size={22} color={colors.gold} />

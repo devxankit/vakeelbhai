@@ -279,24 +279,26 @@ export const STATE_DISTRICTS = {
   ],
 }
 
-export const STATES = [...new Set([...LAUNCH_STATES, ...Object.keys(STATE_DISTRICTS)])]
-export const DISTRICTS = [...new Set([...LAUNCH_DISTRICTS, ...Object.values(STATE_DISTRICTS).flat()])]
+const sortAlpha = (list) => [...list].sort((a, b) => a.localeCompare(b))
+
+export const STATES = sortAlpha(new Set([...LAUNCH_STATES, ...Object.keys(STATE_DISTRICTS)]))
+export const DISTRICTS = sortAlpha(new Set([...LAUNCH_DISTRICTS, ...Object.values(STATE_DISTRICTS).flat()]))
 
 const ALL_MAPPED_DISTRICTS = new Set(Object.values(STATE_DISTRICTS).flat())
 const unique = (list) => [...new Set(list.filter(Boolean))]
 
-/** All known districts (admin settings + per-state defaults), deduplicated. */
-export const allDistricts = (metaDistricts) => unique([...(metaDistricts?.length ? metaDistricts : DISTRICTS), ...Object.values(STATE_DISTRICTS).flat()])
+/** All known districts (admin settings + per-state defaults), deduplicated and sorted alphabetically. */
+export const allDistricts = (metaDistricts) => sortAlpha(unique([...(metaDistricts?.length ? metaDistricts : DISTRICTS), ...Object.values(STATE_DISTRICTS).flat()]))
 
-/** Districts/cities belonging to the selected state. */
+/** Districts/cities belonging to the selected state, sorted alphabetically. */
 export function districtsForState(state, metaDistricts, currentValue) {
   const mapped = STATE_DISTRICTS[state]
   const base = metaDistricts?.length ? metaDistricts : DISTRICTS
-  if (!mapped) return withValue(base, currentValue)
+  if (!mapped) return sortAlpha(withValue(base, currentValue))
   const fromMeta = base.filter((d) => mapped.includes(d))
-  const list = unique([...fromMeta, ...mapped])
+  const list = sortAlpha(unique([...fromMeta, ...mapped]))
   if (currentValue && !list.includes(currentValue) && !ALL_MAPPED_DISTRICTS.has(currentValue)) {
-    return [currentValue, ...list]
+    return sortAlpha([currentValue, ...list])
   }
   return list
 }
