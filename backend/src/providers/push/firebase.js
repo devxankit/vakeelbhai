@@ -115,6 +115,13 @@ export async function sendPushNotification(tokens, payload) {
     ...(data.link?.startsWith('https://') ? { webpush: { fcmOptions: { link: data.link } } } : {}),
   }
   const response = await getMessaging(app).sendEachForMulticast(message)
+  if (response.failureCount > 0) {
+    const errors = response.responses
+      .map((r, i) => (r.success ? null : { idx: i, code: r.error?.code, msg: r.error?.message }))
+      .filter(Boolean)
+      .slice(0, 10)
+    logger.warn({ successCount: response.successCount, failureCount: response.failureCount, errors }, 'FCM multicast had failures')
+  }
   await pruneDeadTokens(uniqueTokens, response.responses)
   return response
 }
